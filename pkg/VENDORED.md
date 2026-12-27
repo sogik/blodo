@@ -1,12 +1,12 @@
 # Vendored Blood Code and Assets in Explorer
 
-Upstream reference: [anomalyco/blood, tag v0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24).
+Upstream reference: [anomalyco/blood, tag v0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25).
 The [Anomaly MIT license](LICENSE) accompanies the vendored copies, and the workspace pins
 that compiler version.
 
 ## Windowing and ABI (`pkg/ui`, `pkg/abi`)
 
-`pkg/ui` and `pkg/abi` are vendored locally from Blood 0.0.24 because the Linux window C
+`pkg/ui` and `pkg/abi` are vendored locally from Blood 0.0.25 because the Linux window C
 sources share headers across subdirectories. Upstream test suites and unused packages
 (`android`, `app`, `desktop`, `examples`, `inbox`, `terminal`, `web`) were omitted, and
 test targets plus `verify` dependencies were stripped from the manifests.
