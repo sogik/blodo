@@ -641,6 +641,53 @@ test "deleting goes to the trash with a note, and comes back" {
     }
 }
 
+test "what cannot go straight back is numbered, gets its folder made, or says why" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "Trash")
+        let p = Progress {}
+        std.sys.Fs.make_dir_all("$root/a/b")?
+        std.sys.Fs.create_dir("$root/a/b/v1.2")?
+        std.sys.Fs.write("$root/a/b/x.txt", b"primero")?
+        assert !perform(.Trash { paths: [at(root, "a/b/x.txt"), at(root, "a/b/v1.2")] }, own, SPANISH, p).bad
+        std.sys.Fs.write("$root/a/b/x.txt", b"segundo")?
+        assert !perform(.Trash { paths: [at(root, "a/b/x.txt")] }, own, SPANISH, p).bad
+
+        // Two that were in the same place go back in the order they are given.
+        std.sys.Fs.remove_tree("$root/a")?
+        let both = perform(.Restore { paths: [at(root, "Trash/files/x (2).txt"), at(root, "Trash/files/x.txt")] }, own, SPANISH, p)
+        assert !both.bad && both.text == "2 elementos recuperados"
+        assert std.sys.Fs.read_text("$root/a/b/x.txt")? == "segundo"
+        assert std.sys.Fs.read_text("$root/a/b/x (2).txt")? == "primero"
+        assert list_text("$root/Trash/info") == "v1.2.trashinfo"
+
+        // A folder whose name is taken gets its number at the end.
+        std.sys.Fs.write("$root/a/b/v1.2", b"otro")?
+        assert !perform(.Restore { paths: [at(root, "Trash/files/v1.2")] }, own, SPANISH, p).bad
+        assert list_text("$root/a/b") == "v1.2 (2) | v1.2 | x (2).txt | x.txt"
+
+        // One with no note, one that is gone and one whose folder cannot be made.
+        assert !perform(.Trash { paths: [at(root, "a/b/x.txt"), at(root, "a/b/x (2).txt")] }, own, SPANISH, p).bad
+        std.sys.Fs.write("$root/Trash/files/suelto", b"s")?
+        let lost = perform(.Restore { paths: [at(root, "Trash/files/x.txt"), at(root, "Trash/files/suelto")] }, own, SPANISH, p)
+        assert lost.bad && lost.text == fill(SPANISH.lost_origin, ["suelto"])
+        assert std.sys.Fs.read_text("$root/a/b/x.txt")? == "segundo"
+        std.sys.Fs.write("$root/Trash/info/nada.trashinfo", std.bytes.of_str("[Trash Info]\nPath=$root/c/nada\n"))?
+        let gone = perform(.Restore { paths: [at(root, "Trash/files/nada")] }, own, SPANISH, p)
+        assert gone.bad && gone.text == fill(SPANISH.cannot_restore, ["nada", SPANISH.gone])
+        assert !std.sys.Fs.exists("$root/c")?
+        std.sys.Fs.remove_tree("$root/a")?
+        std.sys.Fs.write("$root/a", b"no es una carpeta")?
+        let shut = perform(.Restore { paths: [at(root, "Trash/files/x (2).txt")] }, own, SPANISH, p)
+        assert shut.bad && shut.text == fill(SPANISH.cannot_restore, ["x (2).txt", SPANISH.no_folder])
+        assert std.sys.Fs.read_text("$root/Trash/files/x (2).txt")? == "primero"
+        assert std.sys.Fs.exists("$root/Trash/info/x (2).txt.trashinfo")?
+        assert perform(.Restore { paths: [at(root, "a")] }, own, SPANISH, p).text == fill(SPANISH.not_in_bin, ["a"])
+    }
+}
+
 test "only what is in the trash can be erased" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

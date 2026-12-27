@@ -1822,10 +1822,21 @@ priv fn origin_of(path: std.path.OsPath, bin: std.path.OsPath) -> std.path.OsPat
 priv fn restore(paths: Vec<std.path.OsPath>, t: Texts, p: Progress) -> Outcome needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } {
     let n: u64 = 0u64
     let last = std.path.OsPath.new()
+    // Which trash the entries of a folder are in is asked once for all those that follow each other.
+    let files = std.path.OsPath.new()
+    let bin = std.path.OsPath.new()
     for path in paths {
         let said = shown_name(leaf(path))
-        let .Some(bin) = bin_of(path) else { return bad(fill(t.not_in_bin, [said])) }
-        let was = try { origin_of(path, bin)? } catch { _ => return bad(fill(t.lost_origin, [said])) }
+        let home = parent_of(path)
+        if bin.is_empty() || home != files {
+            let .Some(found) = bin_of(path) else { return bad(fill(t.not_in_bin, [said])) }
+            bin = move found
+            files = move home
+        }
+        let was = try { origin_of(path, bin)? } catch { _ =>
+            // It may no longer be a trash.
+            return bad(fill(if bin_of(path) is .None { t.not_in_bin } else { t.lost_origin }, [said]))
+        }
         let info = bin.join("info").join(note_name(leaf(path)).view_of())
         try { last = bring_back(path, was, info, t, p)? } catch {
             Trouble { text } => return bad(text.clone())
@@ -1843,6 +1854,13 @@ priv fn bring_back(at: std.path.OsPath, was: std.path.OsPath, info: std.path.OsP
 {
     let said = shown_name(leaf(was))
     let home = parent_of(was)
+    // Almost always its folder is there and its name is free, and then one call brings it back.
+    // If anything is in the way, what follows finds out what.
+    let same = home.join(leaf(was))
+    if try { move_entry(at.view_of(), same.view_of())?; true } catch { _ => false } {
+        drop_note(info)
+        return same
+    }
     let code = try {
         let .Some(st) = look(at.view_of(), false) else { fail std.os.Errno { code: std.os.ENOENT } }
         let whole = (st.mode.to_u32() & S_IFMT) == S_IFDIR
