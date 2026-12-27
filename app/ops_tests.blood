@@ -842,3 +842,55 @@ test "hundreds of chosen things are done by several threads as if by one" {
         assert list_text("$root/Trash/files") == "" && list_text("$root/Trash/info") == ""
     }
 }
+
+test "adv A6 copying a lone pipe is not told as done" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        let said = std.bytes.Bytes.new()
+        assert try { run_program([bytes_of("mkfifo"), bytes_of("$root/tubo")], 0, Progress {}, mut said, { _ => () })? } catch { Stopped {} => false, std.os.Errno { .. } => false }
+        let done = perform(.Put { from: [at(root, "tubo")], into: at(root, "d"), copy: true }, own, SPANISH, p)
+        std.sys.Stdio.eprintln("A6 text=[${done.text}] bad=${done.bad} undo=${done.undo.len()} there=[${list_text("$root/d")}]")
+        assert done.bad
+    }
+}
+
+test "adv A6 copying a folder with a pipe in it says something was left out" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        std.sys.Fs.create_dir("$root/con")?
+        std.sys.Fs.write("$root/con/a", b"1")?
+        let said = std.bytes.Bytes.new()
+        assert try { run_program([bytes_of("mkfifo"), bytes_of("$root/con/tubo")], 0, Progress {}, mut said, { _ => () })? } catch { Stopped {} => false, std.os.Errno { .. } => false }
+        let done = perform(.Put { from: [at(root, "con")], into: at(root, "d"), copy: true }, own, SPANISH, p)
+        std.sys.Stdio.eprintln("A6b text=[${done.text}] bad=${done.bad} there=[${list_text("$root/d/con")}]")
+        assert done.bad
+    }
+}
+
+test "adv A17 undoing a copy leaves alone another file that took its name" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        std.sys.Fs.write("$root/a", b"uno")?
+        let done = perform(.Put { from: [at(root, "a")], into: at(root, "d"), copy: true }, own, SPANISH, p)
+        let _ = Sys.unlink(c_path("$root/d/a").view_of())?
+        std.sys.Fs.write("$root/d/a", b"otra cosa")?
+        let back = perform(.Undo { what: done.undo.clone() }, own, SPANISH, p)
+        std.sys.Stdio.eprintln("A17 text=[${back.text}] there=[${list_text("$root/d")}]")
+        assert list_text("$root/d") == "a"
+    }
+}

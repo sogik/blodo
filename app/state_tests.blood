@@ -888,3 +888,73 @@ test "the path keeps the folder on screen, and as much around it as fits" {
     assert steps(["inicio", "src"], 90.0) == "…/src"
     assert steps(["papelera"], 10.0) == "/papelera"
 }
+
+test "adv A1 a folder that arrives while a name is being written drops the field" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(1u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno", "dos", "tres"], 2)
+    assert !(a.mode is .Rename { .. })
+}
+
+test "adv A1 enter after that does not rename an entry of the new folder" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(1u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno", "dos", "tres"], 2)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "adv A1 a shorter folder does not trap on enter" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(2u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno"], 2)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "adv A3 a good job does not hide the failure of the one before" {
+    let a = opened(["a.zip", "b.zip"])
+    let _ = a.hear(.Done { id: 1u64, outcome: Outcome { text: "a.zip failed", bad: true } })
+    let _ = a.hear(.Done { id: 2u64, outcome: Outcome { text: "b.zip extracted" } })
+    assert said(a) == "a.zip failed"
+}
+
+test "adv A8 pressing stop does not leave the list keys live under the name field" {
+    let a = opened(["alfa", "beta"])
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    a.take(.StopJob { id: 1u64 })
+    assert a.focus is .List
+    a.wants.clear()
+    a.key(.Delete, PLAIN_KEYS)
+    let did = wishes(mut a)
+    let still = if a.mode is .Rename { .. } { " with the name field still open" } else { "" }
+    assert "$did$still" == ""
+}
+
+test "adv A8 going to a place takes the name that was typed" {
+    let a = opened(["alfa", "beta"])
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.field.set("gamma")
+    a.wants.clear()
+    a.take(.Up)
+    assert wishes(mut a) == "renombra /casa/alfa a gamma, lee /"
+}
+
+test "adv A13 paste while a folder is on its way says something" {
+    let a = opened(["alfa"])
+    a.go(path("/casa/docs"))
+    a.pasted("/x")
+    assert said(a) != ""
+}

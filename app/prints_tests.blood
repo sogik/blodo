@@ -302,3 +302,11 @@ test "those who make them leave what nobody wants" {
         assert l.said.len() == 0u64
     }
 }
+
+test "adv A11 one that could not be made is asked for again" {
+    let a = hung(["f.png"])
+    let m = a.prints.due[0u64].clone()
+    let _ = a.printed(m, .None)
+    a.want_prints()
+    assert due(a) == "f.png"
+}

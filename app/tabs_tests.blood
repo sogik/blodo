@@ -372,3 +372,12 @@ test "the keys of the tabs" {
     a.take(.ReopenTab)
     assert a.pane.tabs.len() == 3u64 && a.pane.tab == 2u64
 }
+
+test "adv A5 closing before the start folder arrives keeps the session" {
+    let a = App.new(path("/casa"), path("/casa/Trash"))
+    a.adopt(settings_in("tabs = file:///disco/a file:///b\nfolder = file:///disco/a"), .Spanish)
+    a.resume()
+    let kept = ""
+    for c in a.farewell() { kept.push("${c.key}=${c.value};") }
+    assert kept == "folder=file:///disco/a;tabs=file:///disco/a file:///b;"
+}

@@ -246,3 +246,51 @@ test "searching is not for the trash" {
     a.key(.Enter, PLAIN_KEYS)
     assert wishes(mut a) == ""
 }
+
+test "adv A1 the first answer of a search drops a name being written" {
+    let a = opened(["docs/", "alfa", "nota"])
+    a.type_in("nota")
+    a.dig()
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    assert found_now(mut a, ["docs/nota x"], true)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "adv A1 leaving the search by the foot drops a name being written" {
+    let a = hunting()
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    a.take(.Dig { on: false })
+    a.wants.clear()
+    a.press(100.0, row_top(3u64), .Left, 1u32, PLAIN_KEYS)
+    assert wishes(mut a) == ""
+}
+
+test "adv A2 a menu does not act on what a search answer selected" {
+    let a = opened(["docs/", "alfa", "nota"])
+    a.type_in("nota")
+    a.dig()
+    a.press(100.0, row_top(0u64), .Right, 1u32, PLAIN_KEYS)
+    assert screen(a) == "[nota]"
+    assert a.mode is .Menu { .. }
+    a.wants.clear()
+    assert found_now(mut a, ["docs/nota x", "nota"], true)
+    a.act(.Trash)
+    let w = wishes(mut a)
+    assert w == "" || w == "tira /casa/nota"
+}
+
+test "adv A2 the menu of a folder entry, with no filter shown, when the answer for new words comes" {
+    let a = hunting()
+    a.type_in(" ")
+    a.press(100.0, row_top(1u64), .Right, 1u32, PLAIN_KEYS)
+    assert screen(a) == "nota [docs/nota 1] docs/nota 2 fotos/mi nota"
+    a.wants.clear()
+    assert found_now(mut a, ["docs/nota 2", "nota", "docs/nota 1"], true)
+    a.act(.Trash)
+    let w = wishes(mut a)
+    assert w == "" || w == "tira /casa/docs/nota 1"
+}
