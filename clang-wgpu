@@ -1,5 +1,10 @@
 #!/bin/sh
 prefix="$HOME/.local/wgpu-native"
+# Blood reuses compiled objects only if `clang -v` succeeds. With the link flags below it would try to
+# link nothing and fail. PGO builds are left out: Blood can't see that these variables change the objects.
+if [ "$1" = -v ] && [ $# -le 2 ] && [ -z "$EXPLORER_PGO_GEN$EXPLORER_PGO_USE" ]; then
+    exec clang "$@"
+fi
 is_compile=0
 for arg in "$@"; do
     case "$arg" in
