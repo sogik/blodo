@@ -54,7 +54,7 @@ try:
             d = tempfile.mkdtemp(dir=work)
             q = subprocess.run(t + [made], cwd=d, capture_output=True)
             if q.returncode: print("   ", t[0], "dice", q.returncode, (q.stderr or q.stdout)[-300:]); bad += 1
-            compare(t[0], tree(d, os.listdir(d)), modes=t[0] != "7z" or True)
+            compare(t[0], tree(d, os.listdir(d)), modes=True)
             subprocess.run(["chmod", "-R", "u+rwx", d]); shutil.rmtree(d)
         if end == "zip":
             z = zipfile.ZipFile(made)

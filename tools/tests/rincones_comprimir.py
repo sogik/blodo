@@ -5,7 +5,7 @@
 Cases: grande muchos cerrados nombre cambia lleno memoria giro lejos. `giro` works on the disk of the
 project, and `lejos` writes 4.4 GB in /var/tmp.
 """
-import os, resource, shutil, subprocess, sys, tempfile, threading, time, zipfile
+import os, shutil, subprocess, sys, tempfile, threading, time, zipfile
 
 prog, cases = os.path.abspath(sys.argv[1]), sys.argv[2:]
 bad = 0
@@ -79,8 +79,8 @@ for case in cases:
             check("tres distintos", sorted(os.listdir(home)) == ["a", "n (2).tar.gz", "n (3).tar.gz", "n.tar.gz"])
             out = pack(home, "n.zip", "a", undo=True, trash=f"{home}/Trash")
             check("deshacer lo quita", not os.path.exists(f"{home}/n.zip"))
-            print("     ", pack(home, "sin-final", "a").strip()[:0], end="")
-            print("     ", pack(home, "nada.zip", "no-existe").strip()[:0], end="")
+            pack(home, "sin-final", "a")
+            pack(home, "nada.zip", "no-existe")
             check("no queda nada a medias", not [n for n in os.listdir(home) if "parte" in n])
         if case == "cambia":
             for end in ("tar.gz", "zip"):

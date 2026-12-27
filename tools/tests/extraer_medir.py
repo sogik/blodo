@@ -10,7 +10,6 @@ base, name = os.path.split(src)
 os.makedirs(box, exist_ok=False)
 
 def timed(cmd, cwd):
-    None
     t = time.time(); r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace"); t = time.time() - t
     return t, r
 

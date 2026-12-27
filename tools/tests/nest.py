@@ -1,7 +1,6 @@
 """A private KWin with no screen, a pretend mouse and keyboard, and screenshots of it.
 Run inside `dbus-run-session`, so nothing reaches the real desktop."""
-import os, socket, struct, subprocess, sys, time, signal
-import gi
+import os, socket, struct, subprocess, sys, time
 from gi.repository import Gio, GLib
 from PIL import Image
 

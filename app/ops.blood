@@ -1161,7 +1161,6 @@ priv enum Share {
 
 /// The most files that one thread copies while the others have nothing to do.
 priv const LONG: u64 = 256u64
-priv const HANDS: u64 = 8u64
 
 /// What those that copy a folder have in common.
 priv struct Crew {

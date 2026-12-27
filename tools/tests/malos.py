@@ -3,7 +3,7 @@ forever or write outside.
 
     malos.py OPTEST SECONDS [SEED]
 """
-import gzip, io, multiprocessing, os, random, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
+import multiprocessing, os, random, shutil, subprocess, sys, tempfile, time
 
 prog, limit, seed = os.path.abspath(sys.argv[1]), float(sys.argv[2]), int((sys.argv[3:] or [1])[0])
 

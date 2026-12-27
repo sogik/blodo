@@ -271,8 +271,6 @@ priv struct Rack {
     next: u64 = 0u64
     /// Where the next one goes.
     at: u64 = 0u64
-    raw: u64 = 0u64
-    crc: u32 = 0u32
     filed: Vec<Filed> = []
     /// The file that is coming in several stretches.
     big: Filed = Filed {}
@@ -579,21 +577,6 @@ priv fn Presser.read(mut me: Presser, w: Press, n: u64, top: std.os.DirFd, mut s
         if got >= 0 && got.to_u64() < size { s.missed.push((i, SHRANK)) }
         if got > 0 { s.raw += got.to_u64() }
     }
-}
-
-/// Reads a file from `from` on, until `into` is full or the file ends. `path` ends with a zero.
-fn read_part(top: std.os.DirFd, path: [u8], from: u64, mut into: [u8]) -> u64 needs { Sys, std.os.Libc } fails { std.os.Errno } {
-    let how = OpenHow { flags: (std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | O_NOFOLLOW).to_u64(), resolve: NO_LINKS | BENEATH }
-    let fd = std.os.from_raw(Sys.openat2(SYS_OPENAT2, top.raw_fd().to_i64(), path, how, 24u64)?.to_i32())
-    defer std.os.close_quiet(move fd)
-    let done: u64 = 0u64
-    let len = into.len
-    while done < len {
-        let n = fd.pread(mut into[done..len], from + done)?
-        if n == 0u64 { break }
-        done += n
-    }
-    done
 }
 
 /// Turns what was read into what goes in the archive.

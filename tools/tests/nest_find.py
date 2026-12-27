@@ -1,5 +1,5 @@
 """The search in subfolders, in a real window: nest_find.py FOLDER [demo]"""
-import sys, os, time, re
+import sys, os, time
 sys.path.insert(0, os.path.dirname(__file__))
 from nest import *
 S = os.environ.get("PRUEBAS", "/tmp/explorer-pruebas")

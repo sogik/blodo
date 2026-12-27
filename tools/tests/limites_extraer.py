@@ -2,7 +2,7 @@
 
     limites_extraer.py OPTEST CASE...     grande muchos memoria mayusculas rar disco
 """
-import os, resource, shutil, struct, subprocess, sys, time, zipfile, zlib
+import os, shutil, struct, subprocess, sys, time, zipfile, zlib
 
 prog, cases = os.path.abspath(sys.argv[1]), sys.argv[2:]
 bad = 0

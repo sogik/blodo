@@ -221,7 +221,7 @@ if not only or "otra" in only:
     for _ in range(2): run(d + "/f.zip")
     check("no pisa nada", sorted(os.listdir(d)) == ["f", "f (2)", "f.zip"], os.listdir(d))
     said = run(d + "/f.zip", undo=True, trash=d + "/Trash"); check("deshacer lo quita", not os.path.exists(d + "/f (3)") and "deshecho" in said, said)
-    z([("x" * 9_000_000, b"")][:0] + [("n/a.bin", rnd.randbytes(3_000_000)), ("n/b.bin", rnd.randbytes(3_000_000))])(d + "/g.zip"); subprocess.run(["bsdtar", "-czf", d + "/g.tar.gz", "@" + d + "/g.zip"])
+    z([("n/a.bin", rnd.randbytes(3_000_000)), ("n/b.bin", rnd.randbytes(3_000_000))])(d + "/g.zip"); subprocess.run(["bsdtar", "-czf", d + "/g.tar.gz", "@" + d + "/g.zip"])
     os.mkdir(d + "/lleno")
     r = subprocess.run(["unshare", "-rm", "sh", "-c", f"mount -t tmpfs -o size=8m none {d}/lleno; cp {d}/g.zip {d}/lleno; {prog} {TRASH} unpack - - {d}/lleno/g.zip; rm {d}/lleno/g.zip; cp {d}/g.tar.gz {d}/lleno; {prog} {TRASH} unpack - - {d}/lleno/g.tar.gz; ls -A {d}/lleno"], capture_output=True, text=True)
     print(r.stderr.strip()); check("dicen que no cabe y no dejan nada", "no cabe" in r.stderr and "no queda espacio" in r.stderr and r.stdout.split() == ["g.tar.gz"], r.stdout)
