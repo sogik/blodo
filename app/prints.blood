@@ -17,8 +17,9 @@ pub struct Print {
     id: ui.ImageId = ui.ImageId.none()
     /// When it was last wanted.
     used: u64 = 0u64
-    /// How many times it could not be made. It is asked for again while that is few.
+    /// How many times in a row it could not be made, and from when it is asked for again.
     poor: u64 = 0u64
+    again: u64 = 0u64
 }
 
 pub struct Prints {
@@ -37,8 +38,9 @@ pub struct Prints {
 /// The most that is kept to come back to, in pictures and in bytes. The window can hold some more.
 priv const PRINTS_MOST: u64 = 640u64
 priv const PRINTS_BYTES: u64 = 64_000_000u64
-/// How many times one that could not be made is asked for again, before it is left.
-priv const PRINTS_TRIES: u64 = 3u64
+/// How long one that could not be made waits to be asked for again. Each time it is twice as long, so
+/// that a slow disk gets its time, and a file that never works costs next to nothing.
+priv const PRINTS_WAIT: u64 = 5_000u64 * MS
 /// The most that are wanted at once, however large the screen is. The graphics card has room for 1024.
 priv const WANTED_MOST: u64 = 1_000u64
 
@@ -103,21 +105,21 @@ priv fn App.missing_prints(mut a: App, most: u64, mut due: Vec<Model>) {
         if a.prints.made.index_of_opt(m.path) is .Some(at) {
             let made = a.prints.made.values_view_mut()
             made[at].used = a.now
-            // One that could not be made is asked for again, while it is few.
-            if made[at].model == m && (made[at].poor == 0u64 || made[at].poor >= PRINTS_TRIES) { continue }
+            // One that could not be made is asked for again, once its time has come.
+            if made[at].model == m && (made[at].poor == 0u64 || a.now < made[at].again) { continue }
         }
         if !due.contains(m) { due.push(move m) }
     }
 }
 
-/// Keeps a picture that has come. One that could not be made this time is noted, and asked for
-/// again while it is few. True if the window has to be drawn again.
+/// Keeps a picture that has come. One that could not be made this time is noted, to be asked for
+/// again later. True if the window has to be drawn again.
 fn App.printed(mut a: App, move model: Model, move made: Option<image.Image>) -> bool {
     a.prints.due.retain({ d => d != model })
     let path = model.path.clone()
     let poor = match a.prints.made.get_view(path) { .Some(p) if p.model == model => p.poor, _ => 0u64 }
     a.prints.drop(path)
-    let p = Print { model: move model, used: a.now, poor: poor + 1u64 }
+    let p = Print { model: move model, used: a.now, poor: poor + 1u64, again: a.now + (PRINTS_WAIT << std.num.min(poor, 10u64)) }
     if move made is .Some(im) {
         p.w = im.w.to_u64()
         p.h = im.h.to_u64()
