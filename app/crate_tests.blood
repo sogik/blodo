@@ -124,7 +124,7 @@ test "what is compressed is what was selected when it was asked" {
     a.pick_only(0u64)
     a.act(.Pack)
     // Meanwhile a copy ends, and what it left here is selected.
-    let _ = a.hear(.Done { id: 9u64, outcome: Outcome { text: "copiado", bad: false, undo: .Copy { paths: [path("/casa/c")] }, dir: path("/casa"), names: [bytes_of(b"c")] } })
+    let _ = a.hear(.Done { id: 9u64, outcome: Outcome { text: "copiado", bad: false, undo: .Copy { made: [Copied { path: path("/casa/c") }] }, dir: path("/casa"), names: [bytes_of(b"c")] } })
     answer(mut a, "/casa", ["a", "b", "c"], 1)
     assert screen(a) == "a b [c]"
     a.wants.clear()

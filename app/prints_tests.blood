@@ -257,6 +257,34 @@ test "one that is wanted again while it was being left is made" {
 /// The one number `i` of a folder, to be made small.
 priv fn model_in(root: str, i: u64) -> Model { Model { path: std.path.OsPath.from_str("$root/f$i.png"), mtime: 0, size: 1u64, room: (30u64, 30u64) } }
 
+test "one that could not be made is asked for again, each time later" {
+    let a = hung(["f.png"])
+    let m = a.prints.due[0u64].clone()
+    let _ = a.printed(m.clone(), .None)
+    // Not at once: whatever was wrong is still wrong.
+    a.want_prints()
+    assert due(a) == ""
+    a.now += PRINTS_WAIT
+    a.want_prints()
+    assert due(a) == "f.png"
+    let _ = a.printed(m, .None)
+    a.now += PRINTS_WAIT
+    a.want_prints()
+    assert due(a) == ""
+    a.now += PRINTS_WAIT
+    a.want_prints()
+    assert due(a) == "f.png"
+}
+
+test "one with nothing to see is not asked for again" {
+    let a = hung(["f.png"])
+    let m = a.prints.due[0u64].clone()
+    let _ = a.hear(.Printed { model: m, made: .None })
+    a.now += PRINTS_WAIT * 1_000u64
+    a.want_prints()
+    assert due(a) == ""
+}
+
 test "those who make them leave what nobody wants" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

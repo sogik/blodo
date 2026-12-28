@@ -15,8 +15,11 @@ priv fn all_of(t: Texts) -> Vec<(str, str)> fails { std.json.Bad } {
         let key = std.buf.get<str>(keys, i).clone()
         let value = std.buf.get<std.json.Value>(values, i)
         if value.as_str() is .Some(text) { out.push((key.clone(), text)) }
-        for part in ["one", "many"] {
-            if value.get_view(part) is .Some(v) && v.as_str() is .Some(text) { out.push(("$key.$part", text)) }
+        // Some are in a group of their own.
+        if value is .Object { keys: parts, values: texts } {
+            for j in 0u64..std.buf.len<str>(parts) {
+                if std.buf.get<std.json.Value>(texts, j).as_str() is .Some(text) { out.push(("$key.${std.buf.get<str>(parts, j)}", text)) }
+            }
         }
     }
     out

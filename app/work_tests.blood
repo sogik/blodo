@@ -30,7 +30,7 @@ test "short jobs do not wait for a long one, unless it has their things in hand"
             Job.Trash { paths: [way("/casa/x"), way("/casa/a")] }
             Job.NewFolder { dir: way("/mnt/hdd/copias") }
             rename_job("/casa", "x", "y")
-            Job.Undo { what: .Copy { paths: [way("/casa/otra")] } }
+            Job.Undo { what: .Copy { made: [Copied { path: way("/casa/otra") }] } }
         ] {
             id += 1u64
             l.hire(Task.new(id, here, job.clone()))

@@ -61,6 +61,9 @@ pub enum Said {
     Viewed { quest: u64, sight: Sight }
     /// A small picture for the grid, or nothing if there is nothing to see in that file.
     Printed { model: Model, made: Option<image.Image> }
+    /// The picture could not be made this time: its program is not there, or it took too long.
+    /// It may be asked for again.
+    NotMade { model: Model }
 }
 
 /// A folder as it was read.

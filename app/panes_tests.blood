@@ -632,7 +632,7 @@ test "each side searches on its own" {
     let _ = a.cross()
     a.type_in("nota")
     a.dig()
-    assert wishes(mut a) == "busca 'x' en /casa/docs, busca 'nota' en /casa"
+    assert wishes(mut a) == "busca 'x' en /casa/docs otra vez, busca 'nota' en /casa otra vez"
     assert asker(mine) == 1u64 && asker(a.pane.quest) == 0u64
     // Each one takes its own answers, in whatever order they come.
     let page = page_of("/casa/docs", ["hondo/x"])

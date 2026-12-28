@@ -128,11 +128,16 @@ pub fn App.reopen_tab(mut a: App) {
     a.show_tab(a.pane.tabs.len() - 1u64)
 }
 
+/// The folder on screen, or the one on its way when it has not come.
+fn Pane.on_screen(p: Pane) -> std.path.OsPath {
+    if p.trip is .Some(t) { t.path.clone() } else { p.page.path.clone() }
+}
+
 /// Their folders, as the file of the settings has them. The trash has no address.
 fn Pane.tab_addresses(p: Pane) -> str {
     let out = ""
     for i in 0u64..p.tabs.len() {
-        let one = address_of(if i == p.tab { p.page.path } else { p.tabs[i].stop.path })
+        let one = address_of(if i == p.tab { p.on_screen() } else { p.tabs[i].stop.path })
         if one.len > 0u64 && out.len > 0u64 { out.push(" ") }
         out.push(one)
     }
@@ -161,12 +166,12 @@ pub fn App.farewell(mut a: App) -> Vec<Change> {
     // The first one is the one on the left.
     if a.right { a.trade() }
     let out: Vec<Change> = [
-        Change { key: "folder", value: address_of(a.pane.page.path) }
+        Change { key: "folder", value: address_of(a.pane.on_screen()) }
         Change { key: "tabs", value: a.pane.tab_addresses() }
     ]
     // Who never has two does not need to read about them there.
     if !a.two() && a.settings.beside_tabs.len() == 0u64 { return out }
-    out.push(Change { key: "beside", value: if a.other is .Some(p) { address_of(p.page.path) } else { "" } })
+    out.push(Change { key: "beside", value: if a.other is .Some(p) { address_of(p.on_screen()) } else { "" } })
     out.push(Change { key: "beside_tabs", value: if a.other is .Some(p) { p.tab_addresses() } else { "" } })
     out
 }

@@ -17,6 +17,9 @@ pub struct Print {
     id: ui.ImageId = ui.ImageId.none()
     /// When it was last wanted.
     used: u64 = 0u64
+    /// How many times in a row it could not be made, and from when it is asked for again.
+    poor: u64 = 0u64
+    again: u64 = 0u64
 }
 
 pub struct Prints {
@@ -35,6 +38,9 @@ pub struct Prints {
 /// The most that is kept to come back to, in pictures and in bytes. The window can hold some more.
 priv const PRINTS_MOST: u64 = 640u64
 priv const PRINTS_BYTES: u64 = 64_000_000u64
+/// How long one that could not be made waits to be asked for again. Each time it is twice as long, so
+/// that a slow disk gets its time, and a file that never works costs next to nothing.
+priv const PRINTS_WAIT: u64 = 5_000u64 * MS
 /// The most that are wanted at once, however large the screen is. The graphics card has room for 1024.
 priv const WANTED_MOST: u64 = 1_000u64
 
@@ -99,26 +105,40 @@ priv fn App.missing_prints(mut a: App, most: u64, mut due: Vec<Model>) {
         if a.prints.made.index_of_opt(m.path) is .Some(at) {
             let made = a.prints.made.values_view_mut()
             made[at].used = a.now
-            if made[at].model == m { continue }
+            // One that could not be made is asked for again, once its time has come.
+            if made[at].model == m && (made[at].poor == 0u64 || a.now < made[at].again) { continue }
         }
         if !due.contains(m) { due.push(move m) }
     }
 }
 
-/// Keeps a picture that has come, or that there is none. True if the window has to be drawn again.
+/// Keeps a picture that has come. One that could not be made this time is noted, to be asked for
+/// again later. True if the window has to be drawn again.
 fn App.printed(mut a: App, move model: Model, move made: Option<image.Image>) -> bool {
     a.prints.due.retain({ d => d != model })
     let path = model.path.clone()
+    let poor = match a.prints.made.get_view(path) { .Some(p) if p.model == model => p.poor, _ => 0u64 }
     a.prints.drop(path)
-    let p = Print { model: move model, used: a.now }
+    let p = Print { model: move model, used: a.now, poor: poor + 1u64, again: a.now + (PRINTS_WAIT << std.num.min(poor, 10u64)) }
     if move made is .Some(im) {
         p.w = im.w.to_u64()
         p.h = im.h.to_u64()
         p.points = move im.pixels
+        p.poor = 0u64
         a.prints.fresh += 1u64
         a.prints.held += p.w * p.h * 4u64
     }
     a.prints.made.insert(move path, move p)
+    a.prints.trim()
+    a.settings.grid
+}
+
+/// Remembers that there is nothing to see of it, so that it is not asked for again.
+fn App.no_looks(mut a: App, move model: Model) -> bool {
+    a.prints.due.retain({ d => d != model })
+    let path = model.path.clone()
+    a.prints.drop(path)
+    a.prints.made.insert(move path, Print { model: move model, used: a.now })
     a.prints.trim()
     a.settings.grid
 }
@@ -189,6 +209,13 @@ fn Line.leave_model(l: Line, m: Model, done: bool) {
     })
 }
 
+/// Whether a sight could not be made because the way to do it is not ready now: its program is
+/// not there, or it took too long.
+priv fn poor_way(s: Sight) -> bool {
+    if s is .Nothing { code } { return program_missing(code) is .Some(_) || code == std.os.ETIMEDOUT }
+    false
+}
+
 /// Makes small pictures until the line is hung up. Several of these run.
 pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
     while true {
@@ -203,9 +230,15 @@ pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys
             let _ = l.looking.fetch_sub(1u64, .SeqCst)
             let done = got is .Some(_)
             if move got is .Some(sight) {
-                let made: Option<image.Image> = .None
-                if move sight is .Picture { pic } { made = .Some(move pic.image) }
-                l.say(.Printed { model: m.clone(), made: move made })
+                let poor = poor_way(sight)
+                if move sight is .Picture { pic } {
+                    l.say(.Printed { model: m.clone(), made: .Some(move pic.image) })
+                } else if poor {
+                    // Its program is not there, or it took too long. It may be made now.
+                    l.say(.NotMade { model: m.clone() })
+                } else {
+                    l.say(.Printed { model: m.clone(), made: .None })
+                }
             }
             l.leave_model(m, done)
         }

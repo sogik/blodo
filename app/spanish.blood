@@ -177,7 +177,7 @@ pub const SPANISH: Texts = Texts {
     unliked: "quitado de favoritos: {0}"
     liked_already: "ya está en la barra lateral: {0}"
     nothing_to_paste: "no hay archivos que pegar"
-    nothing_to_undo: "no hay nada que deshacer"
+    paste_waits: "no se pegó nada: la carpeta va en camino"
     hidden_on: "se ven los archivos ocultos"
     hidden_off: "los archivos ocultos no se ven"
 
@@ -198,6 +198,7 @@ pub const SPANISH: Texts = Texts {
     changed: "cambió mientras se leía"
     damaged: "está dañado o incompleto"
     locked: "pide una contraseña"
+    too_long: "tardó demasiado"
     leads_out: "su nombre lleva fuera de la carpeta"
     no_program: "falta el programa {0}"
     bin_disk_full: "el disco está lleno del todo, vacía la papelera para hacer sitio"
@@ -235,6 +236,7 @@ pub const SPANISH: Texts = Texts {
     copied_not_removed: "{0} está copiado, pero el original no se pudo quitar: {1}"
     has_special: "tiene archivos especiales"
     changed_meanwhile: "algo cambió mientras se copiaba"
+    nothing_inside: "no hay nada dentro que copiar"
     half_back: "{0}, {1} está a medias y el original sigue entero"
     copy_incomplete: "copia incompleta{0}"
     pack_odd_name: "no se puede comprimir así: el nombre tiene que acabar en .zip, .tar.zst, .tar.gz o .tar.xz"
@@ -260,8 +262,13 @@ pub const SPANISH: Texts = Texts {
     item_restored: Noun { one: "elemento recuperado", many: "elementos recuperados" }
     item_erased: Noun { one: "elemento borrado", many: "elementos borrados" }
     item_gone: Noun { one: "elemento borrado para siempre", many: "elementos borrados para siempre" }
-    undone: "deshecho"
-    undone_and: "deshecho: {0}"
+    undoing: UndoTexts {
+        nothing: "no hay nada que deshacer"
+        done: "deshecho"
+        done_and: "deshecho: {0}"
+        copy_left: "{0} ya no es la copia, así que se queda"
+        copies_left: "{0} ya no son las copias, así que se quedan"
+    }
     packed: "{0}: {1} en {2}{3}"
     pack_stopped: "parado: no se ha comprimido nada"
     unpack_stopped: "parado: no se ha extraído nada"
