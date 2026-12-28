@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
   # Changes to the packaging are built too, without a release.
   pull_request:
-    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/build.sh, tools/install.sh, clang-wgpu]
+    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/build.sh, tools/install.sh, tools/wgpu.sh, clang-wgpu]
 
 permissions:
   contents: read
@@ -26,10 +26,8 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
-            wgpu_sum: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
           - arch: aarch64
             runner: ubuntu-24.04-arm
-            wgpu_sum: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
     name: AppImage for ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     # Old on purpose: what is built here opens on any system at least as new.
@@ -43,7 +41,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 file \
-            clang-19 libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
+            clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
             libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
             libzstd-dev liblzma-dev
@@ -51,14 +49,21 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Its key changes with the version and the script, so a new build starts on its own.
+      - name: Cache wgpu-native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/wgpu-native-build
+            ~/.local/wgpu-native
+          key: wgpu-native-${{ matrix.arch }}-${{ env.WGPU }}-${{ hashFiles('tools/wgpu.sh') }}
+
       - name: Install Blood and wgpu-native
         run: |
           curl -fsSL --retry 3 https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD"
-          curl -fsSL --retry 3 -o /tmp/wgpu.zip \
-            "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-${{ matrix.arch }}-release.zip"
-          echo "${{ matrix.wgpu_sum }}  /tmp/wgpu.zip" | sha256sum -c -
-          mkdir -p ~/.local/wgpu-native
-          unzip -q /tmp/wgpu.zip -d ~/.local/wgpu-native
+          # Built here, in the container that the AppImage is packed in, and with the small
+          # GPU allocations: see pkg/ui/README.md.
+          ./tools/wgpu.sh
           # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
           cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
 
@@ -104,7 +109,7 @@ jobs:
           | `Blodo-x86_64.AppImage` | PCs with Intel or AMD |
           | `Blodo-aarch64.AppImage` | 64-bit ARM |
 
-          It needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35) and a graphics card with Vulkan.
+          It needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36) and a graphics card with Vulkan.
           NOTES
           # Run again for the same tag, it only changes the files.
           if gh release view "$TAG" >/dev/null 2>&1; then

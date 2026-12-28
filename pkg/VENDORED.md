@@ -22,6 +22,7 @@ test targets plus `verify` dependencies were stripped from the manifests.
 | `linux/wgpu_linux.c` | Vulkan-only initialization, deferred creation of unused pipelines at startup, lazy system font resolution, fallback font rendering, and room for 1024 images at once instead of 256, for the grid's thumbnails on large screens. |
 | `linux/desktop_linux.h`, `linux/shell_linux.h`, `linux/wayland_linux.c`, `linux/wayland_stubs.c` | Window icon, KDE titlebar colors (including live theme switching), and Wayland file clipboard supporting URI lists, GNOME format, and KDE cut markers. |
 | `linux/chain_linux.h`, `linux/text_linux.c`, `linux/ui_linux.h`, `package.blood` | On-demand Fontconfig initialization for fallback fonts, HarfBuzz shaping for measurement and drawing, FriBidi RTL ordering for Arabic/Hebrew, and ignoring explicit bidi override/isolate controls in filenames. |
+| `README.md` | How to build wgpu-native with small GPU allocations (`tools/wgpu.sh`). |
 
 When upgrading Blood, replace the vendored `pkg/ui` and `pkg/abi` sources from the new tag,
 reapply the local patches above, and run `blood pkg update` to refresh `package.lock`.

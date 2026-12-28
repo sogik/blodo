@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs ./blodo as Blodo-<arch>.AppImage, a single file that runs on any Linux with glibc 2.34 or newer.
+# Packs ./blodo as Blodo-<arch>.AppImage, a single file that runs on any Linux with glibc 2.35 or newer.
 # Usage: tools/appimage.sh [VERSION]
 # Meant for the release workflow, on Debian 12: what is built on a newer system does not open on an older one.
 set -euo pipefail
@@ -7,7 +7,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="${1:-dev}"
 arch="$(uname -m)"
-oldest=2.34
+# wgpu-native from source (tools/wgpu.sh) asks for hypot, which glibc only has from 2.35.
+oldest=2.35
 out="$root/Blodo-$arch.AppImage"
 
 # The part that mounts the file and starts what is inside.
