@@ -221,6 +221,13 @@ test "many entries: every core gives the same details as one" {
         }
         assert b.missing().len() == 0u64
         assert a.same(b)
+        // Given up on by all cores at once: what came is right, and the rest is still to be asked.
+        let d = c.clone()
+        assert !d.stat_quick(dir, 0u64, d.len(), 0u64)
+        for i in 0u64..d.len() { assert !d.meta[i].known || d.meta[i] == a.meta[i] }
+        let left = d.missing()
+        d.put(left[0u64..left.len()], d.look_at(dir, left[0u64..left.len()], true, std.u64.MAX))
+        assert a.same(d)
         assert a.same_names(c)
         assert !a.same(c)
         a.sort()

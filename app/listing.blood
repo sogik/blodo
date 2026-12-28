@@ -216,7 +216,8 @@ priv fn Listing.stat_spread(mut l: Listing, dir: std.os.DirFd, from: u64, to: u6
         let probe = Probe {}
         let base = from + chunk * STAT_CHUNK
         for k in 0u64..part.len {
-            if (k & 31u64) == 0u64 && std.perf.now_ns() > until { return }
+            // Looked at before each one: where one takes long, a few of them already hold back the names.
+            if std.perf.now_ns() > until { return }
             let i = base + k
             part[k] = stat_one(fd, names, start[i].to_u64(), width[i].to_u64(), part[k], guard, mut probe)
         }
