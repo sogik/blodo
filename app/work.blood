@@ -76,7 +76,7 @@ pub fn Job.touches(j: Job) -> Vec<std.path.OsPath> {
         .Undo { what } => match what {
             .Nothing => []
             .NewFolder { path } => [path.clone()]
-            .Copy { paths } => paths.clone()
+            .Copy { made } => made.map({ c => c.path.clone() })
             .Move { pairs } => {
                 let out: Vec<std.path.OsPath> = []
                 for m in pairs {

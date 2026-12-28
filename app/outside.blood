@@ -27,8 +27,9 @@ struct Order {
     patience: u64 = PATIENCE
 }
 
-/// What it said, and whether it ended well by itself.
-struct Told { text: std.bytes.Bytes, fine: bool }
+/// What it said, and whether it ended well by itself. `late` when it took too long, so what it
+/// said may be cut.
+struct Told { text: std.bytes.Bytes, fine: bool, late: bool = false }
 
 fn Order.run(o: Order, wanted: || -> bool from { wanted }) -> Told needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: if o.aloud { .MergeStdout } else { .Null }, own_group: true, reset_sigpipe: true }
@@ -49,7 +50,7 @@ fn Order.run(o: Order, wanted: || -> bool from { wanted }) -> Told needs { std.s
     }
     if more {
         (move c).abort()
-        return Told { text: move text, fine: false }
+        return Told { text: move text, fine: false, late: std.perf.now_ns() >= until }
     }
     let end: Option<std.sys.Exit> = try { .Some((move c).close()?) } catch { std.sys.IoError { .. } => .None }
     Told { text: move text, fine: end is .Some(e) && e is .Code { code: 0u8 } }
@@ -111,6 +112,7 @@ fn page_at(path: std.path.OsPath, page: u64, room: (u64, u64), wanted: || -> boo
     let n = "${page + 1u64}"
     let told = Order { argv: words(["pdfinfo", "-f", "$n", "-l", "$n", ""], path), missing: NO_PDFTOPPM, aloud: true, most: TEXT_MOST }.run(wanted)?
     let s = folio_in(told.text.view_of())
+    if told.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
     if !told.fine || s.w < 1.0 || s.h < 1.0 {
         // It may have had more pages when this one was asked for.
         if page > 0u64 { return page_at(path, 0u64, room, wanted)? }
@@ -121,7 +123,10 @@ fn page_at(path: std.path.OsPath, page: u64, room: (u64, u64), wanted: || -> boo
     // What is left over of a dot counts as a whole one, so half of one is left out.
     let dots = 72.0 * (if s.w * most_h >= s.h * most_w { (most_w - 0.5) / s.w } else { (most_h - 0.5) / s.h })
     let made = Order { argv: words(["pdftoppm", "-q", "-cropbox", "-r", "$dots", "-f", "$n", "-l", "$n", "-singlefile", ""], path), missing: NO_PDFTOPPM }.run(wanted)?
-    let .Some(im) = picture_in(made.text.view_of()) else { return .Nothing { code: DAMAGED } }
+    let .Some(im) = picture_in(made.text.view_of()) else {
+        if made.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+        return .Nothing { code: DAMAGED }
+    }
     // It could be as large as anybody wanted, so what counts of its size is its shape.
     let w = im.w.to_u64() * 8u64
     let h = im.h.to_u64() * 8u64
@@ -180,12 +185,12 @@ priv const FFMPEG: [str; 6] = ["ffmpeg", "-v", "error", "-nostdin", "-protocol_w
 
 /// The first picture that `ffmpeg` gets out of a file: `before` and `after` are what it is told of
 /// how to read it and how to write it.
-priv fn by_ffmpeg(path: std.path.OsPath, before: [str], after: [str], wanted: || -> bool from { wanted }) -> std.bytes.Bytes needs { std.sys.Process } fails { std.os.Errno, Stopped } {
+priv fn by_ffmpeg(path: std.path.OsPath, before: [str], after: [str], wanted: || -> bool from { wanted }) -> Told needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let argv: Vec<std.bytes.Bytes> = []
     for part in [words(FFMPEG, path), words(before, path), words(["-i", ""], path), words(after, path), words(["-frames:v", "1", "-f", "image2pipe", "-c:v", "qoi", "-"], path)] {
         for w in part { argv.push(w.clone()) }
     }
-    Order { argv: move argv, missing: NO_FFMPEG }.run(wanted)?.text
+    Order { argv: move argv, missing: NO_FFMPEG }.run(wanted)?
 }
 
 /// A moment of a video, or the cover of a song. Nothing if it has none.
@@ -193,26 +198,36 @@ fn still_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { w
     let asked = "stream=width,height,sample_aspect_ratio:stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
     let told = Order { argv: words(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0", "-show_entries", asked, "-of", "default=nw=1", ""], path), missing: NO_FFMPEG, most: TEXT_MOST }.run(wanted)?
     let c = clip_in(told.text.view_of())
-    if c.w == 0u64 || c.h == 0u64 { return .None }
+    if c.w == 0u64 || c.h == 0u64 {
+        // Without a stream there is nothing to show, unless the probe was cut short.
+        if told.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+        return .None
+    }
     let (w, h) = fit_in(c.w, c.h, room)
     let fit: [str; 4] = ["-map", "0:v:0", "-vf", "scale=$w:$h"]
     // Many begin in black, so it is one a little further on. Those that are whole by themselves are
     // the quickest to get, and one of them will do.
     if !c.cover {
         let quick = by_ffmpeg(path, ["-threads", "1", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", "${c.secs / 10.0}"], fit, wanted)?
-        if picture_in(quick.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() }) }
+        if picture_in(quick.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() }) }
     }
     let any = by_ffmpeg(path, [], fit, wanted)?
-    let .Some(im) = picture_in(any.view_of()) else { return .None }
+    let .Some(im) = picture_in(any.text.view_of()) else {
+        if any.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+        return .None
+    }
     .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() })
 }
 
 /// A photo of a kind that is not opened here. Nothing if it is not one.
 fn photo_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let whole = by_ffmpeg(path, [], [], wanted)?
-    try { picture_of(whole.view_of(), room, wanted)? } catch {
+    try { picture_of(whole.text.view_of(), room, wanted)? } catch {
         image.Error.PixelLimit { w, h } => photo_in(path, w.to_u64(), h.to_u64(), .None, room, wanted)?
-        image.Error.Unsupported | image.Error.Malformed => .None
+        image.Error.Unsupported | image.Error.Malformed => {
+            if whole.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+            .None
+        }
     }
 }
 
@@ -227,12 +242,15 @@ fn photo_in(path: std.path.OsPath, w: u64, h: u64, turn: Option<u8>, room: (u64,
     let (to_w, to_h) = if lying { (fit_h, fit_w) } else { (fit_w, fit_h) }
     let before: Vec<str> = if turn is .Some(_) { ["-noautorotate"] } else { [] }
     let made = by_ffmpeg(path, before, ["-vf", "scale=$to_w:$to_h:flags=area"], wanted)?
-    let .Some(im) = picture_in(made.view_of()) else { return .None }
+    let .Some(im) = picture_in(made.text.view_of()) else {
+        if made.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+        return .None
+    }
     .Some(Picture { image: turned(move im, turn ?? 1u8), w: own_w, h: own_h })
 }
 
 /// A drawing that `svg` would not draw well. Nothing if there is nobody else to do it.
-fn drawing_by_another(path: std.path.OsPath, bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { Stopped } {
+fn drawing_by_another(path: std.path.OsPath, bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { Stopped, std.os.Errno } {
     let own = try { svg.probe_svg_viewport(bytes, 0u64, 0u64)? } catch { svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => return .None }
     if own.width == 0u64 || own.height == 0u64 { return .None }
     let pic = Picture { image: image.Image { w: 0u32, h: 0u32, pixels: [] }, w: own.width, h: own.height, drawn: true }
@@ -241,6 +259,7 @@ fn drawing_by_another(path: std.path.OsPath, bytes: [u8], room: (u64, u64), want
         std.os.Errno { .. } => return .None
         Stopped {} => fail Stopped {}
     }
+    if told.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
     let .Some(im) = picture_in(told.text.view_of()) else { return .None }
     pic.image = move im
     .Some(move pic)

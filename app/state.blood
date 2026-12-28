@@ -256,6 +256,8 @@ pub struct App {
     undos: Vec<Undo> = []
     note: Option<Note> = .None
     mode: Mode = .Browse
+    /// What was selected when the menu was opened.
+    menu_for: Vec<std.path.OsPath> = []
     field: ui.TextField = ui.TextField {}
     /// The format of the last archive that was made, or of the one that is being named.
     form: Form = .Zip
@@ -425,6 +427,22 @@ fn App.tally(mut a: App) {
     }
 }
 
+/// Selects the entries with these paths that are still shown, and nothing else.
+fn App.pick_these(mut a: App, paths: Vec<std.path.OsPath>) {
+    let want: std.Map<std.path.OsPath, bool> = std.Map.new<std.path.OsPath, bool>()
+    for p in paths { want.insert(p.clone(), true) }
+    a.pick_none()
+    a.pane.cursor = NONE
+    for r in 0u64..a.pane.rows.len() {
+        let e = a.pane.rows[r].to_u64()
+        if want.index_of_opt(a.pane.page.entry(e)) is .None { continue }
+        a.pane.picked[e] = true
+        if a.pane.cursor == NONE { a.pane.cursor = r }
+    }
+    a.pane.anchor = a.pane.cursor
+    a.tally()
+}
+
 /// The selected entries in the order shown.
 pub fn App.picks(a: App) -> Vec<u64> {
     let out: Vec<u64> = []
@@ -501,6 +519,8 @@ priv fn App.ask_for(mut a: App, path: std.path.OsPath) {
 
 /// Sets off for a folder. If it was seen lately it shows now, and is read again behind.
 pub fn App.travel(mut a: App, move trip: Trip) {
+    // Going somewhere is being done with the name being written, which is taken first.
+    let _ = a.done_writing()
     a.mode = .Browse
     a.drag = .None
     a.focus = .List
@@ -517,6 +537,7 @@ pub fn App.travel(mut a: App, move trip: Trip) {
 
 pub fn App.go(mut a: App, path: std.path.OsPath) {
     if a.pane.opened && a.pane.trip is .None && path == a.pane.page.path {
+        let _ = a.done_writing()
         a.mode = .Browse
         a.focus = .List
         // Asking for the folder of a search is asking for the folder itself.
@@ -595,6 +616,8 @@ fn App.arrive(mut a: App, move page: Page) {
 }
 
 priv fn App.enter(mut a: App, t: Trip, move page: Page) {
+    // The list is another one, so a name being written has nothing left to point at.
+    a.drop_writing()
     if a.pane.opened {
         a.log(t.step, a.here(), page.path)
         a.take_off()
@@ -917,7 +940,11 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             a.saw(quest, move sight)
             false
         }
-        .Printed { model, made } => a.printed(move model, move made)
+        .Printed { model, made } => match move made {
+            .Some(im) => a.printed(move model, .Some(move im))
+            .None => a.no_looks(move model)
+        },
+        .NotMade { model } => a.printed(move model, .None),
         .NotStarted { path } => {
             a.tell(if path is .Some(p) { fill(a.t.cannot_start, [shown_name(leaf(p))]) } else { a.t.cannot_terminal.clone() }, true)
             true
