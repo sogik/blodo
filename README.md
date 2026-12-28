@@ -122,9 +122,12 @@ Uses Linux syscalls including `statx`, `openat2`, and `renameat2`.
 1. Install Blood **0.0.25**, Clang with C23 support (plus `llvm-profdata` for PGO), and
    development libraries for Wayland, xkbcommon, XCB with RandR, FreeType, HarfBuzz,
    Fontconfig, FriBidi, `libdeflate`, `zlib` (or `zlib-ng`), `libzstd`, and `liblzma`.
-2. Place [wgpu-native](https://github.com/gfx-rs/wgpu-native) **29.0.1.1** in
-   `~/.local/wgpu-native`. The [clang-wgpu](clang-wgpu) wrapper expects
-   `include/webgpu/webgpu.h`, `include/webgpu/wgpu.h`, and `lib/libwgpu_native.so` there.
+2. Build [wgpu-native](https://github.com/gfx-rs/wgpu-native) **29.0.1.1** into
+   `~/.local/wgpu-native` with `./tools/wgpu.sh`: it reserves 60 MiB of GPU memory instead
+   of 240 MiB. It needs Rust, which it installs for itself when missing. The official
+   release zip, unpacked in the same place, also works if you would rather not have Rust.
+   The [clang-wgpu](clang-wgpu) wrapper expects `include/webgpu/webgpu.h`,
+   `include/webgpu/wgpu.h`, and `lib/libwgpu_native.so` there.
 3. From the repository root, run the test suite and build the optimized binary:
 
 ```sh

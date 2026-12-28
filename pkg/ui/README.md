@@ -93,7 +93,7 @@ BLOOD_CC="$PWD/wgpu-cc" blood build ui.smoke.main -o smoke
 
 ### Linux: use less GPU memory
 
-The official wgpu-native v29 builds reserve GPU memory in large blocks, starting at 128 MiB on the device and 64 MiB visible to the CPU, however small the window. The C API cannot change this. To reserve less, build wgpu-native from source with this line in `src/conv.rs` in place of `memory_hints: Default::default(),`:
+The official wgpu-native v29 builds reserve GPU memory in large blocks, starting at 128 MiB on the device and 64 MiB visible to the CPU, however small the window. The C API cannot change this. [tools/wgpu.sh](../../tools/wgpu.sh) builds it with the one line below and installs it in `~/.local/wgpu-native`: 240 MB of GPU memory become 60 MB. To do it by hand, build wgpu-native from source with this line in `src/conv.rs` in place of `memory_hints: Default::default(),`:
 
 ```rust
 memory_hints: wgt::MemoryHints::MemoryUsage,
