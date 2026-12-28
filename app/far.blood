@@ -6,10 +6,12 @@ priv const NETWORK: [str; 9] = ["nfs", "nfs4", "cifs", "smb3", "9p", "ceph", "af
 
 /// Whether what is mounted may be a server's. A program can pretend to be a disk (`fuse`), and most
 /// of those bring something from the network. The one every desktop has, for programs kept in a
-/// sandbox, does not.
+/// sandbox, does not, nor do AppImages.
 fn is_far(m: Mount) -> bool {
     for n in NETWORK { if m.kind == n { return true } }
     if m.kind == "fuse.portal" { return false }
+    // An AppImage that is running, this program's own among them: it is a file of this computer.
+    if std.text.starts_with(m.kind, "fuse") && std.bytes.starts_with(leaf(m.path), b".mount_") { return false }
     (m.kind == "fuse" || std.text.starts_with(m.kind, "fuse.")) && !std.text.starts_with(m.source, "/dev/")
 }
 

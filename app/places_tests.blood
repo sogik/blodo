@@ -10,6 +10,7 @@ priv const TABLE: str = "42 1 259:5 / / rw,noatime shared:1 - ext4 /dev/nvme0n1p
 81 42 0:61 / /mnt/nas rw shared:9 master:3 - nfs4 nas:/datos rw
 82 42 7:1 / /snap/core/1 ro - squashfs /dev/loop1 ro
 83 42 0:80 / /run/user/1000/doc rw - fuse.portal portal rw
+84 42 0:81 / /tmp/.mount_BlodoXa1 ro - fuse.Blodo-x86_64.AppImage Blodo-x86_64.AppImage ro
 basura
 "
 
