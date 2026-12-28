@@ -182,6 +182,15 @@ test "moving keeps both when the name is taken, and can be undone" {
         let same = perform(.Put { from: [at(root, "foto.jpg")], into: std.path.OsPath.from_str(root), copy: false }, own, SPANISH, p)
         assert same.text == "ya estaba aquí"
         assert list_text(root) == "d | foto.jpg | otra.jpg"
+        // Nor does it when that place is written another way, for a file or a folder.
+        std.sys.Fs.symlink(".", "$root/aqui")?
+        for into in [at(root, "aqui"), at(root, "d/.."), std.path.OsPath.from_str("$root/")] {
+            assert perform(.Put { from: [at(root, "foto.jpg"), at(root, "d")], into: into.clone(), copy: false }, own, SPANISH, p).text == "ya estaba aquí"
+        }
+        assert list_text(root) == "d | aqui | foto.jpg | otra.jpg" || list_text(root) == "aqui | d | foto.jpg | otra.jpg"
+        // One that is not there says so.
+        let gone = perform(.Put { from: [at(root, "nada")], into: at(root, "d"), copy: false }, own, SPANISH, p)
+        assert gone.bad && gone.text == fill(SPANISH.is_gone, ["nada"])
     }
 }
 
@@ -983,5 +992,27 @@ test "what waits for the other threads goes before the folders, and also when so
         assert std.sys.Fs.read_text("$root/all/leaf.txt")? == "hoja"
         for i in 0u64..62u64 { assert std.sys.Fs.read_text("$root/all/f$i.txt")? == "$i" }
         assert std.sys.Fs.exists("$root/real")?
+    }
+}
+
+test "one that is gone does not keep the others from being moved" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/all")?
+        // Three handfuls, and the one that is gone is in the first.
+        let paths: Vec<std.path.OsPath> = []
+        for i in 0u64..150u64 {
+            if i != 5u64 { std.sys.Fs.write("$root/f$i", std.bytes.of_str("$i"))? }
+            paths.push(at(root, "f$i"))
+        }
+        for flag in [NO_REPLACE, NO_SUCH_FLAG] {
+            let moved = put(paths, at(root, "all"), false, SPANISH, p, flag)
+            assert moved.bad && moved.text == "f5 ya no existe (149 elementos movidos)"
+            assert !perform(.Undo { what: moved.undo.clone() }, at(root, "Trash"), SPANISH, p).bad
+            assert list_text("$root/all") == ""
+        }
     }
 }

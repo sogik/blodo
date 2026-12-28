@@ -431,10 +431,11 @@ priv fn counted(stem: [u8]) -> (u64, u64) {
 }
 
 /// Moves `from` into `dir` as `name`, or as the first free name after it. Returns where it is now.
-priv fn move_into(from: std.path.OsPath, dir: std.path.OsPath, name: [u8], whole: bool, alone: bool, flag: u32 = NO_REPLACE) -> std.path.OsPath
+/// Those before number `first` are known to be taken, so they are not asked for again.
+priv fn move_into(from: std.path.OsPath, dir: std.path.OsPath, name: [u8], whole: bool, alone: bool, flag: u32 = NO_REPLACE, first: u64 = 1u64) -> std.path.OsPath
     needs { Sys } fails { std.os.Errno }
 {
-    for n in 1u64..10_000u64 {
+    for n in first..10_000u64 {
         let to = dir.join(numbered(name, n, whole).view_of())
         let code = try { move_entry(from.view_of(), to.view_of(), alone, flag)?; 0 } catch { e => e.code }
         if code == 0 { return to }
@@ -660,7 +661,8 @@ priv fn path_turns(path: std.path.OsPath) -> bool needs { Sys, std.os.Libc } {
 }
 
 /// Adds up what will be copied to the folder `into`, and says why it does not fit if it does not.
-/// Also tells apart which of `from` are folders.
+/// Also tells apart which of `from` are folders. What cannot be looked at goes with them, so it comes
+/// after whatever else was chosen, in case that is inside it.
 priv fn make_room(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, p: Progress, mut files: Vec<u64>, mut folders: Vec<u64>) -> Option<str>
     needs { Sys, std.os.Libc, std.tasks.Tasks }
 {
@@ -668,20 +670,33 @@ priv fn make_room(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool,
     let fs = StatVfs {}
     let known = try { let _ = Sys.statvfs(c_path(into.view_of()).view_of(), mut fs)?; true } catch { _ => false }
     let need: u64 = 0u64
-    for i in 0u64..from.len() {
-        let st = look(from[i].view_of(), false)
-        let kind = if st is .Some(here) { here.mode.to_u32() & S_IFMT } else { 0u32 }
-        if kind == S_IFDIR { folders.push(i) } else { files.push(i) }
-        let .Some(here) = st else { continue }
-        let near = same_disk(here, there)
-        if near && !copy { continue }
-        let w = if kind == S_IFDIR { weigh(from[i], p) }
-            // A file with holes takes up less than it says.
-            else if kind == S_IFREG { Weight { bytes: here.size, room: std.num.min(here.size, here.blocks * 512u64) } }
-            else { Weight {} }
-        p.total.fetch_add(w.bytes, .Relaxed)
-        // Inside one disk some systems copy without taking up space.
-        if !near || fs.copies_take_space() { need = need.saturating_add(w.room) }
+    // What each is, asked by several threads a slice at a time: a selection of hundreds of thousands
+    // must not reserve one slot per path before anything has happened.
+    let at: u64 = 0u64
+    while at < from.len() {
+        let to = std.num.min(at + ROOM_SLICE, from.len())
+        let seen = Vec.from_fn<Option<std.os.StatxBuf>>(to - at, { _ => .None })
+        let start = at
+        std.tasks.par_for_chunks_mut<Option<std.os.StatxBuf>>(mut seen[0u64..seen.len()], HANDFUL, |chunk: u64, mut part: [Option<std.os.StatxBuf>]| -> () {
+            for k in 0u64..part.len { part[k] = look(from[start + chunk * HANDFUL + k].view_of(), false) }
+        })
+        for j in 0u64..(to - at) {
+            let i = at + j
+            let st = seen[j]
+            let kind = if st is .Some(here) { here.mode.to_u32() & S_IFMT } else { 0u32 }
+            if kind == S_IFDIR || st is .None { folders.push(i) } else { files.push(i) }
+            let .Some(here) = st else { continue }
+            let near = same_disk(here, there)
+            if near && !copy { continue }
+            let w = if kind == S_IFDIR { weigh(from[i], p) }
+                // A file with holes takes up less than it says.
+                else if kind == S_IFREG { Weight { bytes: here.size, room: std.num.min(here.size, here.blocks * 512u64) } }
+                else { Weight {} }
+            p.total.fetch_add(w.bytes, .Relaxed)
+            // Inside one disk some systems copy without taking up space.
+            if !near || fs.copies_take_space() { need = need.saturating_add(w.room) }
+        }
+        at = to
     }
     let free = fs.free()
     if known && !p.stop.load(.Relaxed) && need > free { .Some(fill(t.no_room, [t.size_text(need), t.size_text(free)])) } else { .None }
@@ -700,13 +715,30 @@ priv fn put_one(path: std.path.OsPath, into: std.path.OsPath, copy: bool, t: Tex
 {
     let name = bytes_of(leaf(path))
     let said = shown_name(name.view_of())
+    // A move inside one disk to a free name is one call, and then there is nothing to ask. Not when
+    // both may be one place written in other letters, which that call would take for done.
+    let first: i32 = 0
+    if !copy {
+        let there = into.join(name.view_of())
+        if !same_but_case(path.view_of(), there.view_of()) {
+            first = try { move_entry(path.view_of(), there.view_of(), h.alone, h.flag)?; 0 } catch { e => e.code }
+            if first == 0 { return .Done { to: move there } }
+            if first == CROWDED { return .Waits }
+        }
+    }
     let .Some(st) = look(path.view_of(), false) else { fail Trouble { text: fill(t.is_gone, [said]) } }
     let is_dir = (st.mode.to_u32() & S_IFMT) == S_IFDIR
     if is_dir && is_inside(into, path) { fail Trouble { text: fill(t.inside_itself, [said]) } }
     if !copy {
         let home = parent_of(path)
         if look(home.view_of(), true) is .Some(a) && look(into.view_of(), true) is .Some(b) && a.ino == b.ino && same_disk(a, b) { return .Already }
-        let code = try { return .Done { to: move_into(path, into, name.view_of(), is_dir, h.alone, h.flag)? } } catch { e => e.code }
+        // The name without a number is not asked for again: where a rename is emulated, as in proot,
+        // each refusal can take a link away from the file that has it. And another disk is another
+        // disk whatever the name.
+        let start = if first == std.os.EEXIST { 2u64 } else { 1u64 }
+        let code = if first == std.os.EXDEV { first } else {
+            try { return .Done { to: move_into(path, into, name.view_of(), is_dir, h.alone, h.flag, start)? } } catch { e => e.code }
+        }
         if code == CROWDED { return .Waits }
         if code != std.os.EXDEV { fail Trouble { text: fill(t.cannot_move, [said, t.reason(code)]) } }
         // It goes to another disk, so it is copied first and only then removed from here.
@@ -1608,6 +1640,8 @@ priv struct Thrown {
 
 /// How many things one thread takes at a time to the trash or out of it.
 priv const HANDFUL: u64 = 64u64
+/// The most entries looked at before deciding what to do with the slice.
+priv const ROOM_SLICE: u64 = 4096u64
 
 /// Where those in the same folder as the one at `i` end.
 priv fn same_home(paths: Vec<std.path.OsPath>, i: u64) -> u64 {
