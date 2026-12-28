@@ -542,6 +542,16 @@ test "a good job does not hide the failure of the one before" {
     assert said(a) == "a.zip failed"
 }
 
+test "what is started after a failure tells how it went" {
+    let a = opened(["alfa"])
+    a.now = 1_000u64
+    a.tell("a.zip failed", true)
+    a.now += 1u64
+    a.start(.Undo { what: .Nothing }, Errand {})
+    let _ = a.hear(.Done { id: a.jobs, outcome: Outcome { text: "b.zip extracted" } })
+    assert said(a) == "b.zip extracted"
+}
+
 test "the failure ends by itself, and the job after it speaks again" {
     let a = opened(["a.zip", "b.zip"])
     let _ = a.hear(.Done { id: 1u64, outcome: Outcome { text: "a.zip failed", bad: true } })
