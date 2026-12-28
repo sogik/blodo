@@ -178,7 +178,6 @@ pub const ENGLISH: Texts = Texts {
     liked_already: "{0} is already in the side bar"
     nothing_to_paste: "there are no files to paste"
     paste_waits: "nothing was pasted: the folder is on its way"
-    nothing_to_undo: "there is nothing to undo"
     hidden_on: "hidden files are shown"
     hidden_off: "hidden files are not shown"
 
@@ -262,10 +261,13 @@ pub const ENGLISH: Texts = Texts {
     item_restored: Noun { one: "item restored", many: "items restored" }
     item_erased: Noun { one: "item deleted", many: "items deleted" }
     item_gone: Noun { one: "item deleted forever", many: "items deleted forever" }
-    undone: "undone"
-    undone_and: "undone: {0}"
-    copy_left: "{0} is not the copy any more, so it is left alone"
-    copies_left: "{0} are not the copies any more, so they are left alone"
+    undoing: UndoTexts {
+        nothing: "there is nothing to undo"
+        done: "undone"
+        done_and: "undone: {0}"
+        copy_left: "{0} is not the copy any more, so it is left alone"
+        copies_left: "{0} are not the copies any more, so they are left alone"
+    }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "stopped: nothing was compressed"
     unpack_stopped: "stopped: nothing was extracted"

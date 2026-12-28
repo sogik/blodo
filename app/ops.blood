@@ -268,7 +268,7 @@ priv fn rename_many(items: Vec<RenameOne>, t: Texts) -> Outcome needs { Sys } {
 /// Undoes a batch rename by reversing the folder groups (parents before children) and swapping each
 /// pair's source and destination.
 priv fn undo_rename(items: Vec<RenameOne>, t: Texts) -> Outcome needs { Sys } {
-    if items.len() == 0u64 { return Outcome { text: t.undone.clone() } }
+    if items.len() == 0u64 { return Outcome { text: t.undoing.done.clone() } }
     // Reverse the directory groups so any parent folder is restored before files inside it.
     let ranges: Vec<(u64, u64)> = []
     let g: u64 = 0u64
@@ -376,7 +376,7 @@ priv fn run_renames(move ordered: Vec<RenameOne>, undoing: bool, t: Texts) -> Ou
     let one_dir = for i in 1u64..ordered.len() { if ordered[i].dir != ordered[0u64].dir { break false } } else { true }
     let out_dir = if one_dir { ordered[0u64].dir.clone() } else { std.path.OsPath.new() }
     let out_names: Vec<std.bytes.Bytes> = if one_dir { Vec.from_fn<std.bytes.Bytes>(ordered.len(), { i => ordered[i].to.clone() }) } else { [] }
-    if undoing { return Outcome { text: t.undone.clone(), dir: move out_dir, names: move out_names } }
+    if undoing { return Outcome { text: t.undoing.done.clone(), dir: move out_dir, names: move out_names } }
     Outcome {
         text: t.count_of(ordered.len(), t.renamed_many)
         undo: .Rename { items: move ordered }
@@ -2053,13 +2053,13 @@ priv fn erase_all(bin: std.path.OsPath, list: Vec<std.path.OsPath>, p: Progress,
 
 priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Outcome needs { Sys, std.os.Libc, std.sys.FsSys, std.sys.Clock, std.tasks.Tasks } {
     match what {
-        .Nothing => Outcome { text: t.nothing_to_undo.clone() }
+        .Nothing => Outcome { text: t.undoing.nothing.clone() }
         .Move { pairs } => move_back(pairs, t, p)
         .Rename { items } => undo_rename(items, t)
         .NewFolder { path } => {
             let code = try { let _ = Sys.rmdir(c_path(path.view_of()).view_of())?; 0 } catch { e => e.code }
             if code != 0 { return bad(fill(t.cannot_undo, [t.reason(code)])) }
-            Outcome { text: t.undone.clone() }
+            Outcome { text: t.undoing.done.clone() }
         }
         .Copy { made } => undo_copies(made, own, t, p)
         .Trash { items } => {
@@ -2072,7 +2072,7 @@ priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Ou
                     Stopped {} => return Outcome { text: t.stopped.clone(), undo: .Trash { items: items[i..items.len()].to_vec() } }
                 }
             }
-            Outcome { text: t.undone.clone(), dir: if items.len() > 0u64 { parent_of(items[0u64].from) } else { std.path.OsPath.new() }, names: move names }
+            Outcome { text: t.undoing.done.clone(), dir: if items.len() > 0u64 { parent_of(items[0u64].from) } else { std.path.OsPath.new() }, names: move names }
         }
     }
 }
@@ -2092,14 +2092,14 @@ priv fn undo_copies(made: Vec<Copied>, own: std.path.OsPath, t: Texts, p: Progre
     if p.stop.load(.Relaxed) { return o }
     if left.len() == 0u64 {
         if o.bad { return o }
-        return Outcome { text: fill(t.undone_and, [o.text.clone()]) }
+        return Outcome { text: fill(t.undoing.done_and, [o.text.clone()]) }
     }
-    let kept = if left.len() == 1u64 { fill(t.copy_left, [shown_name(leaf(left[0u64]))]) }
-        else { fill(t.copies_left, [t.count_of(left.len(), t.item)]) }
+    let kept = if left.len() == 1u64 { fill(t.undoing.copy_left, [shown_name(leaf(left[0u64]))]) }
+        else { fill(t.undoing.copies_left, [t.count_of(left.len(), t.item)]) }
     let said = o.text.clone()
     let words = if said.len == 0u64 { kept.clone() }
         else if o.bad { "$said, $kept" }
-        else { fill(t.undone_and, ["$said, $kept"]) }
+        else { fill(t.undoing.done_and, ["$said, $kept"]) }
     Outcome { text: move words, bad: true }
 }
 
@@ -2155,7 +2155,7 @@ priv fn move_back(pairs: Vec<Moved>, t: Texts, p: Progress) -> Outcome needs { S
     // What is left can be tried again.
     let undo: Undo = if i == 0u64 { .Nothing } else { .Move { pairs: pairs[0u64..i].to_vec() } }
     Outcome {
-        text: if trouble is .Some(why) { why.clone() } else if stopped { t.stopped.clone() } else { t.undone.clone() }
+        text: if trouble is .Some(why) { why.clone() } else if stopped { t.stopped.clone() } else { t.undoing.done.clone() }
         bad: trouble is .Some(_) && !stopped
         undo: move undo
         dir: if pairs.len() > 0u64 { parent_of(pairs[0u64].from) } else { std.path.OsPath.new() }

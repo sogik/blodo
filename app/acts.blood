@@ -390,7 +390,7 @@ priv fn App.stay(mut a: App) {
 }
 
 pub fn App.undo(mut a: App) {
-    if a.undos.try_pop() is .Some(what) { a.start(.Undo { what: move what }, Errand {}) } else { a.tell(a.t.nothing_to_undo, false) }
+    if a.undos.try_pop() is .Some(what) { a.start(.Undo { what: move what }, Errand {}) } else { a.tell(a.t.undoing.nothing, false) }
 }
 
 /// The answer to "erase for good?".
