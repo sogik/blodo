@@ -31,6 +31,7 @@ mkdir "$app/usr/lib"
 for lib in libwgpu_native.so libxkbcommon.so.0; do
     from="$(ldd "$root/blodo" | awk -v l="$lib" '$1 == l { print $3 }')"
     install -m755 "$from" "$app/usr/lib/$lib"
+    strip --strip-unneeded "$app/usr/lib/$lib"
 done
 # Not with LD_LIBRARY_PATH, which the programs that Blodo opens would inherit.
 # shellcheck disable=SC2016
@@ -50,6 +51,7 @@ cp "$root/design/blodo-brisa.svg" "$app/blodo.svg"
 ln -s blodo.svg "$app/.DirIcon"
 ln -s usr/bin/blodo "$app/AppRun"
 
+# Small blocks, as they come by default: larger ones save half a megabyte and make opening it read more.
 mksquashfs "$app" "$tmp/app.squashfs" -root-owned -noappend -comp zstd -quiet -no-progress
 cat "$tmp/runtime" "$tmp/app.squashfs" > "$out"
 chmod 755 "$out"
