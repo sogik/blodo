@@ -57,8 +57,8 @@ pub struct Copied {
     path: std.path.OsPath
     /// False if the copy could not be asked what it was, and then nothing is ever taken for it.
     known: bool = false
-    /// The disk, and the number it gave it: another entry has another number, even when the disk
-    /// reuses this one.
+    /// The disk, and the number it gave it. Only a folder is told by them: a FAT or network disk may
+    /// give a file another number later.
     dev: u64 = 0u64
     ino: u64 = 0u64
     /// A file's size and when it last changed. A folder has none, so it says -1.
@@ -1032,13 +1032,14 @@ priv fn copied_at(path: std.path.OsPath) -> Copied needs { Sys } {
     out
 }
 
-/// Whether what `st` says of it is still what the copy made: the same entry, and a file of the same
-/// size and date. A folder has to be the same folder.
+/// Whether what `st` says of it is still what the copy made: a file of the same size and date, to the
+/// nanosecond where the disk keeps it, or the same folder.
 priv fn Copied.holds(c: Copied, st: std.os.StatxBuf) -> bool {
     if !c.known { return false }
-    let dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
-    if c.dev != dev || c.ino != st.ino { return false }
-    if c.size < 0i64 { return (st.mode.to_u32() & S_IFMT) == S_IFDIR }
+    if c.size < 0i64 {
+        let dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
+        return (st.mode.to_u32() & S_IFMT) == S_IFDIR && c.dev == dev && c.ino == st.ino
+    }
     (st.mode.to_u32() & S_IFMT) != S_IFDIR && c.size == st.size.to_i64() && c.sec == st.mtime_sec && c.nsec == st.mtime_nsec.to_i64()
 }
 
