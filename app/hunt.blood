@@ -41,7 +41,8 @@ pub fn App.dig(mut a: App) {
     if a.in_bin() || a.pane.hunt.on || !(a.pane.trip is .None) { return }
     let e = if a.pane.count > 0u64 { a.entry_at(a.pane.cursor) } else { NONE }
     a.pane.hunt = Hunt { on: true, name: if e == NONE { std.bytes.Bytes.new() } else { bytes_of(a.pane.page.list.name(e)) }, scroll: a.pane.scroll }
-    a.seek(false)
+    // What memory has goes first, and what was made since comes when the folders have been read.
+    a.seek(true)
 }
 
 /// Asks for what the filter says now. `fresh` reads the folders again.

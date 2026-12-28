@@ -26,7 +26,7 @@ test "nothing here is called that, so enter looks in the subfolders" {
     a.type_in("nota")
     assert screen(a) == ""
     a.key(.Enter, PLAIN_KEYS)
-    assert wishes(mut a) == "busca 'nota' en /casa"
+    assert wishes(mut a) == "busca 'nota' en /casa otra vez"
     assert a.pane.hunt.on
     // Until there is an answer the folder is still the one on screen.
     assert !a.finds()
@@ -44,7 +44,7 @@ test "searching starts empty, answers each letter, and escape brings the folder 
     a.wants.clear()
     a.key(.Char { ch: 102u32 }, ui.Mods { cmd: true })
     assert a.focus is .Query
-    assert wishes(mut a) == "busca '' en /casa"
+    assert wishes(mut a) == "busca '' en /casa otra vez"
     // With no words yet the folder stays.
     assert found_now(mut a, [], true)
     assert screen(a) == "docs [fotos] lista zeta"

@@ -593,11 +593,8 @@ fn Finder.attend(mut f: Finder, l: Line) needs { Sys, Wake, std.os.Libc, std.tas
         let .Some(what) = f.next(l) else { continue }
         match move what {
             .Seek { seek } => {
-                if f.far() || far_net(seek.root, l.net_list()) is .None {
-                    f.let_go(l)
-                    f.start(l, move seek)
-                } else {
-                    // Not told to rest first: this may be the next letter of the same search.
+                f.let_go(l)
+                if f.far() || far_net(seek.root, l.net_list()) is .None { f.start(l, move seek) } else {
                     f.away = true
                     l.tell_finder(f.desk + PANES, .Seek { seek })
                     // In case it is still asleep.
@@ -660,8 +657,7 @@ fn Finder.next(mut f: Finder, l: Line) -> Option<Find> needs { Sys, Wake, std.os
 
 /// A new question. The names already read answer it, unless they are of another folder.
 fn Finder.start(mut f: Finder, l: Line, move seek: Seek) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
-    // A search nobody asked for any more was left, so this one reads the folders again.
-    let same = f.seek.quest != 0u64 && seek.root == f.seek.root && seek.hidden == f.seek.hidden
+    let same = seek.root == f.seek.root && seek.hidden == f.seek.hidden
     f.seek = move seek
     f.hits.clear()
     f.rest.clear()

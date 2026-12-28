@@ -317,7 +317,7 @@ test "a new search after the last one was left sees what was made since" {
             l.tell_finder(asker(2u64), .Rest)
             std.sys.Fs.write("$root/nota nueva", b"1")?
             // What `dig` sends.
-            ask_find(l, 3u64, root, "nota", false, false)
+            ask_find(l, 3u64, root, "nota", false, true)
             assert found_text(find_said(l, 3u64)) == "2: nota nueva nota vieja"
         }
     }
