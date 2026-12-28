@@ -104,7 +104,8 @@ fn App.show_menu(mut a: App, move items: Vec<Item>, x: f32, y: f32, of: Option<s
     let h = menu_h(items)
     let left = std.num.max(std.num.min(x, a.size.w - MENU_W - 8.0), 8.0)
     let top = std.num.max(std.num.min(y, a.size.h - h - 8.0), 8.0)
-    a.mode = .Menu { x: left, y: top, items: move items, at: NONE, of: of.clone() }
+    let chosen = a.pick_paths()
+    a.mode = .Menu { x: left, y: top, items: move items, at: NONE, of: of.clone(), paths: move chosen }
     a.pane.over = NONE
     a.focus = .Over
 }
@@ -118,6 +119,8 @@ priv fn App.doubt(mut a: App, move paths: Vec<std.path.OsPath>) {
 
 pub fn App.act(mut a: App, what: Act) {
     let about: Option<std.path.OsPath> = if a.mode is .Menu { of, .. } { of.clone() } else { .None }
+    // An option does what it was opened for, not what a later answer left selected.
+    if a.mode is .Menu { paths, .. } { a.pick_these(paths.clone()) }
     if a.mode is .Menu { .. } { a.mode = .Browse }
     a.focus = .List
     let bin = a.in_bin()
@@ -548,7 +551,7 @@ priv fn App.menu_key(mut a: App, key: ui.KeyIn) {
 
 /// Marks an entry of the menu.
 pub fn App.menu_at(mut a: App, ix: u64) {
-    if a.mode is .Menu { x, y, items, of, .. } { a.mode = .Menu { x, y, items: items.clone(), at: ix, of: of.clone() } }
+    if a.mode is .Menu { x, y, items, of, paths, .. } { a.mode = .Menu { x, y, items: items.clone(), at: ix, of: of.clone(), paths: paths.clone() } }
 }
 
 /// Typing in the list filters it.

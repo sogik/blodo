@@ -118,8 +118,9 @@ pub enum Mode {
     Batch { batch: Batch }
     /// Naming a new archive with what `ways` lead to, all of it in `base`.
     Pack { base: std.path.OsPath, ways: Vec<std.bytes.Bytes> }
-    /// What can be done with what is selected, or with `of`, a folder of the side bar.
-    Menu { x: f32, y: f32, items: Vec<Item>, at: u64, of: Option<std.path.OsPath> }
+    /// What can be done with what is selected, or with `of`, a folder of the side bar. `paths` is what
+    /// was chosen when it opened, so a later answer cannot make it act on something else.
+    Menu { x: f32, y: f32, items: Vec<Item>, at: u64, of: Option<std.path.OsPath>, paths: Vec<std.path.OsPath> }
     /// Asking before what cannot be undone.
     Confirm { paths: Vec<std.path.OsPath>, yes: bool }
     /// The card of the settings, with the keyboard on one of them.
@@ -423,6 +424,25 @@ fn App.tally(mut a: App) {
             a.pane.weight = a.pane.weight.saturating_add(a.pane.page.weight(i))
         }
     }
+}
+
+/// The entries under these paths, in the order shown.
+fn App.pick_these(mut a: App, paths: Vec<std.path.OsPath>) {
+    a.pick_none()
+    a.pane.cursor = NONE
+    a.pane.anchor = NONE
+    for r in 0u64..a.pane.rows.len() {
+        let e = a.pane.rows[r].to_u64()
+        let entry = a.pane.page.entry(e)
+        for p in paths {
+            if p == entry {
+                a.pane.picked[e] = true
+                if a.pane.cursor == NONE { a.pane.cursor = r }
+                if a.pane.anchor == NONE { a.pane.anchor = r }
+            }
+        }
+    }
+    a.tally()
 }
 
 /// The selected entries in the order shown.
