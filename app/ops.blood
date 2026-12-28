@@ -1857,7 +1857,8 @@ priv fn bring_back(at: std.path.OsPath, was: std.path.OsPath, info: std.path.OsP
     // Almost always its folder is there and its name is free, and then one call brings it back.
     // If anything is in the way, what follows finds out what.
     let same = home.join(leaf(was))
-    if try { move_entry(at.view_of(), same.view_of())?; true } catch { _ => false } {
+    let first = try { move_entry(at.view_of(), same.view_of())?; 0 } catch { e => e.code }
+    if first == 0 {
         drop_note(info)
         return same
     }
@@ -1865,7 +1866,9 @@ priv fn bring_back(at: std.path.OsPath, was: std.path.OsPath, info: std.path.OsP
         let .Some(st) = look(at.view_of(), false) else { fail std.os.Errno { code: std.os.ENOENT } }
         let whole = (st.mode.to_u32() & S_IFMT) == S_IFDIR
         make_dirs(home, 0o777u32)?
-        for n in 1u64..10_000u64 {
+        // A taken name is not tried twice.
+        let from_n: u64 = if first == std.os.EEXIST { 2u64 } else { 1u64 }
+        for n in from_n..10_000u64 {
             let to = home.join(numbered(leaf(was), n, whole).view_of())
             let moved = try { move_entry(at.view_of(), to.view_of())?; 0 } catch { e => e.code }
             if moved == std.os.EXDEV {
