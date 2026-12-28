@@ -199,6 +199,14 @@ test "those on screen stay, however many they are" {
     assert a.prints.made.len() == all
 }
 
+test "what both panes show is asked for once" {
+    let a = laid(photos(9u64))
+    a.take(.Split)
+    a.prints = Prints {}
+    a.want_prints()
+    assert due(a) == spaced(photos(9u64))
+}
+
 test "no more are wanted than there is room for in the graphics card" {
     // On the largest screens there would be, counting those a little further on.
     let a = laid(photos(9_000u64))

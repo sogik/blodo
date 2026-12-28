@@ -86,6 +86,8 @@ pub fn App.want_prints(mut a: App) {
 
 /// Adds the ones of this pane to those that are `due`, looking at `most` rows.
 priv fn App.missing_prints(mut a: App, most: u64, mut due: Vec<Model>) {
+    // The rows of one pane are all different files, so only those of the other can be here already.
+    let others = due.len()
     let n = a.pane.rows.len()
     let (first, last) = a.in_sight()
     // The same that is not read ahead when the pointer rests on it.
@@ -101,7 +103,8 @@ priv fn App.missing_prints(mut a: App, most: u64, mut due: Vec<Model>) {
             made[at].used = a.now
             if made[at].model == m { continue }
         }
-        if !due.contains(m) { due.push(move m) }
+        let twice = for k in 0u64..others { if due[k] == m { break true } } else { false }
+        if !twice { due.push(move m) }
     }
 }
 
