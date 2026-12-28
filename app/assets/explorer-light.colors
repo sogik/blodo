@@ -1,6 +1,6 @@
 # The title bar KDE gives the window in the light theme: the same white as the bar below it.
 [General]
-Name=Explorer Light
+Name=Blodo Light
 ColorScheme=ExplorerLight
 
 [Colors:Header]

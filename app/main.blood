@@ -146,7 +146,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     }
     let title = a.title()
     if title != st.title {
-        let _ = sh.set_title(title)
+        let _ = sh.set_title("$title — Blodo")
         st.title = move title
     }
     let kind = w.step_host(a, mut sh)
@@ -283,7 +283,7 @@ pub fn App.title(a: App) -> str {
 fn assets() -> Option<std.path.OsPath> needs { Sys, std.sys.Process } {
     let own = try { std.sys.Process.self_path()? } catch { _ => return .None }
     let dir = parent_of(std.path.OsPath.from_str(own))
-    for way in ["assets", "app/assets", "../app/assets", "../share/explorer"] {
+    for way in ["assets", "app/assets", "../app/assets", "../share/blodo", "../share/explorer"] {
         let at = dir.join(way)
         if look(at.join(b"iconos.ttf").view_of(), true) is .Some(_) { return .Some(move at) }
     }
@@ -362,13 +362,13 @@ pub fn main() -> u8 {
             let art = assets() ?? std.path.OsPath.from_str("assets")
             // KDE paints the title bar like the rest of the window.
             Desktop.title_colors(title_file(art, a.light()).view_of())
-            let sh = ui.Window.open(a.size.w, a.size.h, "explorer", theme_of(a.light()), ui.SurfaceMode.Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
+            let sh = ui.Window.open(a.size.w, a.size.h, "Blodo", theme_of(a.light()), ui.SurfaceMode.Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
             if !sh.is_open() {
-                std.sys.Stdio.eprintln("explorer: ${a.t.no_window}")
+                std.sys.Stdio.eprintln("Blodo: ${a.t.no_window}")
                 std.sys.Process.exit(2u8)
             }
             if !load_fonts(mut sh, art) {
-                std.sys.Stdio.eprintln("explorer: ${a.t.no_fonts}")
+                std.sys.Stdio.eprintln("Blodo: ${a.t.no_fonts}")
                 std.sys.Process.exit(3u8)
             }
             let icon = std.bytes.Bytes.new()

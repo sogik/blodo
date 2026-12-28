@@ -1,4 +1,4 @@
-# Explorer
+# <img src="design/brand/header.svg" alt="Blodo" width="100%">
 
 A fast native Linux file explorer written in [Blood](https://github.com/anomalyco/blood).
 It starts reading the folder while the window opens, shows names first, and prioritizes
@@ -7,7 +7,7 @@ extracts, or compresses in the background.
 
 ## Usage
 
-From the project root, run `./explorer` to open your home folder or `./explorer ~/Downloads`
+From the project root, run `./blodo` to open your home folder or `./blodo ~/Downloads`
 to open a specific path. If you have not built the binary yet, see [Building](#building).
 
 Type directly in the list to filter names in the current folder. Press **Ctrl+F** to
@@ -53,7 +53,7 @@ with a backslash to search for it literally, e.g. `\ext:pdf`.
 
 **Ctrl+G** lays the entries out side by side, with a thumbnail of each photo, drawing,
 video, song cover, and PDF. The arrow keys move in both directions, and every other
-shortcut works as in the list. Explorer remembers which view you left on.
+shortcut works as in the list. Blodo remembers which view you left on.
 
 Thumbnails are made for what is on screen and a little beyond, and stay in memory:
 nothing is written to disk, and files on network mounts are not opened for this. Videos
@@ -71,7 +71,7 @@ hidden files, and grid view apply to both.
 **Shift+F5** copies the selection to the folder in the other pane, and **Shift+F6** moves
 it there. Both are in the context menu as well, and **Ctrl+Z** undoes them. Closing the
 last tab of a pane closes the pane, and **Ctrl+Shift+T** brings its tabs back in the one
-that is left. When Explorer is set to start where you left off, both panes come back.
+that is left. When Blodo is set to start where you left off, both panes come back.
 
 ### Bulk rename
 
@@ -105,14 +105,14 @@ after the window closes.
 
 Select one or more items and press **Ctrl+Shift+E**. Choose ZIP, TAR.ZST, TAR.GZ, or
 TAR.XZ, or end the name with `.tar` to archive without compression. When extracting,
-Explorer avoids overwriting existing files and warns if only part of a damaged archive
+Blodo avoids overwriting existing files and warns if only part of a damaged archive
 could be recovered. Password-protected archives are not supported.
 
 ZIP, TAR, TAR.GZ, TAR.ZST, and TAR.XZ are compressed and extracted in-process using
 native libraries (`libdeflate`, `zlib`/`zlib-ng`, `libzstd`, and `liblzma`). Depending on
 format and compression method, extracting other archive types (such as `.7z`, `.rar`,
 `.tar.bz2`, or `.tar.lz4`) may require `7z`, `bsdtar`, `bzip2`, `gzip`, or `lz4` in
-`PATH`. Explorer reports whichever tool is missing.
+`PATH`. Blodo reports whichever tool is missing.
 
 ## Building
 
@@ -134,22 +134,22 @@ blood pkg fetch     # Blood stdlib packages; only needs network the first time
 blood check explorer
 blood test
 ./tools/build.sh
-./explorer .
+./blodo .
 ```
 
 [tools/build.sh](tools/build.sh) builds with `BLOOD_CPU=native`, `--opt s --lto full`,
 and profile-guided optimization (PGO) using an isolated temporary cache. For a faster
 build without PGO, run `./tools/build.sh --no-pgo` or
-`BLOOD_CPU=native blood build explorer.main --opt s --lto full -o explorer`.
+`BLOOD_CPU=native blood build explorer.main --opt s --lto full -o blodo`.
 
 `BLOOD_CPU=native` tunes code generation for the host CPU. If you relocate the binary,
 copy [app/assets](app/assets) beside it as `assets` or place its contents in
-`../share/explorer` relative to the executable directory. Opening files with default
+`../share/blodo` relative to the executable directory. Opening files with default
 applications requires `xdg-open` and `setsid`.
 
 ## Benchmarking and testing
 
-Run `EXPLORER_TRACE=1 ./explorer .` to print timing for the first frame, initial name
+Run `EXPLORER_TRACE=1 ./blodo .` to print timing for the first frame, initial name
 listing, and full metadata arrival, followed by frame-time percentiles on exit. Keep
 OS page-cache state and concurrent disk activity in mind when benchmarking.
 

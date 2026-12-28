@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds an optimized Explorer binary with Full-LTO and optional PGO.
+# Builds an optimized Blodo binary with Full-LTO and optional PGO.
 # Usage: tools/build.sh [--opt s|z|3] [--no-pgo] [-o PATH]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 opt="s"
 use_pgo=1
-out="$root/explorer"
+out="$root/blodo"
 
 while [ $# -gt 0 ]; do
     case "$1" in

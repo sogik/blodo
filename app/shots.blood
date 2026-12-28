@@ -93,7 +93,7 @@ fn take_shots() -> u8
             five.join_ok()
             six.join_ok()
         }
-        let sh = ui.Window.open(a.size.w, a.size.h, "explorer", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        let sh = ui.Window.open(a.size.w, a.size.h, "Blodo", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
         if !sh.is_open() || !load_fonts(mut sh, assets() ?? std.path.OsPath.from_str("assets")) {
             std.sys.Stdio.eprintln("no se pudo abrir")
             return 2u8

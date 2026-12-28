@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="138" viewBox="0 0 300 138">
+  <title>Blodo</title>
+    <g transform="translate(30 24) scale(.703125)">
+      <path fill="#ed304e" fill-rule="evenodd" d="M8 28Q8 19 17 19H45L60 34H116L8 76Z M9 86L121 43L87 108H23L79 67Z"/>
+    </g>
+    <text x="132" y="85" fill="#ffffff" font-family="DejaVu Sans, sans-serif" font-size="48" font-weight="700" letter-spacing="-3">Blodo</text>
+</svg>

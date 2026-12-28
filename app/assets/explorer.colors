@@ -1,6 +1,6 @@
 # The title bar KDE gives the window: the same black as the bar below it, and blood on "close".
 [General]
-Name=Explorer
+Name=Blodo
 ColorScheme=Explorer
 
 [Colors:Header]
