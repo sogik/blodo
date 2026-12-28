@@ -478,13 +478,7 @@ priv fn rows(a: App, p: Pane, writing: u64, look: Look, w: f32, mut v: ui.View<M
         let faint = p.faded[e] || (m.flags & IS_HIDDEN) != 0u8
         if on { block(mut v, 0.0, y, w, ROW, look.wash) } else if r == p.over { block(mut v, 0.0, y, w, ROW, look.hover) }
 
-        // Folders are drops with light in them. A file's shape is not lit until it is chosen.
-        if (m.flags & IS_DIR) != 0u8 {
-            say(mut v, ICON_DROP, 14.0, y + 4.0, 22.0, 22.0, look.blood, font_icon(22.0))
-            say(mut v, ICON_DROP_SHINE, 14.0, y + 4.0, 22.0, 22.0, if faint && !on { look.soft } else { look.shine }, font_icon(22.0))
-        } else {
-            say(mut v, file_icon(raw, m.flags), 14.0, y + 4.0, 22.0, 22.0, if on { look.bright } else { look.unlit }, font_icon(22.0))
-        }
+        say(mut v, file_icon(raw, m.flags), 14.0, y + 4.0, 22.0, 22.0, look.tint(m.flags, on, faint), font_icon(22.0))
 
         if e != writing {
             // The folder of a result goes after its name, in the room the name leaves.
@@ -571,7 +565,7 @@ priv fn nothing(a: App, p: Pane, look: Look, w: f32, h: f32, mut v: ui.View<Msg>
     void(look, what, how, w, h, mut v)
 }
 
-/// A drop without light over two lines of text.
+/// A large faint folder over two lines of text.
 priv fn void(look: Look, what: str, how: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let size = std.num.min(h * 0.42, 190.0)
     let top = (h - size - 74.0) / 2.0

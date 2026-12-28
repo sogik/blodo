@@ -32,6 +32,14 @@ test "each kind of file has its shape" {
     assert file_icon(b"script.sh", IS_EXEC) == "\u{E015}"
     assert file_icon(b"raro.\xFF", 0u8) == "\u{E011}"
     assert file_icon(b"a.png", IS_LINK | IS_BROKEN) == ICON_BROKEN
+    assert file_icon(b"photos.zip", IS_DIR) == ICON_FOLDER && file_icon(b"photos.zip", IS_LINK | IS_DIR) == ICON_FOLDER
+}
+
+test "a folder is red, and a file only when it is chosen" {
+    assert DARK.tint(IS_DIR, false, false) == DARK.blood && DARK.tint(0u8, false, false) == DARK.unlit
+    // Hidden, or about to be moved.
+    assert DARK.tint(IS_DIR, false, true) == DARK.unlit
+    assert DARK.tint(IS_DIR, true, true) == DARK.bright && DARK.tint(0u8, true, false) == DARK.bright
 }
 
 /// How well one colour is told from another, as the web measures it: from 1, not at all, to 21.

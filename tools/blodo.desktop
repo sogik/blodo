@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Blodo
+GenericName=File Manager
+GenericName[es]=Gestor de archivos
+Comment=Look at your files, find them and move them around
+Comment[es]=Mira tus archivos, búscalos y muévelos
+Keywords=files;folders;explorer;
+Keywords[es]=archivos;carpetas;explorador;
+Exec=blodo %f
+Icon=blodo
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+StartupWMClass=blodo
+StartupNotify=false

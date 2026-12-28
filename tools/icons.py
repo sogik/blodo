@@ -36,22 +36,23 @@ def shade(n, ambient=0.20):
 
 # Every shape maps a point of the square [-1, 1]² to (light, shine), or to None outside itself.
 
-def drop(u, v):
-    cy, r, tip = 0.30, 0.64, -1.0
-    lean = r / (cy - tip)
-    neck = cy - r * lean
-    if v < tip or v > cy + r:
-        return None
-    if v < neck:
-        wide = (v - tip) * lean / math.sqrt(1 - lean * lean)
-        ny = -lean * 0.55
-    else:
-        wide = math.sqrt(max(0.0, r * r - (v - cy) ** 2))
-        ny = (v - cy) / r
-    if wide <= 0 or abs(u) > wide:
-        return None
-    nx = u / wide * math.sqrt(max(0.0, 1 - ny * ny))
-    return shade(norm((nx, ny, math.sqrt(max(0.0, 1 - nx * nx - ny * ny)))))
+def box(u, v, left, top, right, bottom, r):
+    """Whether a point is in a box with round corners."""
+    if not (left <= u <= right and top <= v <= bottom):
+        return False
+    x = max(left + r - u, u - right + r, 0)
+    y = max(top + r - v, v - bottom + r, 0)
+    return x * x + y * y <= r * r
+
+
+def folder(u, v):
+    """The back with its tab, and the front over it."""
+    if box(u, v, -0.95, -0.24, 0.95, 0.78, 0.12):
+        return shade(norm((u * 0.45, (v - 0.27) * 0.6, 1.0)))
+    tab = box(u, v, -0.95, -0.74, -0.16 + max(0.0, v + 0.74), 0.0, 0.12)
+    if v < -0.30 and (tab or box(u, v, -0.95, -0.50, 0.86, 0.0, 0.10)):
+        return shade(norm((u * 0.45, 0.55, 1.0)))
+    return None
 
 
 def sphere(u, v, r=0.80):
@@ -174,19 +175,32 @@ DRAWN = {
         ......#....
         ...........
     """,
-    # A drop cut in two whose halves no longer meet: a link that leads nowhere.
+    # A page torn in two: a link that leads nowhere.
     "broken": """
-        ....#......
-        ...#.#.....
-        ...#.#.....
-        ..#...#....
-        .#.....#...
+        ..#####....
+        ..#####:...
+        ..#####::..
+        ..###.####.
+        ..#....##..
         ...........
-        ..#......#.
-        ..#......#.
-        ..#......#.
-        ...#....#..
-        ....####...
+        ...#.....#.
+        ..###...##.
+        ..####.###.
+        ..########.
+        ..########.
+    """,
+    "folder": """
+        ...........
+        .####......
+        ######.....
+        ##########.
+        #:::::::::.
+        ###########
+        ###########
+        ###########
+        ###########
+        .#########.
+        ...........
     """,
 }
 
@@ -256,23 +270,17 @@ def glyph(squares):
 
 
 SMALL = 11  # dots across a row icon: at 22 px each takes two whole pixels, so it stays sharp
-LARGE = 44  # dots across the drop of an empty folder
+LARGE = 44  # dots across the one an empty folder shows
 
 def icons():
     """(code point, name, squares), in the order app/theme.blood names them."""
-    ink, shine = halftone(drop, SMALL)
-    yield 0xE000, "drop", ink
-    yield 0xE001, "drop.shine", shine
     ink, shine = halftone(ring, SMALL)
     yield 0xE002, "ring", ink
     yield 0xE003, "ring.shine", shine
     yield 0xE010, "sphere", halftone(sphere, SMALL, 0.92)[0]
     for at, name in enumerate(DRAWN):
         yield 0xE011 + at, name, drawn(name)
-    ink, shine = halftone(drop, LARGE)
-    yield 0xE020, "hero", ink
-    yield 0xE021, "hero.shine", shine
-    yield 0xE022, "hero.unlit", halftone(drop, LARGE, flat=0.44)[0]
+    yield 0xE022, "hero.unlit", halftone(folder, LARGE, flat=0.44)[0]
     yield 0xE023, "tide", vial(12, 5, 0.06)
 
 

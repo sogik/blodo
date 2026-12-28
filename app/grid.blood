@@ -255,14 +255,9 @@ priv fn pictures(a: App, of: Pane, right: bool, mut v: ui.View<Msg>) {
 
 /// The shape of a folder or of a kind of file, large, in the middle of `at`.
 priv fn shape(look: Look, name: [u8], flags: u8, on: bool, faint: bool, at: ui.Rect, mut v: ui.View<Msg>) {
-    let dir = (flags & IS_DIR) != 0u8
-    let size = if dir { 76.0 } else { 64.0 }
+    // Six whole points for each of its eleven dots.
+    let size = 66.0
     let x = (at.x + (at.w - size) / 2.0).round()
     let y = (at.y + (at.h - size) / 2.0).round()
-    if !dir {
-        say(mut v, file_icon(name, flags), x, y, size, size, if on { look.bright } else { look.unlit }, font_icon(size))
-        return
-    }
-    say(mut v, ICON_DROP, x, y, size, size, look.blood, font_icon(size))
-    say(mut v, ICON_DROP_SHINE, x, y, size, size, if faint && !on { look.soft } else { look.shine }, font_icon(size))
+    say(mut v, file_icon(name, flags), x, y, size, size, look.tint(flags, on, faint), font_icon(size))
 }

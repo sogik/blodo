@@ -27,7 +27,6 @@ pub struct Look {
     bright: ui.Color
     /// The same with little blood in it, for what is quoted in code.
     pale: ui.Color
-    shine: ui.Color
     /// The light along a tube.
     glint: ui.Color
     /// What a stamped row leaves around the stamp.
@@ -52,7 +51,6 @@ pub const DARK: Look = Look {
     ink: ui.Color.from_rgb(0x0a0a0au32, 1.0)
     bright: ui.Color.from_rgb(0xff4258u32, 1.0)
     pale: ui.Color.from_rgb(0xe8a0a8u32, 1.0)
-    shine: ui.Color.from_rgb(0xffd8dcu32, 1.0)
     glint: ui.Color.from_rgb(0xff4258u32, 1.0)
     wash: ui.Color.from_rgb(0x1d0a0du32, 1.0)
     hover: ui.Color.from_rgb(0x141211u32, 1.0)
@@ -74,7 +72,6 @@ pub const LIGHT: Look = Look {
     ink: ui.Color.from_rgb(0xffffffu32, 1.0)
     bright: ui.Color.from_rgb(0xc8102eu32, 1.0)
     pale: ui.Color.from_rgb(0x9a4a55u32, 1.0)
-    shine: ui.Color.from_rgb(0xffd8dcu32, 1.0)
     glint: ui.Color.from_rgb(0xf0758au32, 1.0)
     wash: ui.Color.from_rgb(0xfdeaecu32, 1.0)
     hover: ui.Color.from_rgb(0xf7f5f3u32, 1.0)
@@ -87,7 +84,7 @@ pub fn Look.at_rest(move l: Look) -> Look {
     let text = l.sunk(l.text, 0.25)
     Look {
         text, soft: l.sunk(l.soft, 0.15), unlit: l.sunk(l.unlit, 0.2)
-        blood: l.sunk(l.blood, 0.4), shine: l.sunk(l.shine, 0.4)
+        blood: l.sunk(l.blood, 0.4)
         stamp: l.edge, ink: text, bright: l.soft, wash: l.raised
         ..l
     }
@@ -226,13 +223,10 @@ pub fn paint_stamp<Msg>(mut v: ui.View<Msg>, r: ui.Rect, fill: ui.Color, seed: u
 }
 
 // Letters of the icon font.
-pub const ICON_DROP: str = "\u{E000}"
-pub const ICON_DROP_SHINE: str = "\u{E001}"
 pub const ICON_RING: str = "\u{E002}"
 pub const ICON_RING_SHINE: str = "\u{E003}"
 pub const ICON_BROKEN: str = "\u{E019}"
-pub const ICON_HERO: str = "\u{E020}"
-pub const ICON_HERO_SHINE: str = "\u{E021}"
+pub const ICON_FOLDER: str = "\u{E01A}"
 pub const ICON_HERO_UNLIT: str = "\u{E022}"
 pub const ICON_TIDE: str = "\u{E023}"
 pub const ICON_PHOTO: str = "\u{E012}"
@@ -241,9 +235,16 @@ pub const ICON_SONG: str = "\u{E014}"
 
 priv struct Family { icon: str, exts: str }
 
-/// The shape for a file, by what its extension says it is.
+/// The colour of a shape. A folder is red, unless it is hidden or about to be moved. A file is red only
+/// when it is chosen.
+pub fn Look.tint(look: Look, flags: u8, on: bool, faint: bool) -> ui.Color {
+    if on { look.bright } else if (flags & IS_DIR) != 0u8 && !faint { look.blood } else { look.unlit }
+}
+
+/// The shape for a folder, or for a file by what its extension says it is.
 pub fn file_icon(name: [u8], flags: u8) -> str {
     if (flags & IS_BROKEN) != 0u8 { return ICON_BROKEN }
+    if (flags & IS_DIR) != 0u8 { return ICON_FOLDER }
     if (flags & IS_SPECIAL) != 0u8 { return "\u{E010}" }
     let ext = extension(name)
     if ext.len > 0u64 && ext.len <= 8u64 {

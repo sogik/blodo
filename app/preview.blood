@@ -436,10 +436,7 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
         // The name on its stamp, and what is known of it in the room it leaves.
         let raw = last_part(a.pane.page.list.name(e))
         let m = a.pane.page.list.meta[e]
-        if (m.flags & IS_DIR) != 0u8 {
-            say(mut v, ICON_DROP, f.x + 16.0, f.y + 14.0, 22.0, 22.0, look.blood, font_icon(22.0))
-            say(mut v, ICON_DROP_SHINE, f.x + 16.0, f.y + 14.0, 22.0, 22.0, look.shine, font_icon(22.0))
-        } else { say(mut v, file_icon(raw, m.flags), f.x + 16.0, f.y + 14.0, 22.0, 22.0, look.bright, font_icon(22.0)) }
+        say(mut v, file_icon(raw, m.flags), f.x + 16.0, f.y + 14.0, 22.0, 22.0, look.bright, font_icon(22.0))
         let left = f.x + 56.0
         let right = f.x + f.w - 122.0
         let about = a.about(e)
@@ -602,10 +599,7 @@ priv fn shelves(a: App, look: Look, list: Listing, packed: bool, w: f32, h: f32,
         let m = list.meta[e]
         let whole = list.name(e)
         let raw = last_part(whole)
-        if (m.flags & IS_DIR) != 0u8 {
-            say(mut v, ICON_DROP, CARD_PAD, y + 4.0, 18.0, 18.0, look.blood, font_icon(18.0))
-            say(mut v, ICON_DROP_SHINE, CARD_PAD, y + 4.0, 18.0, 18.0, look.shine, font_icon(18.0))
-        } else { say(mut v, file_icon(raw, m.flags), CARD_PAD, y + 4.0, 18.0, 18.0, look.unlit, font_icon(18.0)) }
+        say(mut v, file_icon(raw, m.flags), CARD_PAD, y + 4.0, 18.0, 18.0, look.tint(m.flags, false, false), font_icon(18.0))
         let (text, wide) = fit_label(mut v, line_of(whole), room, font(TEXT))
         // The folders on the way to it say less than its name.
         let way = whole.len - raw.len
