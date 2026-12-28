@@ -274,6 +274,7 @@ pub fn App.new(home: std.path.OsPath, bin: std.path.OsPath) -> App {
 pub fn App.speak(mut a: App, tongue: Tongue) {
     a.tongue = tongue
     a.t = tongue.texts()
+    a.replan_batch()
 }
 
 // Names

@@ -32,6 +32,9 @@ pub struct Batch {
     first: ui.TextField = ui.TextField {}
     second: ui.TextField = ui.TextField {}
     at_second: bool = false
+    /// What the card shows. It takes long with many names, so it is worked out again only when what
+    /// it comes from changes, not for each frame. Only the rows that can be shown are kept.
+    shown: BatchPlan = BatchPlan { rows: [], changed: 0u64, problem: .None, ready: false }
 }
 
 /// One row of the live preview.
@@ -42,7 +45,8 @@ pub struct BatchRow {
     bad: Option<str>
 }
 
-/// Every proposed name together with whether the whole batch can run safely.
+/// Every proposed name together with whether the whole batch can run safely. The rows past those
+/// the card can show leave `from` and `to` empty, which saves making them for every letter typed.
 pub struct BatchPlan {
     rows: Vec<BatchRow>
     changed: u64
@@ -179,7 +183,8 @@ pub fn Batch.plan(b: Batch, t: Texts) -> BatchPlan {
         let diff = !std.bytes.eq(from, next.view_of())
         if diff { changed += 1u64 }
         let err: Option<str> = if diff { t.name_problem(next.view_of()) } else { .None }
-        rows.push(BatchRow { from: line_of(from), to: line_of(next.view_of()), changed: diff, bad: move err })
+        let seen = i < BATCH_SHOW_MAX
+        rows.push(BatchRow { from: if seen { line_of(from) } else { "" }, to: if seen { line_of(next.view_of()) } else { "" }, changed: diff, bad: move err })
         targets.push(move next)
     }
 
@@ -206,11 +211,14 @@ pub fn Batch.plan(b: Batch, t: Texts) -> BatchPlan {
 
         // Clashes with unselected siblings in the same folder.
         if b.same_dir {
-            let sources = Names.of(Vec.from_fn<std.bytes.Bytes>(n, { i => b.items[i].from.clone() }))
+            // The names being left are only needed once a new name is one that is there.
+            let sources: Option<Names> = .None
             for i in 0u64..n {
                 if !rows[i].changed || !(rows[i].bad is .None) { continue }
                 let to = targets[i].view_of()
-                if b.taken.has(to) && !sources.has(to) { rows[i].bad = .Some(fill(t.name_taken, [shown_name(to)])) }
+                if !b.taken.has(to) { continue }
+                if sources is .None { sources = .Some(Names.of(Vec.from_fn<std.bytes.Bytes>(n, { k => b.items[k].from.clone() }))) }
+                if sources is .Some(left) && !left.has(to) { rows[i].bad = .Some(fill(t.name_taken, [shown_name(to)])) }
             }
         }
     }
@@ -226,6 +234,22 @@ pub fn Batch.plan(b: Batch, t: Texts) -> BatchPlan {
     }
     let ready = problem is .None && changed > 0u64
     BatchPlan { rows: move rows, changed, problem: move problem, ready }
+}
+
+/// Works out again what the card shows.
+priv fn Batch.replan(mut b: Batch, t: Texts) {
+    let plan = b.plan(t)
+    if plan.rows.len() > BATCH_SHOW_MAX { plan.rows = plan.rows.slice(0u64, BATCH_SHOW_MAX) }
+    b.shown = move plan
+}
+
+/// The same for the card that is open, if one is, when what it says changes language.
+pub fn App.replan_batch(mut a: App) {
+    if !(a.mode is .Batch { .. }) { return }
+    let .Batch { batch } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let b = move batch
+    b.replan(a.t)
+    a.mode = .Batch { batch: move b }
 }
 
 /// Builds the disk rename items from the current batch plan.
@@ -284,7 +308,9 @@ pub fn App.start_batch_rename(mut a: App) {
     } else { Names.of([]) }
     let own = leaf(a.pane.page.path)
     let base_default = if own.len == 0u64 || std.bytes.eq(own, b"/") { "" } else { line_of(own) }
-    a.mode = .Batch { batch: Batch { items: move items, taken: move taken, same_dir, base_default } }
+    let batch = Batch { items: move items, taken: move taken, same_dir, base_default }
+    batch.replan(a.t)
+    a.mode = .Batch { batch: move batch }
     a.pane.over = NONE
     a.focus = .Field
 }
@@ -308,6 +334,7 @@ pub fn App.batch_as(mut a: App, way: RenameWay) {
                 b.second.set("1")
             }
         }
+        b.replan(a.t)
     }
     a.mode = .Batch { batch: move b }
     a.focus = .Field
@@ -338,7 +365,10 @@ pub fn App.batch_write(mut a: App, second: bool, move change: ui.FieldChange) {
     let .Batch { batch } = std.mem.replace(mut a.mode, .Browse) else { return }
     let b = move batch
     b.at_second = second
+    let before = if second { b.second.value.clone() } else { b.first.value.clone() }
     if second { let _ = b.second.apply_change(change) } else { let _ = b.first.apply_change(change) }
+    // Moving in the field changes nothing.
+    if before != (if second { b.second.value } else { b.first.value }) { b.replan(a.t) }
     a.mode = .Batch { batch: move b }
 }
 
@@ -416,7 +446,7 @@ priv fn batch_card(a: App, look: Look, b: Batch, mut v: ui.View<Msg>) {
     let h = batch_h(a.size.h)
     let x = ((a.size.w - w) / 2.0).round()
     let y = ((a.size.h - h) / 2.0).round()
-    let plan = b.plan(a.t)
+    let plan = b.shown
     let ways = way_labels(a.t)
     let inner = w - 48.0
     let list_h = std.num.max(h - BATCH_LIST_Y - 88.0, 48.0)
@@ -461,8 +491,8 @@ priv fn batch_card(a: App, look: Look, b: Batch, mut v: ui.View<Msg>) {
             v.on_key(.Down, ui.Mods {}, .BatchNext { back: false })
         }
 
-        let shown = std.num.min(plan.rows.len(), BATCH_SHOW_MAX)
-        let extra = plan.rows.len() > BATCH_SHOW_MAX
+        let shown = plan.rows.len()
+        let extra = b.items.len() > shown
         let tall = (shown + (if extra { 1u64 } else { 0u64 })).to_f32() * BATCH_ROW + 8.0
         let col_w = ((inner - 44.0) / 2.0).floor()
         v.col("list", ui.Box { pad: ui.Insets { left: x + 25.0, top: y + BATCH_LIST_Y + 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -482,7 +512,7 @@ priv fn batch_card(a: App, look: Look, b: Batch, mut v: ui.View<Msg>) {
                     }
                     if extra {
                         let ry = 4.0 + shown.to_f32() * BATCH_ROW
-                        say(mut v, "… +${a.t.count_text(plan.rows.len() - shown)}", 10.0, ry, inner - 20.0, BATCH_ROW, look.dim, font(SMALL))
+                        say(mut v, "… +${a.t.count_text(b.items.len() - shown)}", 10.0, ry, inner - 20.0, BATCH_ROW, look.dim, font(SMALL))
                     }
                 }
             }

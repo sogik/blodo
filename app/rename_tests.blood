@@ -10,6 +10,13 @@ priv fn batch_type(mut a: App, second: bool, text: str) {
     a.mode = .Batch { batch: move b }
 }
 
+/// As if `text` were typed into a field, over what is selected there.
+priv fn typed(mut a: App, second: bool, text: str) {
+    let .Batch { batch } = a.mode else { return }
+    let at = if second { batch.second.selection } else { batch.first.selection }
+    a.batch_write(second, ui.FieldChange { operation: .Type, selection: at, text: text.clone() })
+}
+
 priv fn batch_plan(a: App) -> BatchPlan {
     let .Batch { batch } = a.mode else { return BatchPlan { rows: [], changed: 0u64, problem: .None, ready: false } }
     batch.plan(a.t)
@@ -161,6 +168,99 @@ test "bulk rename catches invalid names, duplicate targets and sibling clashes, 
     let p_chain = batch_plan(chain)
     assert p_chain.ready
     assert batch_result_text(p_chain) == "1.txt->2.txt, 2.txt->3.txt"
+}
+
+test "bulk rename knows every name in the folder, however it is listed" {
+    // The order of the list is not that of the bytes, and hidden ones are not in it.
+    let a = opened([".x", "b10", "b9", "B2", "á", "a", "zz/", "m"])
+    a.pick_only(a.row_of(entry_named(a, "a")))
+    a.pick_toggle(a.row_of(entry_named(a, "m")))
+    a.act(.Rename)
+    for other in [".x", "b10", "b9", "B2", "á", "zz"] {
+        batch_type(mut a, false, "m")
+        batch_type(mut a, true, other)
+        let p = batch_plan(a)
+        assert !p.ready && p.problem == .Some(fill(a.t.name_taken, [other.clone()]))
+    }
+    batch_type(mut a, true, "b1")
+    assert batch_plan(a).ready
+}
+
+/// The entry that is called so.
+priv fn entry_named(a: App, name: str) -> u64 {
+    for i in 0u64..a.pane.page.list.len() { if std.bytes.eq(a.pane.page.list.name(i), name) { return i } }
+    NONE
+}
+
+test "bulk rename checks every name, also those past the rows it can show" {
+    let names = Vec.from_fn<str>(250u64, { i => "f${1_000u64 + i}" })
+    names.push("g1249")
+    let a = opened(names)
+    a.pick_all()
+    // All but the sibling.
+    a.pick_toggle(250u64)
+    a.act(.Rename)
+    batch_type(mut a, false, "f")
+    batch_type(mut a, true, "g")
+    let p = batch_plan(a)
+    assert p.changed == 250u64 && p.rows.len() == 250u64 && !p.ready
+    assert p.rows[199u64].from == "f1199" && p.rows[199u64].to == "g1199"
+    assert p.rows[200u64].from == "" && p.rows[200u64].to == "" && p.rows[200u64].changed
+    // The one clash is in the last row.
+    assert p.rows[249u64].bad is .Some(_) && p.problem == .Some(fill(a.t.name_taken, ["g1249"]))
+
+    // Taking the name of one that leaves it is no clash, and taking that of one that stays is.
+    a.batch_as(.Number)
+    batch_type(mut a, false, "f#")
+    batch_type(mut a, true, "1001")
+    let moved = batch_plan(a)
+    assert moved.ready && moved.changed == 250u64
+    batch_type(mut a, false, "g#")
+    batch_type(mut a, true, "1249")
+    let taken = batch_plan(a)
+    assert taken.problem == .Some(fill(a.t.name_taken, ["g1249"])) && taken.rows[0u64].bad is .Some(_)
+}
+
+/// What the card shows, as text.
+priv fn card_text(a: App) -> str {
+    let .Batch { batch } = a.mode else { return "" }
+    "${batch_result_text(batch.shown)} | ${batch.shown.changed} | ${batch.shown.problem ?? ""} | ${batch.shown.ready}"
+}
+
+/// What it would show if it were worked out now, for as many rows.
+priv fn fresh_text(a: App) -> str {
+    let p = batch_plan(a)
+    if p.rows.len() > 200u64 { p.rows = p.rows.slice(0u64, 200u64) }
+    "${batch_result_text(p)} | ${p.changed} | ${p.problem ?? ""} | ${p.ready}"
+}
+
+test "bulk rename card shows the plan of what is in it, whatever changed last" {
+    let names = Vec.from_fn<str>(250u64, { i => "f$i.txt" })
+    let a = opened(names)
+    a.pick_all()
+    a.act(.Rename)
+    assert card_text(a) == fresh_text(a)
+    a.batch_as(.Number)
+    assert card_text(a) == fresh_text(a)
+    // Only the rows that can be shown are kept, but every name counts.
+    assert a.mode is .Batch { batch } && batch.shown.rows.len() == 200u64
+    assert a.mode is .Batch { batch } && batch.shown.changed == 250u64
+    assert a.mode is .Batch { batch } && batch.shown.ready
+    // Writing in either field.
+    typed(mut a, false, "photo-")
+    assert card_text(a) == fresh_text(a) && card_text(a).contains("->photo-001.txt")
+    typed(mut a, true, "x")
+    assert card_text(a) == fresh_text(a) && a.mode is .Batch { batch } && !batch.shown.ready
+    // Another language says the problem in its own words.
+    a.speak(.English)
+    assert card_text(a) == fresh_text(a) && a.mode is .Batch { batch } && batch.shown.problem == .Some(ENGLISH.batch_bad_start.clone())
+    // Switching way empties the fields.
+    a.batch_next(false)
+    assert card_text(a) == fresh_text(a) && a.mode is .Batch { batch } && batch.shown.changed == 0u64
+    // A clash past the last row shown still stops it.
+    typed(mut a, false, "f249")
+    typed(mut a, true, "f248")
+    assert card_text(a) == fresh_text(a) && a.mode is .Batch { batch } && !batch.shown.ready && batch.shown.problem == .Some("two would be called f248.txt")
 }
 
 test "bulk rename card tab, cycling and spot hit-testing" {
