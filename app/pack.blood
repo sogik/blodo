@@ -400,7 +400,7 @@ priv fn pack(base: std.path.OsPath, ways: Vec<std.bytes.Bytes>, name: [u8], t: T
         std.os.Errno { code: why } => code = why
     }
     let at: Option<std.path.OsPath> = if code != 0 { .None } else {
-        try { .Some(move_into(base.join(draft.view_of()), base, name, false)?) } catch { e => {
+        try { .Some(move_into(base.join(draft.view_of()), base, name, false, true)?) } catch { e => {
             code = e.code
             .None
         } }

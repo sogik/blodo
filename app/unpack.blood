@@ -214,14 +214,14 @@ priv fn settle_nest(nest: std.path.OsPath, base: std.path.OsPath, name: [u8]) ->
     defer std.os.DirFd.close_quiet(move dir)
     let l = read_names(dir, { => true })?
     if l.len() == 0u64 { fail std.os.Errno { code: std.os.ENOENT } }
-    if l.len() > 1u64 { return move_into(nest, base, name, true)? }
+    if l.len() > 1u64 { return move_into(nest, base, name, true, true)? }
     let only = nest.join(l.name(0u64))
     let mode = if look(only.view_of(), false) is .Some(st) { st.mode.to_u32() } else { 0u32 }
     let is_dir = (mode & S_IFMT) == S_IFDIR
     // A folder that nobody may write in cannot be moved either, so it is opened up for a moment.
     let shut = is_dir && (mode & 0o200u32) == 0u32
     if shut { let _ = Sys.fchmodat(dir.raw_fd(), c_path(l.name(0u64)).view_of(), (mode & 0o777u32) | 0o200u32, std.os.AT_SYMLINK_NOFOLLOW)? }
-    let to = move_into(only, base, l.name(0u64), is_dir)?
+    let to = move_into(only, base, l.name(0u64), is_dir, true)?
     if shut { let _ = try { let _ = Sys.fchmodat(FROM_CWD, c_path(to.view_of()).view_of(), mode & 0o777u32, std.os.AT_SYMLINK_NOFOLLOW)?; true } catch { _ => false } }
     let _ = try { let _ = Sys.rmdir(c_path(nest.view_of()).view_of())?; true } catch { _ => false }
     to

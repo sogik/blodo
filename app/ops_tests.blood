@@ -889,3 +889,99 @@ test "hundreds of chosen things are done by several threads as if by one" {
         assert list_text("$root/Trash/files") == "" && list_text("$root/Trash/info") == ""
     }
 }
+
+/// No system knows this one, so with it every disk is one that cannot be told not to replace.
+priv const NO_SUCH_FLAG: u32 = 0x8000_0000u32
+
+/// Why it could not be renamed, or 0.
+priv fn move_code(from: std.path.OsPath, to: std.path.OsPath, alone: bool, flag: u32) -> i32 needs { Sys } {
+    try { move_entry(from.view_of(), to.view_of(), alone, flag)?; 0 } catch { e => e.code }
+}
+
+test "a disk that cannot be told not to replace is only trusted by whoever is alone" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/a", b"uno")?
+        std.sys.Fs.write("$root/b", b"dos")?
+        std.sys.Fs.symlink("$root/nowhere", "$root/link")?
+        std.sys.Fs.create_dir("$root/empty")?
+        // One that can be told goes to a free name, alone or not.
+        assert move_code(at(root, "a"), at(root, "c"), false, NO_REPLACE) == 0
+        assert move_code(at(root, "c"), at(root, "a"), true, NO_REPLACE) == 0
+        // With the other, whoever is not alone does nothing at all.
+        assert move_code(at(root, "a"), at(root, "c"), false, NO_SUCH_FLAG) == CROWDED
+        assert list_text(root) == "empty | a | b | link"
+        // And nobody replaces anything, not even what leads nowhere or has nothing in it.
+        for taken in ["b", "link", "empty"] {
+            assert move_code(at(root, "a"), at(root, taken), true, NO_REPLACE) == std.os.EEXIST
+            assert move_code(at(root, "a"), at(root, taken), true, NO_SUCH_FLAG) == std.os.EEXIST
+        }
+        assert move_code(at(root, "gone"), at(root, "c"), true, NO_SUCH_FLAG) == std.os.ENOENT
+        assert move_code(at(root, "a"), at(root, "c"), true, NO_SUCH_FLAG) == 0
+        assert list_text(root) == "empty | b | c | link"
+        assert std.sys.Fs.read_text("$root/c")? == "uno" && std.sys.Fs.read_text("$root/b")? == "dos"
+    }
+}
+
+test "a disk that cannot be told not to replace loses nothing when many are called the same" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/all")?
+        // Each thread takes one of these folders, so all of them want the same name at the same time.
+        let paths: Vec<std.path.OsPath> = []
+        for k in 0u64..6u64 {
+            std.sys.Fs.create_dir("$root/$k")?
+            for i in 0u64..64u64 {
+                std.sys.Fs.write("$root/$k/f$i.txt", std.bytes.of_str("$k-$i"))?
+                paths.push(at(root, "$k/f$i.txt"))
+            }
+        }
+        let moved = put(paths, at(root, "all"), false, SPANISH, p, NO_SUCH_FLAG)
+        assert moved.text == "384 elementos movidos"
+        // They went one at a time, so the numbers are in the order they were given.
+        for k in 0u64..6u64 { for i in 0u64..64u64 {
+            let name = if k == 0u64 { "f$i.txt" } else { "f$i (${k + 1u64}).txt" }
+            assert std.sys.Fs.read_text("$root/all/$name")? == "$k-$i"
+        } }
+        assert !perform(.Undo { what: moved.undo.clone() }, at(root, "Trash"), SPANISH, p).bad
+        assert list_text("$root/all") == ""
+        for k in 0u64..6u64 { for i in 0u64..64u64 { assert std.sys.Fs.read_text("$root/$k/f$i.txt")? == "$k-$i" } }
+    }
+}
+
+test "what waits for the other threads goes before the folders, and also when something else fails" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/all")?
+        std.sys.Fs.create_dir("$root/real")?
+        std.sys.Fs.write("$root/real/leaf.txt", b"hoja")?
+        std.sys.Fs.symlink("$root/real", "$root/way")?
+        // Two handfuls, and the way to the first one goes through the folder that is moved too.
+        let paths: Vec<std.path.OsPath> = [at(root, "way/leaf.txt")]
+        for i in 0u64..64u64 {
+            std.sys.Fs.write("$root/f$i.txt", std.bytes.of_str("$i"))?
+            paths.push(at(root, "f$i.txt"))
+        }
+        paths.push(at(root, "real"))
+        let moved = put(paths, at(root, "all"), false, SPANISH, p, NO_SUCH_FLAG)
+        assert moved.text == "66 elementos movidos"
+        assert std.sys.Fs.read_text("$root/all/leaf.txt")? == "hoja" && list_text("$root/all/real") == ""
+        assert !perform(.Undo { what: moved.undo.clone() }, at(root, "Trash"), SPANISH, p).bad
+        assert std.sys.Fs.read_text("$root/real/leaf.txt")? == "hoja" && list_text("$root/all") == ""
+        // The last of the first handful is gone. Those before it are moved, as in any other disk.
+        std.sys.Fs.remove("$root/f62.txt")?
+        let some = put(paths, at(root, "all"), false, SPANISH, p, NO_SUCH_FLAG)
+        assert some.bad && some.text.starts_with("f62.txt ya no existe (6")
+        assert std.sys.Fs.read_text("$root/all/leaf.txt")? == "hoja"
+        for i in 0u64..62u64 { assert std.sys.Fs.read_text("$root/all/f$i.txt")? == "$i" }
+        assert std.sys.Fs.exists("$root/real")?
+    }
+}

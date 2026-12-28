@@ -137,6 +137,8 @@ const SYS_OPENAT2: i64 = 437
 /// `AT_FDCWD`: a path is taken from the working folder, so an absolute one is itself.
 const FROM_CWD: i32 = -100
 const NO_REPLACE: u32 = 1u32
+/// No error of the system: see `move_entry`.
+const CROWDED: i32 = -14
 
 /// `path` with the zero C expects.
 fn c_path(path: [u8]) -> std.bytes.Bytes {
@@ -160,21 +162,28 @@ const STATX_BASIC: u32 = 0x7FFu32
 fn same_disk(a: std.os.StatxBuf, b: std.os.StatxBuf) -> bool { a.dev_major == b.dev_major && a.dev_minor == b.dev_minor }
 
 /// Renames without ever replacing what is already at `to`: that fails with `EEXIST`.
-fn move_entry(from: [u8], to: [u8]) needs { Sys } fails { std.os.Errno } {
+///
+/// Some disks, many of a network among them, cannot be told not to replace. There the name is looked
+/// at first, and whatever another thread put there just after would be lost. So that is only done if
+/// `alone`, when no other thread is taking names in that folder. If not, nothing is done and it fails
+/// with `CROWDED`. `flag` is what tells the disk: only tests give another, which none knows.
+fn move_entry(from: [u8], to: [u8], alone: bool, flag: u32 = NO_REPLACE) needs { Sys } fails { std.os.Errno } {
     let a = c_path(from)
     let b = c_path(to)
-    let code = try { let _ = Sys.renameat2(FROM_CWD, a.view_of(), FROM_CWD, b.view_of(), NO_REPLACE)?; 0 } catch { e => e.code }
+    let code = try { let _ = Sys.renameat2(FROM_CWD, a.view_of(), FROM_CWD, b.view_of(), flag)?; 0 } catch { e => e.code }
     if code == 0 { return }
-    let there = look(to, false)
     if code == std.os.EEXIST {
         // On a disk that ignores case, "foto" and "Foto" are one file and may trade names.
-        if !same_but_case(from, to) || !(there is .Some(t)) || !(look(from, false) is .Some(f)) || t.ino != f.ino || !same_disk(t, f) {
+        if !same_but_case(from, to) || !(look(to, false) is .Some(t)) || !(look(from, false) is .Some(f)) || t.ino != f.ino || !same_disk(t, f) {
             fail std.os.Errno { code }
         }
     } else {
-        // Some network disks do not know the flag, so the name is checked first.
         if code != std.os.EINVAL && code != std.os.ENOSYS && code != std.os.ENOTSUP { fail std.os.Errno { code } }
-        if there is .Some(_) { fail std.os.Errno { code: std.os.EEXIST } }
+        if !alone { fail std.os.Errno { code: CROWDED } }
+        // One that cannot be asked, as when a network fails for a moment, may well be there.
+        let out = std.os.zero_statx()
+        let there = try { let _ = Sys.statx(FROM_CWD, b.view_of(), std.os.AT_SYMLINK_NOFOLLOW, STATX_BASIC, mut out)?; std.os.EEXIST } catch { e => e.code }
+        if there != std.os.ENOENT { fail std.os.Errno { code: there } }
     }
     let _ = Sys.renameat2(FROM_CWD, a.view_of(), FROM_CWD, b.view_of(), 0u32)?
 }

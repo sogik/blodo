@@ -201,7 +201,7 @@ priv fn rename(dir: std.path.OsPath, from: [u8], to: [u8], t: Texts) -> Outcome 
     if t.name_problem(to) is .Some(why) { return bad(why.clone()) }
     let old = dir.join(from)
     let new = dir.join(to)
-    let code = try { move_entry(old.view_of(), new.view_of())?; 0 } catch { e => e.code }
+    let code = try { move_entry(old.view_of(), new.view_of(), true)?; 0 } catch { e => e.code }
     if code == std.os.EEXIST { return bad(fill(t.name_taken, [shown_name(to)])) }
     if code != 0 { return bad(fill(t.cannot_rename, [t.reason(code)])) }
     Outcome {
@@ -300,7 +300,7 @@ priv fn run_renames(move ordered: Vec<RenameOne>, undoing: bool, t: Texts) -> Ou
             for _try in 0u64..10_000u64 {
                 seq += 1u64
                 let tmp = dir.join(".explorer-rename-$stamp-$seq")
-                let code = try { move_entry(src.view_of(), tmp.view_of())?; 0 } catch { e => e.code }
+                let code = try { move_entry(src.view_of(), tmp.view_of(), true)?; 0 } catch { e => e.code }
                 if code == std.os.EEXIST { continue }
                 if code != 0 {
                     err_code = code
@@ -327,7 +327,7 @@ priv fn run_renames(move ordered: Vec<RenameOne>, undoing: bool, t: Texts) -> Ou
                 let it = ordered[g + i]
                 let src = if staged[i].is_empty() { dir.join(it.from.view_of()) } else { staged[i].clone() }
                 let dst = dir.join(it.to.view_of())
-                let code = try { move_entry(src.view_of(), dst.view_of())?; 0 } catch { e => e.code }
+                let code = try { move_entry(src.view_of(), dst.view_of(), true)?; 0 } catch { e => e.code }
                 if code != 0 {
                     err_code = code
                     err_from = it.from.clone()
@@ -345,7 +345,7 @@ priv fn run_renames(move ordered: Vec<RenameOne>, undoing: bool, t: Texts) -> Ou
         let left = done.len()
         while left > 0u64 {
             let m = done[left - 1u64]
-            let rb = try { move_entry(m.to.view_of(), m.from.view_of())?; 0 } catch { e => e.code }
+            let rb = try { move_entry(m.to.view_of(), m.from.view_of(), true)?; 0 } catch { e => e.code }
             if rb != 0 { break }
             left -= 1u64
         }
@@ -431,12 +431,12 @@ priv fn counted(stem: [u8]) -> (u64, u64) {
 }
 
 /// Moves `from` into `dir` as `name`, or as the first free name after it. Returns where it is now.
-priv fn move_into(from: std.path.OsPath, dir: std.path.OsPath, name: [u8], whole: bool) -> std.path.OsPath
+priv fn move_into(from: std.path.OsPath, dir: std.path.OsPath, name: [u8], whole: bool, alone: bool, flag: u32 = NO_REPLACE) -> std.path.OsPath
     needs { Sys } fails { std.os.Errno }
 {
     for n in 1u64..10_000u64 {
         let to = dir.join(numbered(name, n, whole).view_of())
-        let code = try { move_entry(from.view_of(), to.view_of())?; 0 } catch { e => e.code }
+        let code = try { move_entry(from.view_of(), to.view_of(), alone, flag)?; 0 } catch { e => e.code }
         if code == 0 { return to }
         if code != std.os.EEXIST { fail std.os.Errno { code } }
     }
@@ -468,6 +468,9 @@ struct Haul {
     miss_code: i32 = 0
     /// There is a folder made for the copy, so stopping leaves it half done.
     begun: bool = false
+    /// How to call `move_entry`.
+    alone: bool = true
+    flag: u32 = NO_REPLACE
     buf: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
@@ -506,6 +509,8 @@ priv struct Far { from: std.path.OsPath, to: std.path.OsPath, key: u64, skipped:
 priv enum Put {
     /// It was there already.
     Already
+    /// Nothing yet: it can only be moved once no other thread is moving anything.
+    Waits
     Done { to: std.path.OsPath }
     Copied { far: Far }
 }
@@ -529,7 +534,8 @@ priv struct Landing {
     h: Vec<Haul> = []
 }
 
-priv fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, p: Progress) -> Outcome
+/// Moves or copies `from` into the folder `into`. For `flag` see `move_entry`.
+fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, p: Progress, flag: u32 = NO_REPLACE) -> Outcome
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks }
 {
     let pairs: Vec<Moved> = []
@@ -540,15 +546,16 @@ priv fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Te
     let half: Option<std.path.OsPath> = .None
     let files: Vec<u64> = []
     let folders: Vec<u64> = []
+    let waits: Vec<u64> = []
     if make_room(from, into, copy, t, p, mut files, mut folders) is .Some(why) { return bad(why.clone()) }
-    let h = Haul { moving: !copy }
+    let h = Haul { moving: !copy, flag }
     let landed = Vec.from_fn<Landing>(from.len(), { _ => Landing {} })
     // First the files, by several threads. Then the folders, one at a time and each by several threads.
     let some = Vec.from_fn<Landing>(files.len(), { _ => Landing {} })
     let each = if files.len() > 0u64 && (path_turns(parent_of(from[files[0u64]])) || path_turns(into)) { files.len() } else { HANDFUL }
     let over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     std.tasks.par_for_chunks_mut<Landing>(mut some[0u64..some.len()], std.num.max(each, 1u64), |chunk: u64, mut part: [Landing]| -> () {
-        let mine = Haul { moving: !copy }
+        let mine = Haul { moving: !copy, alone: files.len() <= each, flag }
         for k in 0u64..part.len {
             if over.load(.Relaxed) { break }
             part[k].land(from[files[chunk * each + k]], into, copy, t, p, mut mine)
@@ -566,6 +573,13 @@ priv fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Te
             h.skipped += mine.skipped
         }
         landed[files[k]] = std.mem.take(mut some[k])
+        if landed[files[k]].put is .Some(.Waits) { waits.push(files[k]) }
+    }
+    // A thread had got to these, so they are moved even if another one failed.
+    for i in waits {
+        landed[i].put = .None
+        landed[i].land(from[i], into, copy, t, p, mut h)
+        if landed[i].put is .None { over.store(true, .Relaxed); break }
     }
     for i in folders {
         if over.load(.Relaxed) { break }
@@ -579,7 +593,7 @@ priv fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Te
         if half is .None { half = move left }
         let .Some(put) = move put else { continue }
         match move put {
-            .Already => ()
+            .Already | .Waits => ()
             .Done { to } => {
                 names.push(bytes_of(leaf(to)))
                 pairs.push(Moved { from: from[i].clone(), to: move to })
@@ -692,7 +706,8 @@ priv fn put_one(path: std.path.OsPath, into: std.path.OsPath, copy: bool, t: Tex
     if !copy {
         let home = parent_of(path)
         if look(home.view_of(), true) is .Some(a) && look(into.view_of(), true) is .Some(b) && a.ino == b.ino && same_disk(a, b) { return .Already }
-        let code = try { return .Done { to: move_into(path, into, name.view_of(), is_dir)? } } catch { e => e.code }
+        let code = try { return .Done { to: move_into(path, into, name.view_of(), is_dir, h.alone, h.flag)? } } catch { e => e.code }
+        if code == CROWDED { return .Waits }
         if code != std.os.EXDEV { fail Trouble { text: fill(t.cannot_move, [said, t.reason(code)]) } }
         // It goes to another disk, so it is copied first and only then removed from here.
         if !may_change(home) { fail Trouble { text: fill(t.cannot_move, [said, t.no_access.clone()]) } }
@@ -1682,7 +1697,8 @@ priv fn throw_one(name: [u8], c: Chute, notes: std.os.DirFd, when: str, t: Texts
         let info = c.bin.dir.join("info").join(called.view_of())
         let to = c.bin.dir.join("files").join(as_name.view_of())
         let stopped = false
-        let moved = try { move_entry(from.view_of(), to.view_of())?; 0 } catch { e => e.code }
+        // Whoever has the note has the name, so nobody else is taking it.
+        let moved = try { move_entry(from.view_of(), to.view_of(), true)?; 0 } catch { e => e.code }
         if moved == std.os.EXDEV {
             moved = try {
                 kept = carry(from, to, t, p)?
@@ -1856,7 +1872,7 @@ priv fn bring_back(at: std.path.OsPath, was: std.path.OsPath, info: std.path.OsP
     // Almost always its folder is there and its name is free, and then one call brings it back.
     // If anything is in the way, what follows finds out what.
     let same = home.join(leaf(was))
-    let first = try { move_entry(at.view_of(), same.view_of())?; 0 } catch { e => e.code }
+    let first = try { move_entry(at.view_of(), same.view_of(), true)?; 0 } catch { e => e.code }
     if first == 0 {
         drop_note(info)
         return same
@@ -1869,7 +1885,7 @@ priv fn bring_back(at: std.path.OsPath, was: std.path.OsPath, info: std.path.OsP
         let from_n: u64 = if first == std.os.EEXIST { 2u64 } else { 1u64 }
         for n in from_n..10_000u64 {
             let to = home.join(numbered(leaf(was), n, whole).view_of())
-            let moved = try { move_entry(at.view_of(), to.view_of())?; 0 } catch { e => e.code }
+            let moved = try { move_entry(at.view_of(), to.view_of(), true)?; 0 } catch { e => e.code }
             if moved == std.os.EXDEV {
                 // The trash is in another disk.
                 moved = try {
@@ -1996,7 +2012,7 @@ priv fn move_back(pairs: Vec<Moved>, t: Texts, p: Progress) -> Outcome needs { S
     while i > 0u64 {
         if p.stop.load(.Relaxed) { stopped = true; break }
         let m = pairs[i - 1u64]
-        let code = try { move_entry(m.to.view_of(), m.from.view_of())?; 0 } catch { e => e.code }
+        let code = try { move_entry(m.to.view_of(), m.from.view_of(), true)?; 0 } catch { e => e.code }
         if code == std.os.EXDEV && !may_change(parent_of(m.to)) { code = std.os.EACCES }
         if code == std.os.EXDEV {
             // It had gone to another disk, so it comes back the same way.
