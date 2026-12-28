@@ -838,6 +838,15 @@ pub fn App.take(mut a: App, move msg: Msg) {
             a.undo()
         }
         .StopJob { id } => {
+            // The foot is not the list: a name being written is taken, and what was chosen goes with it,
+            // so no key reaches the entry that was under the field.
+            let naming = a.mode is .Rename { .. }
+            let _ = a.done_writing()
+            if naming {
+                a.pick_none()
+                a.pane.cursor = NONE
+                a.pane.anchor = NONE
+            }
             a.focus = .List
             a.wants.push(.Stop { id })
         }

@@ -923,3 +923,59 @@ test "the path keeps the folder on screen, and as much around it as fits" {
     assert steps(["inicio", "src"], 90.0) == "…/src"
     assert steps(["papelera"], 10.0) == "/papelera"
 }
+
+test "a folder that arrives while a name is being written drops the field" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(1u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno", "dos", "tres"], 2)
+    assert !(a.mode is .Rename { .. })
+}
+
+test "enter after a folder arrives while a name is written renames nothing" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(1u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno", "dos", "tres"], 1)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "a shorter folder that arrives while a name is written traps nothing" {
+    let a = opened(["docs/", "alfa", "beta"])
+    a.go(path("/casa/docs"))
+    a.pick_only(2u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    answer(mut a, "/casa/docs", ["uno"], 1)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "pressing stop does not leave the list keys live under the name field" {
+    let a = opened(["alfa", "beta"])
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    a.take(.StopJob { id: 1u64 })
+    assert a.focus is .List
+    a.wants.clear()
+    a.key(.Delete, PLAIN_KEYS)
+    let did = wishes(mut a)
+    let still = if a.mode is .Rename { .. } { " with the name field still open" } else { "" }
+    assert "$did$still" == ""
+}
+
+test "going to a place takes the name that was typed" {
+    let a = opened(["alfa", "beta"])
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.field.set("gamma")
+    a.wants.clear()
+    a.take(.Up)
+    assert wishes(mut a) == "renombra /casa/alfa a gamma, lee /"
+}

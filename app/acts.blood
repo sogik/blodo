@@ -314,6 +314,15 @@ pub fn App.accept(mut a: App) {
     a.start(.Rename { dir, from: move old, to: bytes_of(text) }, Errand {})
 }
 
+/// A name belongs to one file in one list. When the list is another, the field goes, so Enter does
+/// nothing instead of renaming whatever is there now.
+fn App.drop_writing(mut a: App) {
+    if a.mode is .Rename { .. } {
+        a.mode = .Browse
+        a.focus = .List
+    }
+}
+
 /// Pressing elsewhere is being done with the field in it. A name is taken, or dropped when it cannot
 /// be, and then the foot says why. Where to go is dropped. Tells whether it was a name.
 fn App.done_writing(mut a: App) -> bool {

@@ -246,3 +246,25 @@ test "searching is not for the trash" {
     a.key(.Enter, PLAIN_KEYS)
     assert wishes(mut a) == ""
 }
+
+test "the first answer of a search drops a name being written" {
+    let a = opened(["docs/", "alfa", "nota"])
+    a.type_in("nota")
+    a.dig()
+    a.pick_only(0u64)
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    assert found_now(mut a, ["docs/nota x"], true)
+    a.accept()
+    assert wishes(mut a) == ""
+}
+
+test "leaving the search by the foot drops a name being written" {
+    let a = hunting()
+    a.key(.F { n: 2u8 }, PLAIN_KEYS)
+    a.wants.clear()
+    a.take(.Dig { on: false })
+    a.wants.clear()
+    a.press(100.0, row_top(3u64), .Left, 1u32, PLAIN_KEYS)
+    assert wishes(mut a) == ""
+}

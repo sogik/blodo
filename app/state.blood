@@ -501,6 +501,8 @@ priv fn App.ask_for(mut a: App, path: std.path.OsPath) {
 
 /// Sets off for a folder. If it was seen lately it shows now, and is read again behind.
 pub fn App.travel(mut a: App, move trip: Trip) {
+    // Going somewhere is being done with the name being written, which is taken first.
+    let _ = a.done_writing()
     a.mode = .Browse
     a.drag = .None
     a.focus = .List
@@ -517,6 +519,7 @@ pub fn App.travel(mut a: App, move trip: Trip) {
 
 pub fn App.go(mut a: App, path: std.path.OsPath) {
     if a.pane.opened && a.pane.trip is .None && path == a.pane.page.path {
+        let _ = a.done_writing()
         a.mode = .Browse
         a.focus = .List
         // Asking for the folder of a search is asking for the folder itself.
@@ -595,6 +598,8 @@ fn App.arrive(mut a: App, move page: Page) {
 }
 
 priv fn App.enter(mut a: App, t: Trip, move page: Page) {
+    // The list is another one, so a name being written has nothing left to point at.
+    a.drop_writing()
     if a.pane.opened {
         a.log(t.step, a.here(), page.path)
         a.take_off()
