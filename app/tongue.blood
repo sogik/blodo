@@ -280,6 +280,8 @@ pub struct Texts {
     unliked: str
     liked_already: str
     nothing_to_paste: str
+    /// Paste asked while a folder is on its way.
+    paste_waits: str
     nothing_to_undo: str
     hidden_on: str
     hidden_off: str

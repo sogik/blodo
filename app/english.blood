@@ -177,6 +177,7 @@ pub const ENGLISH: Texts = Texts {
     unliked: "{0} removed from favorites"
     liked_already: "{0} is already in the side bar"
     nothing_to_paste: "there are no files to paste"
+    paste_waits: "nothing was pasted: the folder is on its way"
     nothing_to_undo: "there is nothing to undo"
     hidden_on: "hidden files are shown"
     hidden_off: "hidden files are not shown"

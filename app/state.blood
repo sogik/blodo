@@ -984,7 +984,10 @@ priv fn App.finished(mut a: App, id: u64, move o: Outcome) {
         a.let_go()
         a.wants.push(.Unhold)
     }
-    a.note = .Some(Note { text: move text, bad, undo: changed, until: a.now + NOTE_FOR })
+    // A job that worked does not hide a failure the user has not seen yet.
+    if !(a.note is .Some(n) && n.bad && !bad) {
+        a.note = .Some(Note { text: move text, bad, undo: changed, until: a.now + NOTE_FOR })
+    }
     if changed { a.keep_undo(move undo) }
     // Its name is only written where the user is.
     let side = a.right

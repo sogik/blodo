@@ -215,7 +215,12 @@ priv fn App.copy_path(mut a: App) {
 
 /// What is on the clipboard has come. It is ours if it says what we put there.
 pub fn App.pasted(mut a: App, text: str) {
-    if a.in_bin() || !(a.pane.trip is .None) { return }
+    if a.in_bin() { return }
+    // A paste during a trip is not kept for later: it says it could not be done.
+    if !(a.pane.trip is .None) {
+        a.tell(a.t.paste_waits, true)
+        return
+    }
     let ours = a.clip.len() > 0u64 && (text == a.clip_text || text.len == 0u64)
     let list = if ours { Held { paths: a.clip.clone(), cut: a.cut } } else { held_in(text) }
     if list.paths.len() == 0u64 {

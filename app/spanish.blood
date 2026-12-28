@@ -177,6 +177,7 @@ pub const SPANISH: Texts = Texts {
     unliked: "quitado de favoritos: {0}"
     liked_already: "ya está en la barra lateral: {0}"
     nothing_to_paste: "no hay archivos que pegar"
+    paste_waits: "no se pegó nada: la carpeta va en camino"
     nothing_to_undo: "no hay nada que deshacer"
     hidden_on: "se ven los archivos ocultos"
     hidden_off: "los archivos ocultos no se ven"
