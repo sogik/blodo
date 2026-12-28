@@ -104,6 +104,7 @@ fn App.show_menu(mut a: App, move items: Vec<Item>, x: f32, y: f32, of: Option<s
     let h = menu_h(items)
     let left = std.num.max(std.num.min(x, a.size.w - MENU_W - 8.0), 8.0)
     let top = std.num.max(std.num.min(y, a.size.h - h - 8.0), 8.0)
+    a.menu_for = a.pick_paths()
     a.mode = .Menu { x: left, y: top, items: move items, at: NONE, of: of.clone() }
     a.pane.over = NONE
     a.focus = .Over
@@ -118,7 +119,12 @@ priv fn App.doubt(mut a: App, move paths: Vec<std.path.OsPath>) {
 
 pub fn App.act(mut a: App, what: Act) {
     let about: Option<std.path.OsPath> = if a.mode is .Menu { of, .. } { of.clone() } else { .None }
-    if a.mode is .Menu { .. } { a.mode = .Browse }
+    if a.mode is .Menu { .. } {
+        a.mode = .Browse
+        // An option is for what the menu was opened on, not for what a later answer left selected.
+        let chosen = std.mem.take(mut a.menu_for)
+        if about is .None && a.pick_paths() != chosen { a.pick_these(chosen) }
+    }
     a.focus = .List
     let bin = a.in_bin()
     // What is made here shows in the folder, not among what was found in it.
@@ -215,7 +221,12 @@ priv fn App.copy_path(mut a: App) {
 
 /// What is on the clipboard has come. It is ours if it says what we put there.
 pub fn App.pasted(mut a: App, text: str) {
-    if a.in_bin() || !(a.pane.trip is .None) { return }
+    if a.in_bin() { return }
+    // A paste during a trip is not kept for later: it says it could not be done.
+    if !(a.pane.trip is .None) {
+        a.tell(a.t.paste_waits, true)
+        return
+    }
     let ours = a.clip.len() > 0u64 && (text == a.clip_text || text.len == 0u64)
     let list = if ours { Held { paths: a.clip.clone(), cut: a.cut } } else { held_in(text) }
     if list.paths.len() == 0u64 {
@@ -309,6 +320,15 @@ pub fn App.accept(mut a: App) {
     a.start(.Rename { dir, from: move old, to: bytes_of(text) }, Errand {})
 }
 
+/// A name belongs to one file in one list. When the list is another, the field goes, so Enter does
+/// nothing instead of renaming whatever is there now.
+fn App.drop_writing(mut a: App) {
+    if a.mode is .Rename { .. } {
+        a.mode = .Browse
+        a.focus = .List
+    }
+}
+
 /// Pressing elsewhere is being done with the field in it. A name is taken, or dropped when it cannot
 /// be, and then the foot says why. Where to go is dropped. Tells whether it was a name.
 fn App.done_writing(mut a: App) -> bool {
@@ -376,7 +396,7 @@ priv fn App.stay(mut a: App) {
 }
 
 pub fn App.undo(mut a: App) {
-    if a.undos.try_pop() is .Some(what) { a.start(.Undo { what: move what }, Errand {}) } else { a.tell(a.t.nothing_to_undo, false) }
+    if a.undos.try_pop() is .Some(what) { a.start(.Undo { what: move what }, Errand {}) } else { a.tell(a.t.undoing.nothing, false) }
 }
 
 /// The answer to "erase for good?".

@@ -34,8 +34,8 @@ pub enum Undo {
     Rename { items: Vec<RenameOne> }
     /// A new folder is removed, if it is still empty.
     NewFolder { path: std.path.OsPath }
-    /// The copies go to the trash.
-    Copy { paths: Vec<std.path.OsPath> }
+    /// The copies go to the trash, if they are still what the copy made.
+    Copy { made: Vec<Copied> }
     Trash { items: Vec<Trashed> }
 }
 
@@ -46,9 +46,25 @@ pub fn Undo.len(u: Undo) -> u64 {
         .NewFolder { .. } => 1u64
         .Move { pairs } => pairs.len()
         .Rename { items } => items.len()
-        .Copy { paths } => paths.len()
+        .Copy { made } => made.len()
         .Trash { items } => items.len()
     }
+}
+
+/// Something a copy made, and what it was then, so that undo tells it from another entry that took
+/// its name.
+pub struct Copied {
+    path: std.path.OsPath
+    /// False if the copy could not be asked what it was, and then nothing is ever taken for it.
+    known: bool = false
+    /// The disk, and the number it gave it. Only a folder is told by them: a FAT or network disk may
+    /// give a file another number later.
+    dev: u64 = 0u64
+    ino: u64 = 0u64
+    /// A file's size and when it last changed. A folder has none, so it says -1.
+    size: i64 = -1i64
+    sec: i64 = 0i64
+    nsec: i64 = 0i64
 }
 
 pub struct Moved { from: std.path.OsPath, to: std.path.OsPath }
@@ -173,6 +189,7 @@ pub fn Texts.reason(t: Texts, code: i32) -> str {
     if code == SHRANK { return t.changed.clone() }
     if code == DAMAGED { return t.damaged.clone() }
     if code == LOCKED { return t.locked.clone() }
+    if code == std.os.ETIMEDOUT { return t.too_long.clone() }
     if code == OUTSIDE { return t.leads_out.clone() }
     if program_missing(code) is .Some(name) { return fill(t.no_program, [name]) }
     let e = std.os.Errno { code }
@@ -251,7 +268,7 @@ priv fn rename_many(items: Vec<RenameOne>, t: Texts) -> Outcome needs { Sys } {
 /// Undoes a batch rename by reversing the folder groups (parents before children) and swapping each
 /// pair's source and destination.
 priv fn undo_rename(items: Vec<RenameOne>, t: Texts) -> Outcome needs { Sys } {
-    if items.len() == 0u64 { return Outcome { text: t.undone.clone() } }
+    if items.len() == 0u64 { return Outcome { text: t.undoing.done.clone() } }
     // Reverse the directory groups so any parent folder is restored before files inside it.
     let ranges: Vec<(u64, u64)> = []
     let g: u64 = 0u64
@@ -359,7 +376,7 @@ priv fn run_renames(move ordered: Vec<RenameOne>, undoing: bool, t: Texts) -> Ou
     let one_dir = for i in 1u64..ordered.len() { if ordered[i].dir != ordered[0u64].dir { break false } } else { true }
     let out_dir = if one_dir { ordered[0u64].dir.clone() } else { std.path.OsPath.new() }
     let out_names: Vec<std.bytes.Bytes> = if one_dir { Vec.from_fn<std.bytes.Bytes>(ordered.len(), { i => ordered[i].to.clone() }) } else { [] }
-    if undoing { return Outcome { text: t.undone.clone(), dir: move out_dir, names: move out_names } }
+    if undoing { return Outcome { text: t.undoing.done.clone(), dir: move out_dir, names: move out_names } }
     Outcome {
         text: t.count_of(ordered.len(), t.renamed_many)
         undo: .Rename { items: move ordered }
@@ -462,6 +479,8 @@ struct Haul {
     seen: std.Map<u64, Mark> = std.Map.new<u64, Mark>()
     /// Sockets, pipes and devices: there is nothing in them to copy.
     skipped: u64 = 0u64
+    /// The first of them, whose name the notice gives.
+    skip: std.bytes.Bytes = std.bytes.Bytes.new()
     /// How many things inside folders could not be copied while the rest could, which was the
     /// first and why.
     missed: u64 = 0u64
@@ -492,12 +511,29 @@ fn Haul.leave_out(mut h: Haul, name: [u8], code: i32) {
     h.missed += 1u64
 }
 
+/// Notes that `name` is a pipe, a socket or a device, which has nothing in it to copy.
+fn Haul.leave_special(mut h: Haul, name: [u8]) {
+    if h.skipped == 0u64 { h.skip = bytes_of(name) }
+    h.skipped += 1u64
+}
+
+/// Adds what another thread found, keeping the name of the first with nothing in it.
+fn Haul.add_skipped(mut h: Haul, other: Haul) {
+    if h.skipped == 0u64 && other.skipped > 0u64 { h.skip = other.skip.clone() }
+    h.skipped += other.skipped
+}
+
 /// "Invalid or incomplete multibyte character": the disk cannot write that name.
 priv const EILSEQ: i32 = 84
 
 /// ", except 3 files (note.txt: you do not have permission)", or nothing.
 fn Haul.missed_text(h: Haul, t: Texts) -> str {
     if h.missed == 0u64 { "" } else { fill(t.except, [t.count_of(h.missed, t.file), shown_name(h.miss.view_of()), t.reason(h.miss_code)]) }
+}
+
+/// ", except 1 file (tubo: there is nothing in it to copy)", or nothing.
+fn Haul.skip_text(h: Haul, t: Texts) -> str {
+    if h.skipped == 0u64 { "" } else { fill(t.except, [t.count_of(h.skipped, t.file), shown_name(h.skip.view_of()), t.nothing_inside.clone()]) }
 }
 
 /// A file as it was when it was copied. A folder has no size.
@@ -512,6 +548,8 @@ priv enum Put {
     Already
     /// Nothing yet: it can only be moved once no other thread is moving anything.
     Waits
+    /// Nothing was made: a pipe, a socket or a device has nothing in it to copy.
+    Nothing
     Done { to: std.path.OsPath }
     Copied { far: Far }
 }
@@ -571,7 +609,7 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
             let keys = mine.seen.keys_view()
             let marks = mine.seen.values_view()
             for i in 0u64..keys.len { let _ = h.seen.put(keys[i], marks[i]) }
-            h.skipped += mine.skipped
+            h.add_skipped(mine)
         }
         landed[files[k]] = std.mem.take(mut some[k])
         if landed[files[k]].put is .Some(.Waits) { waits.push(files[k]) }
@@ -594,7 +632,7 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
         if half is .None { half = move left }
         let .Some(put) = move put else { continue }
         match move put {
-            .Already | .Waits => ()
+            .Already | .Waits | .Nothing => ()
             .Done { to } => {
                 names.push(bytes_of(leaf(to)))
                 pairs.push(Moved { from: from[i].clone(), to: move to })
@@ -613,21 +651,24 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
     let n = pairs.len()
     let did = t.count_of(n, if copy { t.item_copied } else { t.item_moved })
     let missed = if copy { h.missed_text(t) } else { "" }
+    let bare = if copy { h.skip_text(t) } else { "" }
     let text = if trouble is .Some(why) { if n == 0u64 { why.clone() } else { "$why ($did)" } }
         else if stopped { fill(t.stopped_after, [did]) }
-        else if n == 0u64 { t.was_here.clone() }
-        else if n == 1u64 { fill(if copy { t.one_copied } else { t.one_moved }, [shown_name(leaf(pairs[0u64].to)), missed.clone()]) }
-        else { "$did$missed" }
-    let made = pairs.map({ m => m.to.clone() })
+        else if n == 0u64 { if copy && h.skipped > 0u64 { fill(t.cannot_copy, [shown_name(h.skip.view_of()), t.nothing_inside.clone()]) } else { t.was_here.clone() } }
+        else if n == 1u64 { fill(if copy { t.one_copied } else { t.one_moved }, [shown_name(leaf(pairs[0u64].to)), "$missed$bare"]) }
+        else { "$did$missed$bare" }
+    let made: Vec<Copied> = []
+    // What each copy made, so undo tells it from whatever has its name later.
+    if copy { for m in pairs { made.push(copied_at(m.to.clone())) } }
     if half is .Some(to) {
         text.push(", ${fill(if copy { t.half_copied } else { t.half_moved }, [shown_name(leaf(to))])}")
         names.push(bytes_of(leaf(to)))
-        made.push(to.clone())
+        if copy { made.push(copied_at(to.clone())) }
     }
-    let undo: Undo = if copy { if made.len() == 0u64 { .Nothing } else { .Copy { paths: move made } } }
+    let undo: Undo = if copy { if made.len() == 0u64 { .Nothing } else { .Copy { made: move made } } }
         else if n == 0u64 { .Nothing }
         else { .Move { pairs: move pairs } }
-    Outcome { text: move text, bad: trouble is .Some(_) || missed.len > 0u64, undo: move undo, dir: into.clone(), names: move names }
+    Outcome { text: move text, bad: trouble is .Some(_) || missed.len > 0u64 || bare.len > 0u64, undo: move undo, dir: into.clone(), names: move names }
 }
 
 /// Moves or copies one thing into the folder `into`, and keeps what came of it.
@@ -750,11 +791,13 @@ priv fn put_one(path: std.path.OsPath, into: std.path.OsPath, copy: bool, t: Tex
     let key = key_of(0u64, path.view_of())
     for n in 1u64..10_000u64 {
         to = into.join(numbered(name.view_of(), n, is_dir).view_of())
-        try { copy_to(path, to, key, p, mut h)? } catch {
+        let made = try { copy_to(path, to, key, p, mut h)? } catch {
             Taken {} => continue
             Stopped {} => fail Stopped {}
             std.os.Errno { code } => fail Trouble { text: fill(t.cannot_copy, [said, t.reason(code)]) }
         }
+        // A pipe, a socket or a device is not a copy, so it does not take the name.
+        if copy && !made { return .Nothing }
         return if copy { .Done { to: to.clone() } } else { .Copied { far: Far { from: path.clone(), to: to.clone(), key, skipped: h.skipped - skipped, missed: h.missed_text(t) } } }
     }
     fail Trouble { text: fill(t.cannot_copy, [said, t.taken.clone()]) }
@@ -997,6 +1040,33 @@ priv fn mark_of(st: std.sys.CStat) -> Mark {
     Mark { size: std.sys.stat_size(st), sec: when.sec, nsec: when.nsec }
 }
 
+/// What a copy has just made. Nothing is known of one that cannot be asked, and then no other entry
+/// is taken for it.
+priv fn copied_at(path: std.path.OsPath) -> Copied needs { Sys } {
+    let out = Copied { path: path.clone() }
+    let .Some(st) = look(path.view_of(), false) else { return out }
+    out.known = true
+    out.dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
+    out.ino = st.ino
+    if (st.mode.to_u32() & S_IFMT) != S_IFDIR {
+        out.size = st.size.to_i64()
+        out.sec = st.mtime_sec
+        out.nsec = st.mtime_nsec.to_i64()
+    }
+    out
+}
+
+/// Whether what `st` says of it is still what the copy made: a file of the same size and date, to the
+/// nanosecond where the disk keeps it, or the same folder.
+priv fn Copied.holds(c: Copied, st: std.os.StatxBuf) -> bool {
+    if !c.known { return false }
+    if c.size < 0i64 {
+        let dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
+        return (st.mode.to_u32() & S_IFMT) == S_IFDIR && c.dev == dev && c.ino == st.ino
+    }
+    (st.mode.to_u32() & S_IFMT) != S_IFDIR && c.size == st.size.to_i64() && c.sec == st.mtime_sec && c.nsec == st.mtime_nsec.to_i64()
+}
+
 /// Moves one entry to `to`, in another disk. Returns why the original could not be removed, if so.
 priv fn carry(path: std.path.OsPath, to: std.path.OsPath, t: Texts, p: Progress) -> Option<str>
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } fails { std.os.Errno, Stopped, Taken }
@@ -1149,8 +1219,8 @@ priv struct Taken {}
 priv const COPY_STEP: u64 = 8_388_608u64
 priv const O_NOFOLLOW: i32 = 131_072
 
-/// Copies `path` to `to`, which must not exist.
-priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progress, mut h: Haul)
+/// Copies `path` to `to`, which must not exist. False if there was nothing in it to copy.
+priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progress, mut h: Haul) -> bool
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } fails { std.os.Errno, Stopped, Taken }
 {
     let from_dir = std.os.DirFd.open_dir_bytes(parent_of(path).view_of())?
@@ -1160,14 +1230,20 @@ priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progres
     copy_entry(from_dir, leaf(path), to_dir, leaf(to), key, p, mut h)?
 }
 
-priv fn copy_entry(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_name: [u8], key: u64, p: Progress, mut h: Haul)
+/// Copies one entry, or says that there is nothing in it to copy.
+priv fn copy_entry(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_name: [u8], key: u64, p: Progress, mut h: Haul) -> bool
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } fails { std.os.Errno, Stopped, Taken }
 {
     p.check()?
     let st = from_dir.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)?
     let kind = std.sys.stat_mode(st).to_u32() & S_IFMT
-    if kind == S_IFDIR { return copy_dir(from_dir, name, to_dir, as_name, key, p, mut h)? }
-    if copy_plain(from_dir, name, to_dir, as_name, st, p, mut h)? && h.moving { let _ = h.seen.put(key, mark_of(st)) }
+    if kind == S_IFDIR {
+        copy_dir(from_dir, name, to_dir, as_name, key, p, mut h)?
+        return true
+    }
+    let made = copy_plain(from_dir, name, to_dir, as_name, st, p, mut h)?
+    if made && h.moving { let _ = h.seen.put(key, mark_of(st)) }
+    made
 }
 
 /// Copies one entry that is not a folder. False if there is nothing in it to copy.
@@ -1178,7 +1254,7 @@ priv fn copy_plain(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_
     if kind == S_IFREG { copy_file(from_dir, name, to_dir, as_name, st, p, mut h.buf)? }
     else if kind == S_IFLNK { copy_link(from_dir, name, to_dir, as_name)? }
     else {
-        h.skipped += 1u64
+        h.leave_special(name)
         return false
     }
     true
@@ -1259,7 +1335,7 @@ priv fn copy_dir(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_na
     for x in hands {
         for m in x.marks { let _ = h.seen.put(m.0, m.1) }
         for way in x.later { later.push(way.clone()) }
-        h.skipped += x.h.skipped
+        h.add_skipped(x.h)
         if h.missed == 0u64 && x.h.missed > 0u64 {
             h.miss = x.h.miss.clone()
             h.miss_code = x.h.miss_code
@@ -2007,19 +2083,15 @@ priv fn erase_all(bin: std.path.OsPath, list: Vec<std.path.OsPath>, p: Progress,
 
 priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Outcome needs { Sys, std.os.Libc, std.sys.FsSys, std.sys.Clock, std.tasks.Tasks } {
     match what {
-        .Nothing => Outcome { text: t.nothing_to_undo.clone() }
+        .Nothing => Outcome { text: t.undoing.nothing.clone() }
         .Move { pairs } => move_back(pairs, t, p)
         .Rename { items } => undo_rename(items, t)
         .NewFolder { path } => {
             let code = try { let _ = Sys.rmdir(c_path(path.view_of()).view_of())?; 0 } catch { e => e.code }
             if code != 0 { return bad(fill(t.cannot_undo, [t.reason(code)])) }
-            Outcome { text: t.undone.clone() }
+            Outcome { text: t.undoing.done.clone() }
         }
-        .Copy { paths } => {
-            let o = throw_away(paths, own, t, p)
-            if o.bad || p.stop.load(.Relaxed) { return o }
-            Outcome { text: fill(t.undone_and, [o.text.clone()]) }
-        }
+        .Copy { made } => undo_copies(made, own, t, p)
         .Trash { items } => {
             let names: Vec<std.bytes.Bytes> = []
             for i in 0u64..items.len() {
@@ -2030,9 +2102,35 @@ priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Ou
                     Stopped {} => return Outcome { text: t.stopped.clone(), undo: .Trash { items: items[i..items.len()].to_vec() } }
                 }
             }
-            Outcome { text: t.undone.clone(), dir: if items.len() > 0u64 { parent_of(items[0u64].from) } else { std.path.OsPath.new() }, names: move names }
+            Outcome { text: t.undoing.done.clone(), dir: if items.len() > 0u64 { parent_of(items[0u64].from) } else { std.path.OsPath.new() }, names: move names }
         }
     }
+}
+
+/// Takes a copy back. Only what is still the copy goes to the trash: another entry that took its
+/// name is left alone, and said so.
+priv fn undo_copies(made: Vec<Copied>, own: std.path.OsPath, t: Texts, p: Progress) -> Outcome
+    needs { Sys, std.os.Libc, std.sys.FsSys, std.sys.Clock, std.tasks.Tasks }
+{
+    let mine: Vec<std.path.OsPath> = []
+    let left: Vec<std.path.OsPath> = []
+    for c in made {
+        // What cannot be asked goes along, for the trash to say why.
+        if look(c.path.view_of(), false) is .Some(st) && !c.holds(st) { left.push(c.path.clone()) } else { mine.push(c.path.clone()) }
+    }
+    let o = if mine.len() > 0u64 { throw_away(mine, own, t, p) } else { Outcome { text: "" } }
+    if p.stop.load(.Relaxed) { return o }
+    if left.len() == 0u64 {
+        if o.bad { return o }
+        return Outcome { text: fill(t.undoing.done_and, [o.text.clone()]) }
+    }
+    let kept = if left.len() == 1u64 { fill(t.undoing.copy_left, [shown_name(leaf(left[0u64]))]) }
+        else { fill(t.undoing.copies_left, [t.count_of(left.len(), t.item)]) }
+    let said = o.text.clone()
+    let words = if said.len == 0u64 { kept.clone() }
+        else if o.bad { "$said, $kept" }
+        else { fill(t.undoing.done_and, ["$said, $kept"]) }
+    Outcome { text: move words, bad: true }
 }
 
 /// Takes each entry back to where it was, the last one moved first.
@@ -2087,7 +2185,7 @@ priv fn move_back(pairs: Vec<Moved>, t: Texts, p: Progress) -> Outcome needs { S
     // What is left can be tried again.
     let undo: Undo = if i == 0u64 { .Nothing } else { .Move { pairs: pairs[0u64..i].to_vec() } }
     Outcome {
-        text: if trouble is .Some(why) { why.clone() } else if stopped { t.stopped.clone() } else { t.undone.clone() }
+        text: if trouble is .Some(why) { why.clone() } else if stopped { t.stopped.clone() } else { t.undoing.done.clone() }
         bad: trouble is .Some(_) && !stopped
         undo: move undo
         dir: if pairs.len() > 0u64 { parent_of(pairs[0u64].from) } else { std.path.OsPath.new() }

@@ -39,6 +39,20 @@ pub fn system_tongue() -> Tongue needs { std.sys.Env } {
 @derive(std.Json)
 pub struct Noun { one: str, many: str }
 
+/// What undo says. Apart from the rest because Blood makes no JSON of a struct with many more fields
+/// than `Texts` has.
+@derive(std.Json)
+pub struct UndoTexts {
+    nothing: str
+    done: str
+    /// 0: what became of it.
+    done_and: str
+    /// 0: the name. What undo left alone because it is no longer the copy.
+    copy_left: str
+    /// 0: how many `item`.
+    copies_left: str
+}
+
 /// Everything the window says, but for the names of files. `{0}`, `{1}`… stand for what `fill` puts
 /// there.
 @derive(std.Json)
@@ -280,7 +294,8 @@ pub struct Texts {
     unliked: str
     liked_already: str
     nothing_to_paste: str
-    nothing_to_undo: str
+    /// Paste asked while a folder is on its way.
+    paste_waits: str
     hidden_on: str
     hidden_off: str
 
@@ -303,6 +318,7 @@ pub struct Texts {
     changed: str
     damaged: str
     locked: str
+    too_long: str
     leads_out: str
     /// 0: the program.
     no_program: str
@@ -352,6 +368,8 @@ pub struct Texts {
     copied_not_removed: str
     has_special: str
     changed_meanwhile: str
+    /// What a pipe, a socket or a device has: nothing that can be copied.
+    nothing_inside: str
     /// 0: why, 1: the name.
     half_back: str
     /// 0: `except`.
@@ -389,9 +407,7 @@ pub struct Texts {
     item_restored: Noun
     item_erased: Noun
     item_gone: Noun
-    undone: str
-    /// 0: what became of it.
-    undone_and: str
+    undoing: UndoTexts
     /// 0: the archive, 1: how much there was, 2: how much it takes, 3: `except`.
     packed: str
     pack_stopped: str

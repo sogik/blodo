@@ -177,7 +177,7 @@ pub const ENGLISH: Texts = Texts {
     unliked: "{0} removed from favorites"
     liked_already: "{0} is already in the side bar"
     nothing_to_paste: "there are no files to paste"
-    nothing_to_undo: "there is nothing to undo"
+    paste_waits: "nothing was pasted: the folder is on its way"
     hidden_on: "hidden files are shown"
     hidden_off: "hidden files are not shown"
 
@@ -198,6 +198,7 @@ pub const ENGLISH: Texts = Texts {
     changed: "it changed while it was being read"
     damaged: "it is damaged or incomplete"
     locked: "it asks for a password"
+    too_long: "it took too long"
     leads_out: "its name leads out of the folder"
     no_program: "the program {0} is missing"
     bin_disk_full: "the disk is completely full, empty the trash to make room"
@@ -235,6 +236,7 @@ pub const ENGLISH: Texts = Texts {
     copied_not_removed: "{0} is copied, but the original could not be removed: {1}"
     has_special: "it has special files"
     changed_meanwhile: "something changed while it was being copied"
+    nothing_inside: "there is nothing in it to copy"
     half_back: "{0}, {1} is half done and the original is still whole"
     copy_incomplete: "incomplete copy{0}"
     pack_odd_name: "that name does not say how: it has to end in .zip, .tar.zst, .tar.gz or .tar.xz"
@@ -260,8 +262,13 @@ pub const ENGLISH: Texts = Texts {
     item_restored: Noun { one: "item restored", many: "items restored" }
     item_erased: Noun { one: "item deleted", many: "items deleted" }
     item_gone: Noun { one: "item deleted forever", many: "items deleted forever" }
-    undone: "undone"
-    undone_and: "undone: {0}"
+    undoing: UndoTexts {
+        nothing: "there is nothing to undo"
+        done: "undone"
+        done_and: "undone: {0}"
+        copy_left: "{0} is not the copy any more, so it is left alone"
+        copies_left: "{0} are not the copies any more, so they are left alone"
+    }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "stopped: nothing was compressed"
     unpack_stopped: "stopped: nothing was extracted"

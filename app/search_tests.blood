@@ -273,6 +273,56 @@ test "the finder reads every folder once and answers from memory" {
     }
 }
 
+test "one more letter in the same search is answered from memory" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/nota vieja", b"1")?
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { finder(l, 0u64) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            ask_find(l, 1u64, root, "nota", false, false)
+            assert found_text(find_said(l, 1u64)) == "1: nota vieja"
+            // Made after the folders were read, so only reading them again would find it.
+            std.sys.Fs.write("$root/nota vieja y nueva", b"1")?
+            ask_find(l, 2u64, root, "nota v", false, false)
+            assert found_text(find_said(l, 2u64)) == "1: nota vieja"
+        }
+    }
+}
+
+test "a new search after the last one was left sees what was made since" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/nota vieja", b"1")?
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { finder(l, 0u64) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            ask_find(l, 1u64, root, "nota", false, false)
+            assert found_text(find_said(l, 1u64)) == "1: nota vieja"
+            l.quest.set(2u64)
+            l.tell_finder(asker(2u64), .Rest)
+            std.sys.Fs.write("$root/nota nueva", b"1")?
+            // What `dig` sends.
+            ask_find(l, 3u64, root, "nota", false, true)
+            assert found_text(find_said(l, 3u64)) == "2: nota nueva nota vieja"
+        }
+    }
+}
+
 test "a very long folder comes in parts and nothing is lost" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?
