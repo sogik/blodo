@@ -257,6 +257,22 @@ test "one that is wanted again while it was being left is made" {
 /// The one number `i` of a folder, to be made small.
 priv fn model_in(root: str, i: u64) -> Model { Model { path: std.path.OsPath.from_str("$root/f$i.png"), mtime: 0, size: 1u64, room: (30u64, 30u64) } }
 
+test "one that could not be made is asked for again" {
+    let a = hung(["f.png"])
+    let m = a.prints.due[0u64].clone()
+    let _ = a.printed(m, .None)
+    a.want_prints()
+    assert due(a) == "f.png"
+}
+
+test "one that always fails is not asked for after a few tries" {
+    let a = hung(["f.png"])
+    let m = a.prints.due[0u64].clone()
+    for _i in 0u64..PRINTS_TRIES { let _ = a.printed(m.clone(), .None) }
+    a.want_prints()
+    assert due(a) == ""
+}
+
 test "those who make them leave what nobody wants" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

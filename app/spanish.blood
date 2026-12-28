@@ -199,6 +199,7 @@ pub const SPANISH: Texts = Texts {
     changed: "cambió mientras se leía"
     damaged: "está dañado o incompleto"
     locked: "pide una contraseña"
+    too_long: "tardó demasiado"
     leads_out: "su nombre lleva fuera de la carpeta"
     no_program: "falta el programa {0}"
     bin_disk_full: "el disco está lleno del todo, vacía la papelera para hacer sitio"

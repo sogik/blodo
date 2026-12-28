@@ -917,7 +917,11 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             a.saw(quest, move sight)
             false
         }
-        .Printed { model, made } => a.printed(move model, move made)
+        .Printed { model, made } => match move made {
+            .Some(im) => a.printed(move model, .Some(move im))
+            .None => a.no_looks(move model)
+        },
+        .NotMade { model } => a.printed(move model, .None),
         .NotStarted { path } => {
             a.tell(if path is .Some(p) { fill(a.t.cannot_start, [shown_name(leaf(p))]) } else { a.t.cannot_terminal.clone() }, true)
             true

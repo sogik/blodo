@@ -199,6 +199,7 @@ pub const ENGLISH: Texts = Texts {
     changed: "it changed while it was being read"
     damaged: "it is damaged or incomplete"
     locked: "it asks for a password"
+    too_long: "it took too long"
     leads_out: "its name leads out of the folder"
     no_program: "the program {0} is missing"
     bin_disk_full: "the disk is completely full, empty the trash to make room"

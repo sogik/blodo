@@ -305,6 +305,7 @@ pub struct Texts {
     changed: str
     damaged: str
     locked: str
+    too_long: str
     leads_out: str
     /// 0: the program.
     no_program: str

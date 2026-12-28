@@ -173,6 +173,7 @@ pub fn Texts.reason(t: Texts, code: i32) -> str {
     if code == SHRANK { return t.changed.clone() }
     if code == DAMAGED { return t.damaged.clone() }
     if code == LOCKED { return t.locked.clone() }
+    if code == std.os.ETIMEDOUT { return t.too_long.clone() }
     if code == OUTSIDE { return t.leads_out.clone() }
     if program_missing(code) is .Some(name) { return fill(t.no_program, [name]) }
     let e = std.os.Errno { code }
