@@ -625,6 +625,8 @@ priv fn Finder.rest_now(mut f: Finder) {
     f.seek.quest = 0u64
     f.rest.clear()
     f.tell_at = 0u64
+    // The walk is called off and a later one starts with an empty index.
+    f.coming = Index {}
 }
 
 /// The next message, or nothing if there was something else to do first.
