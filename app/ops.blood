@@ -462,6 +462,8 @@ struct Haul {
     seen: std.Map<u64, Mark> = std.Map.new<u64, Mark>()
     /// Sockets, pipes and devices: there is nothing in them to copy.
     skipped: u64 = 0u64
+    /// The first of them, whose name the notice gives.
+    skip: std.bytes.Bytes = std.bytes.Bytes.new()
     /// How many things inside folders could not be copied while the rest could, which was the
     /// first and why.
     missed: u64 = 0u64
@@ -492,12 +494,29 @@ fn Haul.leave_out(mut h: Haul, name: [u8], code: i32) {
     h.missed += 1u64
 }
 
+/// Notes that `name` is a pipe, a socket or a device, which has nothing in it to copy.
+fn Haul.leave_special(mut h: Haul, name: [u8]) {
+    if h.skipped == 0u64 { h.skip = bytes_of(name) }
+    h.skipped += 1u64
+}
+
+/// Adds what another thread found, keeping the name of the first with nothing in it.
+fn Haul.add_skipped(mut h: Haul, other: Haul) {
+    if h.skipped == 0u64 && other.skipped > 0u64 { h.skip = other.skip.clone() }
+    h.skipped += other.skipped
+}
+
 /// "Invalid or incomplete multibyte character": the disk cannot write that name.
 priv const EILSEQ: i32 = 84
 
 /// ", except 3 files (note.txt: you do not have permission)", or nothing.
 fn Haul.missed_text(h: Haul, t: Texts) -> str {
     if h.missed == 0u64 { "" } else { fill(t.except, [t.count_of(h.missed, t.file), shown_name(h.miss.view_of()), t.reason(h.miss_code)]) }
+}
+
+/// ", except 1 file (tubo: there is nothing in it to copy)", or nothing.
+fn Haul.skip_text(h: Haul, t: Texts) -> str {
+    if h.skipped == 0u64 { "" } else { fill(t.except, [t.count_of(h.skipped, t.file), shown_name(h.skip.view_of()), t.nothing_inside.clone()]) }
 }
 
 /// A file as it was when it was copied. A folder has no size.
@@ -512,6 +531,8 @@ priv enum Put {
     Already
     /// Nothing yet: it can only be moved once no other thread is moving anything.
     Waits
+    /// Nothing was made: a pipe, a socket or a device has nothing in it to copy.
+    Nothing
     Done { to: std.path.OsPath }
     Copied { far: Far }
 }
@@ -571,7 +592,7 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
             let keys = mine.seen.keys_view()
             let marks = mine.seen.values_view()
             for i in 0u64..keys.len { let _ = h.seen.put(keys[i], marks[i]) }
-            h.skipped += mine.skipped
+            h.add_skipped(mine)
         }
         landed[files[k]] = std.mem.take(mut some[k])
         if landed[files[k]].put is .Some(.Waits) { waits.push(files[k]) }
@@ -594,7 +615,7 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
         if half is .None { half = move left }
         let .Some(put) = move put else { continue }
         match move put {
-            .Already | .Waits => ()
+            .Already | .Waits | .Nothing => ()
             .Done { to } => {
                 names.push(bytes_of(leaf(to)))
                 pairs.push(Moved { from: from[i].clone(), to: move to })
@@ -613,11 +634,12 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
     let n = pairs.len()
     let did = t.count_of(n, if copy { t.item_copied } else { t.item_moved })
     let missed = if copy { h.missed_text(t) } else { "" }
+    let bare = if copy { h.skip_text(t) } else { "" }
     let text = if trouble is .Some(why) { if n == 0u64 { why.clone() } else { "$why ($did)" } }
         else if stopped { fill(t.stopped_after, [did]) }
-        else if n == 0u64 { t.was_here.clone() }
-        else if n == 1u64 { fill(if copy { t.one_copied } else { t.one_moved }, [shown_name(leaf(pairs[0u64].to)), missed.clone()]) }
-        else { "$did$missed" }
+        else if n == 0u64 { if copy && h.skipped > 0u64 { fill(t.cannot_copy, [shown_name(h.skip.view_of()), t.nothing_inside.clone()]) } else { t.was_here.clone() } }
+        else if n == 1u64 { fill(if copy { t.one_copied } else { t.one_moved }, [shown_name(leaf(pairs[0u64].to)), "$missed$bare"]) }
+        else { "$did$missed$bare" }
     let made = pairs.map({ m => m.to.clone() })
     if half is .Some(to) {
         text.push(", ${fill(if copy { t.half_copied } else { t.half_moved }, [shown_name(leaf(to))])}")
@@ -627,7 +649,7 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
     let undo: Undo = if copy { if made.len() == 0u64 { .Nothing } else { .Copy { paths: move made } } }
         else if n == 0u64 { .Nothing }
         else { .Move { pairs: move pairs } }
-    Outcome { text: move text, bad: trouble is .Some(_) || missed.len > 0u64, undo: move undo, dir: into.clone(), names: move names }
+    Outcome { text: move text, bad: trouble is .Some(_) || missed.len > 0u64 || bare.len > 0u64, undo: move undo, dir: into.clone(), names: move names }
 }
 
 /// Moves or copies one thing into the folder `into`, and keeps what came of it.
@@ -750,11 +772,13 @@ priv fn put_one(path: std.path.OsPath, into: std.path.OsPath, copy: bool, t: Tex
     let key = key_of(0u64, path.view_of())
     for n in 1u64..10_000u64 {
         to = into.join(numbered(name.view_of(), n, is_dir).view_of())
-        try { copy_to(path, to, key, p, mut h)? } catch {
+        let made = try { copy_to(path, to, key, p, mut h)? } catch {
             Taken {} => continue
             Stopped {} => fail Stopped {}
             std.os.Errno { code } => fail Trouble { text: fill(t.cannot_copy, [said, t.reason(code)]) }
         }
+        // A pipe, a socket or a device is not a copy, so it does not take the name.
+        if copy && !made { return .Nothing }
         return if copy { .Done { to: to.clone() } } else { .Copied { far: Far { from: path.clone(), to: to.clone(), key, skipped: h.skipped - skipped, missed: h.missed_text(t) } } }
     }
     fail Trouble { text: fill(t.cannot_copy, [said, t.taken.clone()]) }
@@ -1149,8 +1173,8 @@ priv struct Taken {}
 priv const COPY_STEP: u64 = 8_388_608u64
 priv const O_NOFOLLOW: i32 = 131_072
 
-/// Copies `path` to `to`, which must not exist.
-priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progress, mut h: Haul)
+/// Copies `path` to `to`, which must not exist. False if there was nothing in it to copy.
+priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progress, mut h: Haul) -> bool
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } fails { std.os.Errno, Stopped, Taken }
 {
     let from_dir = std.os.DirFd.open_dir_bytes(parent_of(path).view_of())?
@@ -1160,14 +1184,20 @@ priv fn copy_to(path: std.path.OsPath, to: std.path.OsPath, key: u64, p: Progres
     copy_entry(from_dir, leaf(path), to_dir, leaf(to), key, p, mut h)?
 }
 
-priv fn copy_entry(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_name: [u8], key: u64, p: Progress, mut h: Haul)
+/// Copies one entry, or says that there is nothing in it to copy.
+priv fn copy_entry(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_name: [u8], key: u64, p: Progress, mut h: Haul) -> bool
     needs { Sys, std.os.Libc, std.sys.FsSys, std.tasks.Tasks } fails { std.os.Errno, Stopped, Taken }
 {
     p.check()?
     let st = from_dir.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)?
     let kind = std.sys.stat_mode(st).to_u32() & S_IFMT
-    if kind == S_IFDIR { return copy_dir(from_dir, name, to_dir, as_name, key, p, mut h)? }
-    if copy_plain(from_dir, name, to_dir, as_name, st, p, mut h)? && h.moving { let _ = h.seen.put(key, mark_of(st)) }
+    if kind == S_IFDIR {
+        copy_dir(from_dir, name, to_dir, as_name, key, p, mut h)?
+        return true
+    }
+    let made = copy_plain(from_dir, name, to_dir, as_name, st, p, mut h)?
+    if made && h.moving { let _ = h.seen.put(key, mark_of(st)) }
+    made
 }
 
 /// Copies one entry that is not a folder. False if there is nothing in it to copy.
@@ -1178,7 +1208,7 @@ priv fn copy_plain(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_
     if kind == S_IFREG { copy_file(from_dir, name, to_dir, as_name, st, p, mut h.buf)? }
     else if kind == S_IFLNK { copy_link(from_dir, name, to_dir, as_name)? }
     else {
-        h.skipped += 1u64
+        h.leave_special(name)
         return false
     }
     true
@@ -1259,7 +1289,7 @@ priv fn copy_dir(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_na
     for x in hands {
         for m in x.marks { let _ = h.seen.put(m.0, m.1) }
         for way in x.later { later.push(way.clone()) }
-        h.skipped += x.h.skipped
+        h.add_skipped(x.h)
         if h.missed == 0u64 && x.h.missed > 0u64 {
             h.miss = x.h.miss.clone()
             h.miss_code = x.h.miss_code

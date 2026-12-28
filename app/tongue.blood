@@ -354,6 +354,8 @@ pub struct Texts {
     copied_not_removed: str
     has_special: str
     changed_meanwhile: str
+    /// What a pipe, a socket or a device has: nothing that can be copied.
+    nothing_inside: str
     /// 0: why, 1: the name.
     half_back: str
     /// 0: `except`.

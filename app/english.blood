@@ -236,6 +236,7 @@ pub const ENGLISH: Texts = Texts {
     copied_not_removed: "{0} is copied, but the original could not be removed: {1}"
     has_special: "it has special files"
     changed_meanwhile: "something changed while it was being copied"
+    nothing_inside: "there is nothing in it to copy"
     half_back: "{0}, {1} is half done and the original is still whole"
     copy_incomplete: "incomplete copy{0}"
     pack_odd_name: "that name does not say how: it has to end in .zip, .tar.zst, .tar.gz or .tar.xz"

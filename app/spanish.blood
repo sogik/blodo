@@ -236,6 +236,7 @@ pub const SPANISH: Texts = Texts {
     copied_not_removed: "{0} está copiado, pero el original no se pudo quitar: {1}"
     has_special: "tiene archivos especiales"
     changed_meanwhile: "algo cambió mientras se copiaba"
+    nothing_inside: "no hay nada dentro que copiar"
     half_back: "{0}, {1} está a medias y el original sigue entero"
     copy_incomplete: "copia incompleta{0}"
     pack_odd_name: "no se puede comprimir así: el nombre tiene que acabar en .zip, .tar.zst, .tar.gz o .tar.xz"
