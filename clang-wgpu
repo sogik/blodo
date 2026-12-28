@@ -18,5 +18,6 @@ if [ "$is_compile" -eq 1 ]; then
 else
     exec clang -DUI_LINUX_HAS_WGPU=1 -I"$prefix/include" \
         -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" \
-        -Wl,--gc-sections -Wl,--as-needed -Wl,-O2 "$@"
+        -Wl,--gc-sections -Wl,--as-needed -Wl,-O2 \
+        -Wl,--exclude-libs,libdeflate.a:libz.a:libzstd.a:liblzma.a:libxcb-randr.a "$@"
 fi
