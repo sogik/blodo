@@ -372,3 +372,41 @@ test "the keys of the tabs" {
     a.take(.ReopenTab)
     assert a.pane.tabs.len() == 3u64 && a.pane.tab == 2u64
 }
+
+test "closing before the start folder arrives keeps the session" {
+    let a = App.new(path("/casa"), path("/casa/Trash"))
+    a.adopt(settings_in("tabs = file:///disco/a file:///b\nfolder = file:///disco/a"), .Spanish)
+    a.resume()
+    let kept = ""
+    for c in a.farewell() { kept.push("${c.key}=${c.value};") }
+    assert kept == "folder=file:///disco/a;tabs=file:///disco/a file:///b;"
+}
+
+test "closing before the two panes load keeps the session of both" {
+    let a = App.new(path("/casa"), path("/casa/Trash"))
+    a.adopt(settings_in("folder = file:///disco/a\ntabs = file:///disco/a file:///disco/b\nbeside = file:///disco/c\nbeside_tabs = file:///disco/c file:///disco/d"), .Spanish)
+    a.resume()
+    let kept = ""
+    for c in a.farewell() { kept.push("${c.key}=${c.value};") }
+    assert kept == "folder=file:///disco/a;tabs=file:///disco/a file:///disco/b;beside=file:///disco/c;beside_tabs=file:///disco/c file:///disco/d;"
+}
+
+test "where they go before the folder arrives is what is saved" {
+    let a = App.new(path("/casa"), path("/casa/Trash"))
+    a.adopt(settings_in("tabs = file:///disco/a file:///disco/b\nfolder = file:///disco/a"), .Spanish)
+    a.resume()
+    a.go(path("/disco/c"))
+    let kept = ""
+    for c in a.farewell() { kept.push("${c.key}=${c.value};") }
+    assert kept == "folder=file:///disco/c;tabs=file:///disco/c file:///disco/b;"
+}
+
+test "a start folder that went away gives way to home" {
+    let a = App.new(path("/casa"), path("/casa/Trash"))
+    a.adopt(settings_in("tabs = file:///disco/a file:///disco/b\nfolder = file:///disco/a"), .Spanish)
+    a.resume()
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: path("/disco/a"), code: std.os.ENOENT, watch: -1 })
+    let kept = ""
+    for c in a.farewell() { kept.push("${c.key}=${c.value};") }
+    assert kept == "folder=file:///casa;tabs=file:///casa file:///disco/b;"
+}
