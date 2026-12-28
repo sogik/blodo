@@ -1,0 +1,116 @@
+# A tag such as v0.1.0 builds the AppImages and leaves them in a draft release, to look at and publish by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Changes to the packaging are built too, without a release.
+  pull_request:
+    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/build.sh, tools/install.sh, clang-wgpu]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BLOOD: 0.0.25
+  WGPU: 29.0.1.1
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            wgpu_sum: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            wgpu_sum: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+    name: AppImage for ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    # Old on purpose: what is built here opens on any system at least as new.
+    container: debian:12
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install what the build needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 file \
+            clang-19 lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
+            libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
+            libzstd-dev liblzma-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Blood and wgpu-native
+        run: |
+          curl -fsSL --retry 3 https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD"
+          curl -fsSL --retry 3 -o /tmp/wgpu.zip \
+            "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/wgpu-linux-${{ matrix.arch }}-release.zip"
+          echo "${{ matrix.wgpu_sum }}  /tmp/wgpu.zip" | sha256sum -c -
+          mkdir -p ~/.local/wgpu-native
+          unzip -q /tmp/wgpu.zip -d ~/.local/wgpu-native
+          # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
+          cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
+
+      - name: Build
+        env:
+          # For any processor, not only the one of this machine.
+          BLOOD_CPU: generic
+        run: ./tools/build.sh
+
+      - name: Pack
+        run: ./tools/appimage.sh "${GITHUB_REF_NAME//\//-}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Blodo-${{ matrix.arch }}
+          path: Blodo-${{ matrix.arch }}.AppImage
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+
+      - name: Leave a draft release
+        run: |
+          sha256sum Blodo-*.AppImage > SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          Download the file for your computer, allow it to run (`chmod +x Blodo-*.AppImage`), and open it.
+
+          | File | For |
+          |---|---|
+          | `Blodo-x86_64.AppImage` | PCs with Intel or AMD |
+          | `Blodo-aarch64.AppImage` | 64-bit ARM |
+
+          It needs glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35) and a graphics card with Vulkan.
+          NOTES
+          # Run again for the same tag, it only changes the files.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber Blodo-*.AppImage SHA256SUMS.txt
+          else
+            pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
+            gh release create "$TAG" --draft --verify-tag "${pre[@]}" --title "Blodo ${TAG#v}" \
+              --notes-file notes.md --generate-notes Blodo-*.AppImage SHA256SUMS.txt
+          fi
