@@ -105,7 +105,7 @@ priv fn unpack(from: std.path.OsPath, t: Texts, p: Progress) -> Outcome
     Outcome {
         text: "${shown_name(leaf(to))}: $what${h.missed_text(t)}${if part { t.unpacked_part.clone() } else { "" }}"
         bad: h.missed > 0u64 || part
-        undo: .Copy { paths: [to.clone()] }
+        undo: .Copy { made: [copied_at(to.clone())] }
         dir: base.clone()
         names: [bytes_of(leaf(to))]
     }

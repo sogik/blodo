@@ -136,6 +136,71 @@ test "copying keeps contents, permissions, dates and links" {
     }
 }
 
+test "undoing a copy leaves alone another file that took its name" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        std.sys.Fs.write("$root/a", b"uno")?
+        let done = perform(.Put { from: [at(root, "a")], into: at(root, "d"), copy: true }, own, SPANISH, p)
+        // Another program saved over the copy, so a different file is called `a` there now.
+        let _ = Sys.unlink(c_path("$root/d/a").view_of())?
+        std.sys.Fs.write("$root/d/a", b"otra cosa")?
+        let back = perform(.Undo { what: done.undo.clone() }, own, SPANISH, p)
+        assert back.bad
+        assert back.text == "a ya no es la copia, así que se queda"
+        assert std.sys.Fs.read_text("$root/d/a")? == "otra cosa"
+        assert list_text("$root/d") == "a"
+    }
+}
+
+test "undoing copies takes back those that are still copies, and no others" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        for name in ["a", "b", "c"] { std.sys.Fs.write("$root/$name", std.bytes.of_str("texto $name"))? }
+        let done = perform(.Put { from: [at(root, "a"), at(root, "b"), at(root, "c")], into: at(root, "d"), copy: true }, own, SPANISH, p)
+        assert done.text == "3 elementos copiados"
+        let _ = Sys.unlink(c_path("$root/d/b").view_of())?
+        std.sys.Fs.write("$root/d/b", b"otra cosa")?
+        let back = perform(.Undo { what: done.undo.clone() }, own, SPANISH, p)
+        assert back.bad
+        assert back.text == "deshecho: 2 elementos a la papelera, b ya no es la copia, así que se queda"
+        assert list_text("$root/d") == "b"
+        assert std.sys.Fs.read_text("$root/d/b")? == "otra cosa"
+        assert list_text("$root/papelera/files") == "a | c"
+    }
+}
+
+test "undoing a copy of a thousand files takes them all back" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        std.sys.Fs.create_dir("$root/d")?
+        std.sys.Fs.create_dir("$root/a")?
+        for i in 0u64..1_000u64 { std.sys.Fs.write("$root/a/f$i", b"algo")? }
+        let paths = Vec.from_fn<std.path.OsPath>(1_000u64, { i => at(root, "a/f$i") })
+        let done = perform(.Put { from: move paths, into: at(root, "d"), copy: true }, own, SPANISH, p)
+        assert done.text == "1000 elementos copiados"
+        assert done.undo.len() == 1_000u64
+        let back = perform(.Undo { what: done.undo.clone() }, own, SPANISH, p)
+        assert !back.bad
+        assert back.text == "deshecho: 1000 elementos a la papelera"
+        assert list_text("$root/d") == ""
+        assert std.sys.Fs.read_text("$root/a/f999")? == "algo"
+    }
+}
+
 test "a folder does not go inside itself" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

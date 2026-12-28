@@ -34,8 +34,8 @@ pub enum Undo {
     Rename { items: Vec<RenameOne> }
     /// A new folder is removed, if it is still empty.
     NewFolder { path: std.path.OsPath }
-    /// The copies go to the trash.
-    Copy { paths: Vec<std.path.OsPath> }
+    /// The copies go to the trash, if they are still what the copy made.
+    Copy { made: Vec<Copied> }
     Trash { items: Vec<Trashed> }
 }
 
@@ -46,9 +46,25 @@ pub fn Undo.len(u: Undo) -> u64 {
         .NewFolder { .. } => 1u64
         .Move { pairs } => pairs.len()
         .Rename { items } => items.len()
-        .Copy { paths } => paths.len()
+        .Copy { made } => made.len()
         .Trash { items } => items.len()
     }
+}
+
+/// Something a copy made, and what it was then, so that undo tells it from another entry that took
+/// its name.
+pub struct Copied {
+    path: std.path.OsPath
+    /// False if the copy could not be asked what it was, and then nothing is ever taken for it.
+    known: bool = false
+    /// The disk, and the number it gave it: another entry has another number, even when the disk
+    /// reuses this one.
+    dev: u64 = 0u64
+    ino: u64 = 0u64
+    /// A file's size and when it last changed. A folder has none, so it says -1.
+    size: i64 = -1i64
+    sec: i64 = 0i64
+    nsec: i64 = 0i64
 }
 
 pub struct Moved { from: std.path.OsPath, to: std.path.OsPath }
@@ -619,13 +635,15 @@ fn put(from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool, t: Texts, 
         else if n == 0u64 { t.was_here.clone() }
         else if n == 1u64 { fill(if copy { t.one_copied } else { t.one_moved }, [shown_name(leaf(pairs[0u64].to)), missed.clone()]) }
         else { "$did$missed" }
-    let made = pairs.map({ m => m.to.clone() })
+    let made: Vec<Copied> = []
+    // What each copy made, so undo tells it from whatever has its name later.
+    if copy { for m in pairs { made.push(copied_at(m.to.clone())) } }
     if half is .Some(to) {
         text.push(", ${fill(if copy { t.half_copied } else { t.half_moved }, [shown_name(leaf(to))])}")
         names.push(bytes_of(leaf(to)))
-        made.push(to.clone())
+        if copy { made.push(copied_at(to.clone())) }
     }
-    let undo: Undo = if copy { if made.len() == 0u64 { .Nothing } else { .Copy { paths: move made } } }
+    let undo: Undo = if copy { if made.len() == 0u64 { .Nothing } else { .Copy { made: move made } } }
         else if n == 0u64 { .Nothing }
         else { .Move { pairs: move pairs } }
     Outcome { text: move text, bad: trouble is .Some(_) || missed.len > 0u64, undo: move undo, dir: into.clone(), names: move names }
@@ -996,6 +1014,32 @@ priv fn Sweeper.sweep_list(mut me: Sweeper, dir: std.os.DirFd, n: Nook, l: Listi
 priv fn mark_of(st: std.sys.CStat) -> Mark {
     let when = std.sys.stat_mtime(st)
     Mark { size: std.sys.stat_size(st), sec: when.sec, nsec: when.nsec }
+}
+
+/// What a copy has just made. Nothing is known of one that cannot be asked, and then no other entry
+/// is taken for it.
+priv fn copied_at(path: std.path.OsPath) -> Copied needs { Sys } {
+    let out = Copied { path: path.clone() }
+    let .Some(st) = look(path.view_of(), false) else { return out }
+    out.known = true
+    out.dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
+    out.ino = st.ino
+    if (st.mode.to_u32() & S_IFMT) != S_IFDIR {
+        out.size = st.size.to_i64()
+        out.sec = st.mtime_sec
+        out.nsec = st.mtime_nsec.to_i64()
+    }
+    out
+}
+
+/// Whether what `st` says of it is still what the copy made: the same entry, and a file of the same
+/// size and date. A folder has to be the same folder.
+priv fn Copied.holds(c: Copied, st: std.os.StatxBuf) -> bool {
+    if !c.known { return false }
+    let dev = (st.dev_major.to_u64() << 32u64) | st.dev_minor.to_u64()
+    if c.dev != dev || c.ino != st.ino { return false }
+    if c.size < 0i64 { return (st.mode.to_u32() & S_IFMT) == S_IFDIR }
+    (st.mode.to_u32() & S_IFMT) != S_IFDIR && c.size == st.size.to_i64() && c.sec == st.mtime_sec && c.nsec == st.mtime_nsec.to_i64()
 }
 
 /// Moves one entry to `to`, in another disk. Returns why the original could not be removed, if so.
@@ -2016,11 +2060,7 @@ priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Ou
             if code != 0 { return bad(fill(t.cannot_undo, [t.reason(code)])) }
             Outcome { text: t.undone.clone() }
         }
-        .Copy { paths } => {
-            let o = throw_away(paths, own, t, p)
-            if o.bad || p.stop.load(.Relaxed) { return o }
-            Outcome { text: fill(t.undone_and, [o.text.clone()]) }
-        }
+        .Copy { made } => undo_copies(made, own, t, p)
         .Trash { items } => {
             let names: Vec<std.bytes.Bytes> = []
             for i in 0u64..items.len() {
@@ -2034,6 +2074,32 @@ priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Ou
             Outcome { text: t.undone.clone(), dir: if items.len() > 0u64 { parent_of(items[0u64].from) } else { std.path.OsPath.new() }, names: move names }
         }
     }
+}
+
+/// Takes a copy back. Only what is still the copy goes to the trash: another entry that took its
+/// name is left alone, and said so.
+priv fn undo_copies(made: Vec<Copied>, own: std.path.OsPath, t: Texts, p: Progress) -> Outcome
+    needs { Sys, std.os.Libc, std.sys.FsSys, std.sys.Clock, std.tasks.Tasks }
+{
+    let mine: Vec<std.path.OsPath> = []
+    let left: Vec<std.path.OsPath> = []
+    for c in made {
+        // What cannot be asked goes along, for the trash to say why.
+        if look(c.path.view_of(), false) is .Some(st) && !c.holds(st) { left.push(c.path.clone()) } else { mine.push(c.path.clone()) }
+    }
+    let o = if mine.len() > 0u64 { throw_away(mine, own, t, p) } else { Outcome { text: "" } }
+    if p.stop.load(.Relaxed) { return o }
+    if left.len() == 0u64 {
+        if o.bad { return o }
+        return Outcome { text: fill(t.undone_and, [o.text.clone()]) }
+    }
+    let kept = if left.len() == 1u64 { fill(t.copy_left, [shown_name(leaf(left[0u64]))]) }
+        else { fill(t.copies_left, [t.count_of(left.len(), t.item)]) }
+    let said = o.text.clone()
+    let words = if said.len == 0u64 { kept.clone() }
+        else if o.bad { "$said, $kept" }
+        else { fill(t.undone_and, ["$said, $kept"]) }
+    Outcome { text: move words, bad: true }
 }
 
 /// Takes each entry back to where it was, the last one moved first.

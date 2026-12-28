@@ -264,6 +264,8 @@ pub const ENGLISH: Texts = Texts {
     item_gone: Noun { one: "item deleted forever", many: "items deleted forever" }
     undone: "undone"
     undone_and: "undone: {0}"
+    copy_left: "{0} is not the copy any more, so it is left alone"
+    copies_left: "{0} are not the copies any more, so they are left alone"
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "stopped: nothing was compressed"
     unpack_stopped: "stopped: nothing was extracted"

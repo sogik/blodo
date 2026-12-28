@@ -412,7 +412,7 @@ priv fn pack(base: std.path.OsPath, ways: Vec<std.bytes.Bytes>, name: [u8], t: T
     Outcome {
         text: fill(t.packed, [shown_name(leaf(to)), t.size_text(sizes.0), t.size_text(sizes.1), h.missed_text(t)])
         bad: h.missed > 0u64
-        undo: .Copy { paths: [to.clone()] }
+        undo: .Copy { made: [copied_at(to.clone())] }
         dir: base.clone()
         names: [bytes_of(leaf(to))]
     }

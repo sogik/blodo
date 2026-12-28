@@ -527,7 +527,7 @@ test "the foot tells of the oldest job, and short ones come and go meanwhile" {
     assert said(a) == "carpeta creada"
     assert a.pane.rename_next
     assert a.errands.len() == 1u64 && a.errands[0u64].id == 1u64
-    let _ = a.hear(.Done { id: 1u64, outcome: Outcome { text: "copiado", bad: false, undo: .Copy { paths: [path("/mnt/hdd/b")] }, dir: path("/mnt/hdd"), names: [] } })
+    let _ = a.hear(.Done { id: 1u64, outcome: Outcome { text: "copiado", bad: false, undo: .Copy { made: [Copied { path: path("/mnt/hdd/b") }] }, dir: path("/mnt/hdd"), names: [] } })
     assert a.busy() is .None
     // The last one to end is the first to be undone.
     a.wants.clear()
@@ -720,7 +720,7 @@ test "more files than fit written on the clipboard are pasted all the same" {
 
 /// An operation on `n` things ends well.
 priv fn copied_many(mut a: App, n: u64) {
-    let _ = a.hear(.Done { id: 0u64, outcome: Outcome { text: "copiado", undo: .Copy { paths: Vec.from_fn<std.path.OsPath>(n, { _ => path("/casa/x") }) } } })
+    let _ = a.hear(.Done { id: 0u64, outcome: Outcome { text: "copiado", undo: .Copy { made: Vec.from_fn<Copied>(n, { _ => Copied { path: path("/casa/x") } }) } } })
 }
 
 test "undo goes back a hundred steps, or fewer if they are of very many things" {

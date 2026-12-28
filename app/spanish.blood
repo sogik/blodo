@@ -264,6 +264,8 @@ pub const SPANISH: Texts = Texts {
     item_gone: Noun { one: "elemento borrado para siempre", many: "elementos borrados para siempre" }
     undone: "deshecho"
     undone_and: "deshecho: {0}"
+    copy_left: "{0} ya no es la copia, así que se queda"
+    copies_left: "{0} ya no son las copias, así que se quedan"
     packed: "{0}: {1} en {2}{3}"
     pack_stopped: "parado: no se ha comprimido nada"
     unpack_stopped: "parado: no se ha extraído nada"

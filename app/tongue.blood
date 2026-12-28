@@ -395,6 +395,10 @@ pub struct Texts {
     undone: str
     /// 0: what became of it.
     undone_and: str
+    /// 0: the name. What undo left alone because it is no longer the copy.
+    copy_left: str
+    /// 0: how many `item`.
+    copies_left: str
     /// 0: the archive, 1: how much there was, 2: how much it takes, 3: `except`.
     packed: str
     pack_stopped: str
