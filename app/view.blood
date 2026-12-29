@@ -12,6 +12,7 @@ pub enum Msg {
     Release { done: bool }
     Hover { row: u64 }
     Wheel { dy: f32, precise: bool }
+    ZoomGrid { dy: f32, precise: bool }
     Back
     Ahead
     Up
@@ -474,7 +475,9 @@ priv fn list(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
             if row == p.over { .Take } else { .Send(a.from(right, .Hover { row })) }
         }
         .Leave => if p.over == NONE { .Take } else { .Send(a.from(right, .Hover { row: NONE })) }
-        .Wheel { dy, precise, .. } => .Send(a.from(right, .Wheel { dy, precise }))
+        .Wheel { dy, precise, .. } => if e.mods.cmd && a.settings.grid && a.mode is .Browse {
+            .Send(.ZoomGrid { dy, precise })
+        } else { .Send(a.from(right, .Wheel { dy, precise })) }
         .Key { key, .. } => if key is .Tab && a.two() && !e.mods.cmd { .Send(.Cross) } else if uses_key(key, e.mods) { .Send(.Key { key, mods: e.mods }) } else { .Pass }
         .Text { text } => .Send(.Type { text })
         _ => .Pass
@@ -807,6 +810,7 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .Release { done } => a.release(done)
         .Hover { row } => a.hover(row)
         .Wheel { dy, precise } => a.wheel(dy, precise)
+        .ZoomGrid { dy, precise } => a.zoom_grid(dy, precise)
         .Back => a.go_back()
         .Ahead => a.go_ahead()
         .Up => a.go_up()

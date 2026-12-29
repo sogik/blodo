@@ -587,6 +587,8 @@ test "going to the grid and back, or to another width, keeps the place on both s
     assert shows(mut a)
     a.show_as(true)
     assert a.settings.grid && shows(mut a)
+    a.zoom_grid(-24.0, false)
+    assert shows(mut a)
     for w in [1_600.0f32, 870.0, 1_000.0, 480.0, 1_180.0] {
         assert a.resize(ui.Size { w, h: 760.0 })
         assert shows(mut a)

@@ -243,3 +243,31 @@ test "the grid comes back from the file" {
         assert settings_in(with_value("theme = light\nview = ${view_word(!grid)}\n", "view", view_word(grid)).view_of()).grid == grid
     }
 }
+
+test "grid zoom accumulates precise movement and stops at both limits" {
+    let a = laid(many(100u64))
+    let _ = a.resize(FIVE)
+    let before = a.plan()
+    a.zoom_grid(-59.0, true)
+    assert a.plan() == before
+    a.zoom_grid(-1.0, true)
+    assert a.plan().h > before.h
+    a.zoom_grid(-9_999.0, true)
+    let big = a.plan()
+    a.zoom_grid(-24.0, false)
+    assert a.plan() == big && big.h == TILE_H + SHOT_H
+    a.zoom_grid(-59.0, true)
+    a.zoom_grid(60.0, true)
+    assert a.plan().h < big.h
+    a.zoom_grid(9_999.0, true)
+    let small = a.plan()
+    a.zoom_grid(24.0, false)
+    assert a.plan() == small && small.h < before.h
+    let (x, y) = middle(small.at(8u64, a.pane.scroll))
+    assert a.row_at(x, y) == 8u64
+    let field = a.name_box(8u64)
+    assert field.y > small.at(8u64, a.pane.scroll).y + a.shot_h()
+    a.zoom_grid(59.0, true)
+    a.zoom_grid(-60.0, true)
+    assert a.plan().h > small.h
+}

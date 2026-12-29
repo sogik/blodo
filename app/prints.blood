@@ -55,7 +55,7 @@ fn App.model(a: App, e: u64) -> Option<Model> {
     let m = a.pane.page.list.meta[e]
     if !m.known || m.size == 0u64 || (m.flags & (IS_DIR | IS_BROKEN | IS_SPECIAL | IS_FAR)) != 0u8 { return .None }
     if a.pane.page.list.guard.far || !has_looks(last_part(a.pane.page.list.name(e))) { return .None }
-    let room = ((SHOT_W * a.lens.density).to_u64(), (SHOT_H * a.lens.density).to_u64())
+    let room = ((SHOT_W * a.grid_scale * a.lens.density).to_u64(), (a.shot_h() * a.lens.density).to_u64())
     .Some(Model { path: a.pane.page.entry(e), mtime: m.mtime, size: m.size, room })
 }
 

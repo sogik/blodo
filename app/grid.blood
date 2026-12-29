@@ -14,12 +14,30 @@ pub const TILE_H: f32 = 168.0
 priv const GRID_PAD: f32 = 10.0
 priv const THUMB_ROOM: f32 = 14.0
 
+/// A wheel notch changes the scale by an eighth. Accumulate smaller trackpad movements.
+fn App.zoom_grid(mut a: App, dy: f32, precise: bool) {
+    if dy == 0.0 { return }
+    let steps = if precise {
+        a.grid_pull += dy
+        let n = (a.grid_pull / 60.0).trunc()
+        a.grid_pull -= n * 60.0
+        n
+    } else {
+        a.grid_pull = 0.0
+        if dy < 0.0 { -1.0 } else { 1.0 }
+    }
+    let scale = std.num.max(0.75, std.num.min(2.0, a.grid_scale - steps / 8.0))
+    // Discard only movement past a limit so reversing direction takes one step.
+    if (scale == 2.0 && a.grid_pull < 0.0) || (scale == 0.75 && a.grid_pull > 0.0) { a.grid_pull = 0.0 }
+    if scale != a.grid_scale { a.keep_place({ mut a => a.grid_scale = scale }) }
+}
+
 pub fn App.plan(a: App) -> Plan {
     let w = a.list_w()
     if !a.settings.grid { return Plan { across: 1u64, left: 0.0, top: 0.0, w, h: ROW, gap: 0.0 } }
-    let room = std.num.max(w - GRID_PAD - THUMB_ROOM, TILE_LEAST)
-    let across = (room / TILE_LEAST).to_u64()
-    Plan { across, left: GRID_PAD, top: GRID_PAD, w: (room / across.to_f32()).floor(), h: TILE_H, gap: 4.0 }
+    let room = std.num.max(w - GRID_PAD - THUMB_ROOM, TILE_LEAST * 0.75)
+    let across = std.num.max(1u64, (room / (TILE_LEAST * a.grid_scale)).to_u64())
+    Plan { across, left: GRID_PAD, top: GRID_PAD, w: (room / across.to_f32()).floor(), h: TILE_H - SHOT_H + a.shot_h(), gap: 4.0 }
 }
 
 /// How many lines `n` entries take.
@@ -131,7 +149,8 @@ pub const SHOT_W: f32 = 172.0
 pub const SHOT_H: f32 = 108.0
 /// Where the picture goes in a box, and where the name starts under it.
 priv const SHOT_Y: f32 = 10.0
-priv const NAME_Y: f32 = 126.0
+fn App.shot_h(a: App) -> f32 { (SHOT_H * a.grid_scale).round() }
+priv fn App.name_y(a: App) -> f32 { SHOT_Y + a.shot_h() + 8.0 }
 priv const NAME_LINE: f32 = 17.0
 /// What is left at each side of a name.
 priv const NAME_PAD: f32 = 10.0
@@ -169,7 +188,7 @@ fn App.name_box(a: App, row: u64) -> ui.Rect {
         return ui.Rect.new(c.name - 11.0, b.y + 1.0, std.num.min(wide, c.name_w), 28.0)
     }
     let w = std.num.max(std.num.min(wide, a.list_w() - 16.0), 40.0)
-    ui.Rect.new(std.num.max(std.num.min((b.x + (b.w - w) / 2.0).round(), a.list_w() - w - 8.0), 8.0), b.y + NAME_Y - 6.0, w, 28.0)
+    ui.Rect.new(std.num.max(std.num.min((b.x + (b.w - w) / 2.0).round(), a.list_w() - w - 8.0), 8.0), b.y + a.name_y() - 6.0, w, 28.0)
 }
 
 priv fn tiles(a: App, of: Pane, writing: u64, look: Look, mut v: ui.View<Msg>) {
@@ -189,7 +208,7 @@ priv fn tiles(a: App, of: Pane, writing: u64, look: Look, mut v: ui.View<Msg>) {
         if on || r == of.over {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(b.x + p.gap / 2.0, b.y + p.gap / 2.0, b.w - p.gap, b.h - p.gap), fill: if on { look.wash } else { look.hover }, radius: 3.0 })
         }
-        if a.shot_of(of.page, e) is .None { shape(look, raw, m.flags, on, faint, ui.Rect.new(b.x, b.y + SHOT_Y, b.w, SHOT_H), mut v) }
+        if a.shot_of(of.page, e) is .None { shape(look, raw, m.flags, on, faint, ui.Rect.new(b.x, b.y + SHOT_Y, b.w, a.shot_h()), mut v) }
         if e == writing { continue }
 
         // The folder of a result goes under its name.
@@ -201,7 +220,7 @@ priv fn tiles(a: App, of: Pane, writing: u64, look: Look, mut v: ui.View<Msg>) {
         let (under, under_w) = fit_label(mut v, two, room, if sought { font(SMALL) } else { face })
         let both = under.len > 0u64 && !sought
         let wide = if both { std.num.max(top_w, under_w) } else { top_w }
-        let mark = ui.Rect.new((b.x + (b.w - wide) / 2.0).round() - 8.0, b.y + NAME_Y - 3.0, wide + 16.0, NAME_LINE * (if both { 2.0 } else { 1.0 }) + 6.0)
+        let mark = ui.Rect.new((b.x + (b.w - wide) / 2.0).round() - 8.0, b.y + a.name_y() - 3.0, wide + 16.0, NAME_LINE * (if both { 2.0 } else { 1.0 }) + 6.0)
         if on { paint_stamp(mut v, mark, look.stamp, seed_of(raw)) }
         else if r == of.cursor { let _ = v.paint_rect(ui.PaintRect { at: mark, fill: ui.Color.clear(), border_w: 1.0, border_color: look.edge, radius: 2.0 }) }
         for line in 0u64..2u64 {
@@ -210,7 +229,7 @@ priv fn tiles(a: App, of: Pane, writing: u64, look: Look, mut v: ui.View<Msg>) {
             if text.len == 0u64 { continue }
             let own = line == 0u64 || both
             let x = (b.x + (b.w - w) / 2.0).round()
-            let y = b.y + NAME_Y + line.to_f32() * NAME_LINE
+            let y = b.y + a.name_y() + line.to_f32() * NAME_LINE
             say(mut v, text, x, y, w + 6.0, NAME_LINE, if !own { if on { look.soft } else { look.dim } } else if on { look.ink } else if faint { look.dim } else { look.text }, if own { face } else { font(SMALL) })
             if !own { continue }
             // What the filter found.
@@ -224,7 +243,7 @@ priv fn tiles(a: App, of: Pane, writing: u64, look: Look, mut v: ui.View<Msg>) {
 }
 
 /// The small pictures there are of what shows, each in the middle of its room. They are as large as
-/// they were made, dot by dot, unless the box is narrower.
+/// they were made, dot by dot, unless the box has shrunk.
 priv fn pictures(a: App, of: Pane, right: bool, mut v: ui.View<Msg>) {
     let p = a.plan()
     let d = a.lens.density
@@ -239,11 +258,11 @@ priv fn pictures(a: App, of: Pane, right: bool, mut v: ui.View<Msg>) {
         let b = p.at(r, of.scroll)
         let w = shot.w.to_f32() / d
         let h = shot.h.to_f32() / d
-        let part = std.num.min((b.w - NAME_PAD * 2.0) / w, 1.0)
+        let part = std.num.min((b.w - NAME_PAD * 2.0) / w, std.num.min(a.shot_h() / h, 1.0))
         w *= part
         h *= part
         let x = on_dot(left + b.x + (b.w - w) / 2.0, d) - left
-        let y = on_dot(a.list_y() + b.y + SHOT_Y + (SHOT_H - h) / 2.0, d) - a.list_y()
+        let y = on_dot(a.list_y() + b.y + SHOT_Y + (a.shot_h() - h) / 2.0, d) - a.list_y()
         if y + h <= 0.0 { continue }
         let faint = !of.picked[e] && (of.faded[e] || (of.page.list.meta[e].flags & IS_HIDDEN) != 0u8)
         // Held by its bottom edge, so that it can stick out at the top: no box starts above the list.

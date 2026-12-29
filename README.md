@@ -186,6 +186,7 @@ Blodo starts in your home folder, or in the one you give it:
 | Ctrl+1…8, Ctrl+9 | Go to a tab, go to the last one |
 | Ctrl+Shift+T | Open the last closed tab again |
 | Ctrl+G | Grid or list (also **grid**, at the bottom) |
+| Ctrl+mouse wheel | Make grid thumbnails larger (up) or smaller (down) |
 | Ctrl+P, Tab | Open or close the second pane, go to the other one |
 | Shift+F5, Shift+F6 | Copy or move the selection to the other pane |
 | Space | Quick Look, when the filter is empty |
