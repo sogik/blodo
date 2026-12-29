@@ -28,6 +28,8 @@ pub const MOST: u64 = 10_000u64
 priv const KEEP_FOR: u64 = 120_000u64 * MS
 /// The time between two answers while the folders are being read.
 priv const TELL_EVERY: u64 = 60u64 * MS
+/// The first one of a walk comes sooner if it has something, so it is on screen at once.
+priv const FIRST_TELL: u64 = 10u64 * MS
 priv const BLOCK_FULL: u64 = 16_384u64
 /// How long a walker keeps what it has read to itself.
 priv const HAND_IN_EVERY: u64 = 25u64 * MS
@@ -467,7 +469,9 @@ fn walker(l: Line, w: Walk, lane: Lane, top: std.os.DirFd) needs { std.os.Libc }
     let buf = std.bytes.Bytes.with_capacity(DENTS_CHUNK)
     let kids: Vec<std.bytes.Bytes> = []
     // The first folder goes out at once: the next one may be in a disk that has to wake up.
+    // Until the first answer is due, the rest goes out often enough to be in it.
     let since: u64 = 0u64
+    let began = std.perf.now_ns()
     while true {
         let next: Option<std.bytes.Bytes> = match lane.todo.recv_timeout(HAND_IN_EVERY) {
             .Ok(path) => .Some(path)
@@ -486,7 +490,7 @@ fn walker(l: Line, w: Walk, lane: Lane, top: std.os.DirFd) needs { std.os.Libc }
         }
         if lane.left.fetch_sub(1u64, .AcqRel) == 1u64 { lane.todo.close() }
         let now = std.perf.now_ns()
-        if block.len() >= BLOCK_FULL || now - since > HAND_IN_EVERY {
+        if block.len() >= BLOCK_FULL || now - since > (if now - began < FIRST_TELL { FIRST_TELL / 2u64 } else { HAND_IN_EVERY }) {
             w.hand_in(l, mut block)
             since = now
         }
@@ -536,6 +540,8 @@ struct Finder {
     tell_at: u64 = 0u64
     /// When the last answer was, and how long it took.
     told: u64 = 0u64
+    /// The walk under way has been answered for at least once.
+    coming_told: bool = false
     cost: u64 = 0u64
     open: bool = true
 }
@@ -554,6 +560,7 @@ fn Finder.send_out(mut f: Finder, l: Line) needs { Sys, Wake, std.os.Libc, std.t
     f.wanted = false
     f.walk += 1u64
     f.coming = Index {}
+    f.coming_told = false
     f.told = std.perf.now_ns()
     let table = mount_table()
     let there = try {
@@ -671,7 +678,10 @@ fn Finder.start(mut f: Finder, l: Line, move seek: Seek) needs { Sys, Wake, std.
 /// What a walker read.
 fn Finder.take_in(mut f: Finder, l: Line, move block: Block, last: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
     f.coming.add(move block)
-    if !f.index.whole && f.tell_at == 0u64 { f.tell_at = f.told + std.num.max(TELL_EVERY, f.cost * 8u64) }
+    if !f.index.whole && f.tell_at == 0u64 { f.tell_at = f.told + (if f.coming_told { std.num.max(TELL_EVERY, f.cost * 8u64) } else { FIRST_TELL }) }
+    // A first match does not wait out the quiet of an answer that had none.
+    let soon = f.told + FIRST_TELL
+    if !f.coming_told && f.tell_at > soon && f.matched() { f.tell_at = soon }
     if !last { return }
     f.out -= 1u64
     if f.out > 0u64 { return }
@@ -680,6 +690,15 @@ fn Finder.take_in(mut f: Finder, l: Line, move block: Block, last: bool) needs {
     f.index = std.mem.replace(mut f.coming, Index {})
     f.index.whole = true
     f.answer(l)
+}
+
+/// Whether the walk under way has read a name the question asks for.
+priv fn Finder.matched(mut f: Finder) -> bool needs { std.tasks.Tasks } {
+    let words = Words.of(f.seek.query)
+    if words.is_empty() { return false }
+    look_through(f.coming, words, mut f.hits)
+    for h in f.hits { if h.at.len() > 0u64 { return true } }
+    false
 }
 
 /// Tells what the names read so far have for the question.
@@ -697,10 +716,16 @@ fn Finder.answer(mut f: Finder, l: Line) needs { Sys, Wake, std.os.Libc, std.tas
         for h in f.hits { total += h.at.len() }
         total -= f.first_look(l)
     }
+    // An empty first answer would only blank the folder, so a walk keeps it back for a while.
+    if total == 0u64 && !whole && !f.coming_told && std.perf.now_ns() < f.told + TELL_EVERY {
+        f.tell_at = f.told + TELL_EVERY
+        return
+    }
     f.rest = f.list.missing()
     f.read = 0u64
     f.told = std.perf.now_ns()
     f.cost = f.told - began
+    f.coming_told = true
     let page = Page { path: f.seek.root.clone(), roots: [f.seek.root.clone()], list: f.list.clone(), took: f.cost, whole: f.rest.len() == 0u64 }
     page.list.spot = []
     l.say(.Found { quest: f.seek.quest, page: move page, total, seen: if whole { f.index.count } else { f.coming.count }, done: f.out == 0u64 && !f.wanted })

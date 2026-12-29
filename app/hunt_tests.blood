@@ -72,6 +72,18 @@ test "searching starts empty, answers each letter, and escape brings the folder 
     assert wishes(mut a) == "deja de buscar"
 }
 
+test "results that follow an empty answer get the first one chosen" {
+    let a = opened(["docs/", "zeta"])
+    a.key(.Char { ch: 102u32 }, ui.Mods { cmd: true })
+    for c in ["n", "o", "t", "a"] { a.type_in(c) }
+    let _ = found_now(mut a, [], false)
+    assert screen(a) == ""
+    let _ = found_now(mut a, ["docs/nota 1", "fotos/mi nota"], false)
+    assert screen(a) == "[docs/nota 1] fotos/mi nota"
+    assert a.pane.count == 1u64
+    assert a.pane.cursor == 0u64
+}
+
 test "an old answer does not show" {
     let a = hunting()
     let old = a.pane.quest

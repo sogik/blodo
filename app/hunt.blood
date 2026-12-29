@@ -111,8 +111,11 @@ fn App.found(mut a: App, quest: u64, move page: Page, total: u64, seen: u64, don
     if a.finds() && !a.pane.hunt.top && !still {
         // What an operation left may only be found once the folders have been read again.
         let later: Vec<std.bytes.Bytes> = if done { [] } else { a.pane.expect.clone() }
+        let had_none = a.pane.rows.len() == 0u64
         a.renew(move page)
         a.pane.expect = move later
+        // The first results to come after an empty answer get the choice too.
+        if had_none && a.pane.count == 0u64 && a.pane.rows.len() > 0u64 { a.pick_only(0u64) }
         return true
     }
     let old = std.mem.replace(mut a.pane.page, move page)

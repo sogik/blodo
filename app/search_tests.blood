@@ -461,3 +461,79 @@ test "recursive filters work alone, with a name, and with a parent folder" {
         assert hunted(ix, "type:file notas") == "notas.pdf notas.pdf.bak"
     }
 }
+
+test "the first answer of a walk comes sooner than the ones after it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/tmp/no trash"))
+        defer Line.release(move l)
+        let f = Finder {}
+        f.seek = Seek { quest: 1u64, query: "nota" }
+        f.out = 2u64
+        f.told = 1_000u64 * MS
+        f.take_in(l, block_of([":nota"]), false)
+        assert f.tell_at == 1_000u64 * MS + FIRST_TELL
+        // What comes before it is due does not put it off.
+        f.take_in(l, block_of([":nota2"]), false)
+        assert f.tell_at == 1_000u64 * MS + FIRST_TELL
+        f.answer(l)
+        assert f.tell_at == 0u64
+        assert found_text(find_said_so_far(l)) == "2: nota nota2"
+        f.take_in(l, block_of([":nota3"]), false)
+        assert f.tell_at == f.told + std.num.max(TELL_EVERY, f.cost * 8u64)
+    }
+}
+
+test "a walk with no match yet is quiet until one comes or the usual time passes" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/tmp/no trash"))
+        defer Line.release(move l)
+        let f = Finder {}
+        f.seek = Seek { quest: 1u64, query: "nota" }
+        f.out = 2u64
+        // An hour ahead, so the quiet cannot run out while the test does.
+        f.told = std.perf.now_ns() + 3_600_000u64 * MS
+        f.take_in(l, block_of([":otro"]), false)
+        f.answer(l)
+        assert !f.coming_told
+        assert f.tell_at == f.told + TELL_EVERY
+        assert l.said.recv_timeout(0u64) is .Err(_)
+        f.take_in(l, block_of([":otro2"]), false)
+        assert f.tell_at == f.told + TELL_EVERY
+        // The first match is due at once.
+        f.take_in(l, block_of([":nota"]), false)
+        assert f.tell_at == f.told + FIRST_TELL
+        f.answer(l)
+        assert f.coming_told
+        assert found_text(find_said_so_far(l)) == "1: nota"
+
+        let g = Finder {}
+        g.seek = Seek { quest: 1u64, query: "nota" }
+        g.out = 2u64
+        g.told = std.perf.now_ns() - TELL_EVERY
+        g.take_in(l, block_of([":otro"]), false)
+        g.answer(l)
+        assert g.coming_told
+        assert found_text(find_said_so_far(l)) == "0: "
+    }
+}
+
+test "every walk starts over with an early first answer" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/tmp/no trash"))
+        defer Line.release(move l)
+        let f = Finder {}
+        f.seek.root = std.path.OsPath.from_str("/no existe/esto")
+        f.coming_told = true
+        f.send_out(l)
+        assert !f.coming_told
+    }
+}
+
+/// An answer that is already there, though the folders are not all read.
+priv fn find_said_so_far(l: Line) -> Said {
+    match move l.said.recv_timeout(5_000_000_000u64) {
+        .Ok(s) => return move s
+        .Err(_) => assert false
+    }
+    .Dropped { watch: -1 }
+}
