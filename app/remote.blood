@@ -48,15 +48,15 @@ priv const GIO_ST_ASK_PASSWORD: i32 = 1
 priv const GIO_ST_ASK_QUESTION: i32 = 2
 priv const GIO_ST_DONE: i32 = 3
 
-priv const GIO_RES_OK: i32 = 0
-priv const GIO_RES_ALREADY: i32 = 1
-priv const GIO_RES_CANCELLED: i32 = 2
-priv const GIO_RES_AUTH_REQUIRED: i32 = 3
-priv const GIO_RES_UNSUPPORTED: i32 = 4
-priv const GIO_RES_NO_FUSE: i32 = 5
-priv const GIO_RES_TIMED_OUT: i32 = 6
-priv const GIO_RES_UNREACHABLE: i32 = 7
-priv const GIO_RES_FAILED: i32 = 8
+const GIO_RES_OK: i32 = 0
+const GIO_RES_ALREADY: i32 = 1
+const GIO_RES_CANCELLED: i32 = 2
+const GIO_RES_AUTH_REQUIRED: i32 = 3
+const GIO_RES_UNSUPPORTED: i32 = 4
+const GIO_RES_NO_FUSE: i32 = 5
+const GIO_RES_TIMED_OUT: i32 = 6
+const GIO_RES_UNREACHABLE: i32 = 7
+const GIO_RES_FAILED: i32 = 8
 
 priv const GIO_TXT_MESSAGE: i32 = 0
 priv const GIO_TXT_DEFAULT_USER: i32 = 1
@@ -646,6 +646,44 @@ priv fn gio_read_path(handle: u64) -> Option<std.path.OsPath> needs { Sys } {
     .Some(std.path.OsPath.from_bytes(raw).normalize())
 }
 
+/// Maps a terminal native `libgio` result code into a localised `RemoteError`.
+/// When the user picked a safe cancel choice on the last question prompt (`declined`), an ensuing
+/// auth or generic failure from GVfs is treated as `.Cancelled` without masking unrelated network errors.
+pub fn classify_native_gio_error(code: i32, declined: bool, err_text: str) -> RemoteError {
+    if code == GIO_RES_CANCELLED { return .Cancelled }
+    if code == GIO_RES_AUTH_REQUIRED { return if declined { .Cancelled } else { .AuthFailed } }
+    if code == GIO_RES_UNSUPPORTED { return .Unsupported }
+    if code == GIO_RES_NO_FUSE { return .NoFuse }
+    if code == GIO_RES_TIMED_OUT { return .TimedOut }
+    if code == GIO_RES_UNREACHABLE { return .Unreachable }
+    let eb: [u8] = err_text
+    let mapped = classify_gio_error(eb, false)
+    if declined && (mapped is .AuthRequired || mapped is .Failed) { return .Cancelled }
+    if mapped is .AuthRequired { .AuthFailed } else { mapped }
+}
+
+/// Finishes a successful native `libgio` mount, falling back to a fresh `gio info` subprocess when
+/// in-process GIO only remembered a stale path from an earlier mount.
+fn Line.complete_native_connect(l: Line, id: u64, uri: str, local: Option<std.path.OsPath>) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    if local is .None {
+        // This process only remembers an earlier mount; a fresh one knows the current path.
+        match resolve_gvfs_uri(l, uri, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) }) {
+            .Ok(path) => l.finish_connect(id, uri, path)
+            .Err(why) => l.say(.ConnectFailed { id, uri: uri.clone(), why })
+        }
+        return
+    }
+    if local is .Some(path) {
+        let table = mount_table()
+        let roots = l.active_gvfs_roots(table.view_of())
+        if under_gvfs_root(path.view_of(), roots) is .Some(_) {
+            l.finish_connect(id, uri, path)
+            return
+        }
+    }
+    l.say(.ConnectFailed { id, uri: uri.clone(), why: .NoFuse })
+}
+
 /// Mounts `uri` using runtime-loaded `libgio-2.0.so.0` with interactive `GMountOperation` callbacks.
 priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
     let _ = l.gio_live.fetch_add(1u64, .SeqCst)
@@ -664,6 +702,12 @@ priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, s
         l.say(.ConnectFailed { id, uri: uri.clone(), why: .Failed })
         return
     }
+    l.run_native_gio_session(id, uri, h)
+}
+
+/// Drives an already-started native GIO session handle `h` to completion, forwarding interactive
+/// prompts and closing `h` safely before releasing `gio_live`.
+fn Line.run_native_gio_session(l: Line, id: u64, uri: str, h: u64) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
     l.gio_handle.with({ mut cur => cur = h })
     if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
         l.cancel_gio_active()
@@ -673,9 +717,9 @@ priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, s
     let cancelling = false
     let cancel_until: u64 = 0u64
     let timed_out_cancel = false
-    // The user picked the choice that gives up, which GVfs reports as a failed login.
+    // The user picked a choice that gives up, which GVfs may report as a failed login.
     let declined = false
-    let give_up = NONE
+    let cancel_choices: Vec<bool> = []
     while true {
         let st = Sys.gio_poll(h, 20u32)
         if st == GIO_ST_DONE { break }
@@ -705,19 +749,23 @@ priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, s
             let message = gio_read_str(h, GIO_TXT_MESSAGE, 4_096u64)
             let count = Sys.gio_choice_count(h)
             let choices: Vec<str> = []
+            cancel_choices.clear()
             if count > 0 {
                 for i in 0u64..count.to_u64() {
-                    choices.push(gio_read_str(h, GIO_TXT_CHOICE_BASE + i.to_i32(), 512u64))
+                    let ch = gio_read_str(h, GIO_TXT_CHOICE_BASE + i.to_i32(), 512u64)
+                    cancel_choices.push(is_safe_cancel_choice(ch))
+                    choices.push(move ch)
                 }
             }
-            give_up = safe_default_choice(choices)
             l.say(.AuthPrompt { id, round, request: .Question { message, choices } })
         } else {
             continue
         }
         // Wait for the window's answer to this exact `(id, round)` without timing out the user.
+        // Exit immediately if the backend aborts or finishes while the card is open.
         let answered = false
         while !answered {
+            if Sys.gio_poll(h, 0u32) != st { break }
             if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
                 cancelling = true
                 let budget = if l.shutting_down.load(.Acquire) { 25u64 * MS } else { 250u64 * MS }
@@ -746,7 +794,8 @@ priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, s
                         .Question { id: aid, round: ar, choice } => {
                             if aid != id || ar != round { continue }
                             if st == GIO_ST_ASK_QUESTION {
-                                declined = give_up != NONE && choice == give_up.to_i32()
+                                let ix = if choice >= 0 { choice.to_u64() } else { NONE }
+                                declined = ix < cancel_choices.len() && cancel_choices[ix]
                                 Sys.gio_reply_question(h, choice)
                             } else {
                                 cancelling = true
@@ -780,36 +829,10 @@ priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, s
     let _ = l.gio_live.fetch_sub(1u64, .SeqCst)
 
     if code == GIO_RES_OK || code == GIO_RES_ALREADY {
-        if local is .None {
-            // This process only remembers an earlier mount; a fresh one knows the current path.
-            match resolve_gvfs_uri(l, uri, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) }) {
-                .Ok(path) => l.finish_connect(id, uri, path)
-                .Err(why) => l.say(.ConnectFailed { id, uri: uri.clone(), why })
-            }
-            return
-        }
-        if local is .Some(path) {
-            let table = mount_table()
-            let roots = l.active_gvfs_roots(table.view_of())
-            if under_gvfs_root(path.view_of(), roots) is .Some(_) {
-                l.finish_connect(id, uri, path)
-                return
-            }
-        }
-        l.say(.ConnectFailed { id, uri: uri.clone(), why: .NoFuse })
+        l.complete_native_connect(id, uri, local)
         return
     }
-    let why: RemoteError = if code == GIO_RES_CANCELLED || declined { .Cancelled }
-        else if code == GIO_RES_AUTH_REQUIRED { .AuthFailed }
-        else if code == GIO_RES_UNSUPPORTED { .Unsupported }
-        else if code == GIO_RES_NO_FUSE { .NoFuse }
-        else if code == GIO_RES_TIMED_OUT { .TimedOut }
-        else if code == GIO_RES_UNREACHABLE { .Unreachable }
-        else {
-            let eb: [u8] = err_text
-            let mapped = classify_gio_error(eb, false)
-            if mapped is .AuthRequired { .AuthFailed } else { mapped }
-        }
+    let why = classify_native_gio_error(code, declined, err_text)
     l.say(.ConnectFailed { id, uri: uri.clone(), why })
 }
 

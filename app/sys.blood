@@ -74,6 +74,8 @@ shareable extern service Sys {
     fn gio_cancel(handle: u64) = "blood_gio_cancel"
     fn gio_close(handle: u64, wait_ms: u32) -> i32 = "blood_gio_close"
     fn gio_test_stall(sleep_ms: u32, post_done: i32) -> u64 = "blood_gio_test_stall"
+    fn gio_test_prompt(mode: i32, expected_choice: i32, safety_ms: u32) -> u64 = "blood_gio_test_prompt"
+    fn gio_test_trigger_abort(handle: u64) = "blood_gio_test_trigger_abort"
     fn gio_test_share_live(path: [u8]) -> i32 = "blood_gio_test_share_live"
 }
 

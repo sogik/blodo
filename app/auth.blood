@@ -152,14 +152,18 @@ priv fn AuthCard.initial_field(c: AuthCard) -> AuthField {
     fields[fields.len() - 1u64]
 }
 
+/// Whether `label` is a recognised safe cancel/decline choice after normalisation.
+pub fn is_safe_cancel_choice(label: str) -> bool {
+    is_safe_cancel_label(norm_choice_label(label))
+}
+
 /// Chooses a safe default cancel/no option for a GIO question prompt using normalised exact label
 /// matching (never substring matching); returns `NONE` for unfamiliar or translated phrases so
 /// Enter never blindly accepts an ambiguous prompt (Escape always aborts).
 pub fn safe_default_choice(choices: Vec<str>) -> u64 {
     if choices.len() == 0u64 { return NONE }
     for i in 0u64..choices.len() {
-        let norm = norm_choice_label(choices[i])
-        if is_safe_cancel_label(norm) { return i }
+        if is_safe_cancel_choice(choices[i]) { return i }
     }
     NONE
 }

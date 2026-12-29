@@ -108,13 +108,16 @@ typedef struct {
     void (*g_free)(void *mem);
     void (*g_error_free)(GError *err);
     void *(*g_main_context_new)(void);
+    void *(*g_main_context_ref)(void *ctx);
     void (*g_main_context_unref)(void *ctx);
+    gboolean (*g_main_context_iteration)(void *ctx, gboolean may_block);
     void (*g_main_context_push_thread_default)(void *ctx);
     void (*g_main_context_pop_thread_default)(void *ctx);
     void *(*g_main_loop_new)(void *ctx, gboolean is_running);
     void (*g_main_loop_run)(void *loop);
     void (*g_main_loop_quit)(void *loop);
     void (*g_main_loop_unref)(void *loop);
+    void *(*g_idle_source_new)(void);
     void *(*g_timeout_source_new)(uint32_t interval_ms);
     void (*g_source_set_callback)(void *source, GSourceFunc func, void *data, void (*notify)(void *));
     uint32_t (*g_source_attach)(void *source, void *ctx);
@@ -124,6 +127,8 @@ typedef struct {
     void (*g_object_unref)(void *obj);
     unsigned long (*g_signal_connect_data)(void *instance, const char *signal, GCallback handler,
                                            void *data, GClosureNotify destroy_data, int connect_flags);
+    void (*g_signal_stop_emission_by_name)(void *instance, const char *detailed_signal);
+    void (*g_signal_emit_by_name)(void *instance, const char *detailed_signal, ...);
 
     GQuark (*g_io_error_quark)(void);
     void *(*g_file_new_for_uri)(const char *uri);
@@ -137,6 +142,7 @@ typedef struct {
     void (*g_mount_operation_set_domain)(void *op, const char *domain);
     void (*g_mount_operation_set_anonymous)(void *op, gboolean anonymous);
     void (*g_mount_operation_set_password_save)(void *op, int save);
+    int (*g_mount_operation_get_choice)(void *op);
     void (*g_mount_operation_set_choice)(void *op, int choice);
     void (*g_mount_operation_reply)(void *op, int result);
     void *(*g_cancellable_new)(void);
@@ -162,13 +168,16 @@ static void gio_load_once(void) {
     LOAD_SYM(h_glib, g_free);
     LOAD_SYM(h_glib, g_error_free);
     LOAD_SYM(h_glib, g_main_context_new);
+    LOAD_SYM(h_glib, g_main_context_ref);
     LOAD_SYM(h_glib, g_main_context_unref);
+    LOAD_SYM(h_glib, g_main_context_iteration);
     LOAD_SYM(h_glib, g_main_context_push_thread_default);
     LOAD_SYM(h_glib, g_main_context_pop_thread_default);
     LOAD_SYM(h_glib, g_main_loop_new);
     LOAD_SYM(h_glib, g_main_loop_run);
     LOAD_SYM(h_glib, g_main_loop_quit);
     LOAD_SYM(h_glib, g_main_loop_unref);
+    LOAD_SYM(h_glib, g_idle_source_new);
     LOAD_SYM(h_glib, g_timeout_source_new);
     LOAD_SYM(h_glib, g_source_set_callback);
     LOAD_SYM(h_glib, g_source_attach);
@@ -177,6 +186,8 @@ static void gio_load_once(void) {
 
     LOAD_SYM(h_gobj, g_object_unref);
     LOAD_SYM(h_gobj, g_signal_connect_data);
+    LOAD_SYM(h_gobj, g_signal_stop_emission_by_name);
+    LOAD_SYM(h_gobj, g_signal_emit_by_name);
 
     LOAD_SYM(h_gio, g_io_error_quark);
     LOAD_SYM(h_gio, g_file_new_for_uri);
@@ -189,6 +200,7 @@ static void gio_load_once(void) {
     LOAD_SYM(h_gio, g_mount_operation_set_domain);
     LOAD_SYM(h_gio, g_mount_operation_set_anonymous);
     LOAD_SYM(h_gio, g_mount_operation_set_password_save);
+    LOAD_SYM(h_gio, g_mount_operation_get_choice);
     LOAD_SYM(h_gio, g_mount_operation_set_choice);
     LOAD_SYM(h_gio, g_mount_operation_reply);
     LOAD_SYM(h_gio, g_cancellable_new);
@@ -235,10 +247,15 @@ static size_t copy_bytes_z(char *dst, size_t cap, const uint8_t *src, size_t len
 // `g_file_get_path` keeps naming shares that are gone. Listing the root never contacts a server.
 // Paths outside a GVfs root are taken as they are.
 static int gio_share_live(const char *path) {
-    const char *root_end = strstr(path, "/gvfs/");
-    size_t skip = sizeof("/gvfs/") - 1;
-    if (!root_end) {
-        root_end = strstr(path, "/.gvfs/");
+    const char *g1 = strstr(path, "/gvfs/");
+    const char *g2 = strstr(path, "/.gvfs/");
+    const char *root_end = NULL;
+    size_t skip = 0;
+    if (g1 && (!g2 || g1 < g2)) {
+        root_end = g1;
+        skip = sizeof("/gvfs/") - 1;
+    } else if (g2) {
+        root_end = g2;
         skip = sizeof("/.gvfs/") - 1;
     }
     if (!root_end) return 1;
@@ -247,6 +264,7 @@ static int gio_share_live(const char *path) {
     size_t share_len = strcspn(share, "/");
     char root[GIO_MAX_PATH];
     if (share_len == 0 || root_len >= sizeof(root)) return 0;
+    if ((share_len == 1 && share[0] == '.') || (share_len == 2 && share[0] == '.' && share[1] == '.')) return 0;
     memcpy(root, path, root_len);
     root[root_len] = '\0';
 
@@ -269,9 +287,17 @@ typedef struct {
     int thread_exited;
     uint32_t stall_ms;
     int stall_post_done;
+    int test_prompt_mode;
+    int test_expected_choice;
+    int test_reply_count;
 
     void *cancellable;
+    void *ctx;
+    void *op;
     void *loop;
+    int loop_active;
+    int pending_prompt;
+    int reply_scheduled;
 
     char uri[GIO_MAX_URI + 1];
 
@@ -346,11 +372,145 @@ static gboolean on_net_tick(void *user_data) {
     return 1;
 }
 
-static void on_ask_password(void *op, const char *message, const char *default_user,
-                            const char *default_domain, uint32_t flags, void *user_data) {
+static void on_source_unref(void *user_data) {
+    gio_session_unref((GioSession *)user_data);
+}
+
+static gboolean on_deliver_reply(void *user_data) {
     GioSession *s = (GioSession *)user_data;
     pthread_mutex_lock(&s->mu);
-    if (s->cancelled || s->aborted || s->prompt_rounds >= GIO_MAX_PROMPTS
+    s->reply_scheduled = 0;
+
+    int prompt = s->pending_prompt;
+    if (prompt == 0 || !s->op || s->aborted) {
+        explicit_bzero(s->reply_password, sizeof(s->reply_password));
+        pthread_mutex_unlock(&s->mu);
+        return 0;
+    }
+
+    if (s->cancelled || (s->reply_ready && s->reply_abort)) {
+        s->pending_prompt = 0;
+        s->reply_ready = 0;
+        explicit_bzero(s->reply_password, sizeof(s->reply_password));
+        if (s->state == GIO_ST_ASK_PASSWORD || s->state == GIO_ST_ASK_QUESTION) {
+            s->state = GIO_ST_RUNNING;
+            pthread_cond_broadcast(&s->cond);
+        }
+        void *op = s->op;
+        pthread_mutex_unlock(&s->mu);
+        g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
+        return 0;
+    }
+
+    if (!s->reply_ready) {
+        pthread_mutex_unlock(&s->mu);
+        return 0;
+    }
+
+    if (prompt == GIO_ST_ASK_PASSWORD) {
+        uint32_t flags = s->prompt_flags;
+        int anon = s->reply_anonymous;
+        int save = s->reply_save;
+        char user[GIO_MAX_FIELD];
+        char domain[GIO_MAX_FIELD];
+        char pass[GIO_MAX_FIELD];
+        copy_cstr(user, sizeof(user), s->reply_user);
+        copy_cstr(domain, sizeof(domain), s->reply_domain);
+        copy_cstr(pass, sizeof(pass), s->reply_password);
+        explicit_bzero(s->reply_password, sizeof(s->reply_password));
+        s->pending_prompt = 0;
+        s->reply_ready = 0;
+        s->net_ticks = 0;
+        if (s->state == GIO_ST_ASK_PASSWORD) {
+            s->state = GIO_ST_RUNNING;
+            pthread_cond_broadcast(&s->cond);
+        }
+        void *op = s->op;
+        pthread_mutex_unlock(&s->mu);
+
+        if (anon && (flags & G_ASK_PASSWORD_ANONYMOUS_SUPPORTED) != 0) {
+            g_api.g_mount_operation_set_anonymous(op, 1);
+        } else {
+            if ((flags & G_ASK_PASSWORD_ANONYMOUS_SUPPORTED) != 0) {
+                g_api.g_mount_operation_set_anonymous(op, 0);
+            }
+            if ((flags & G_ASK_PASSWORD_NEED_USERNAME) != 0) {
+                g_api.g_mount_operation_set_username(op, user);
+            }
+            if ((flags & G_ASK_PASSWORD_NEED_DOMAIN) != 0) {
+                g_api.g_mount_operation_set_domain(op, domain);
+            }
+            if ((flags & G_ASK_PASSWORD_NEED_PASSWORD) != 0) {
+                g_api.g_mount_operation_set_password(op, pass);
+            }
+            if ((flags & G_ASK_PASSWORD_SAVING_SUPPORTED) != 0) {
+                int clamped = (save == G_PASSWORD_SAVE_PERMANENTLY) ? G_PASSWORD_SAVE_PERMANENTLY
+                            : (save == G_PASSWORD_SAVE_FOR_SESSION) ? G_PASSWORD_SAVE_FOR_SESSION
+                            : G_PASSWORD_SAVE_NEVER;
+                g_api.g_mount_operation_set_password_save(op, clamped);
+            }
+        }
+        explicit_bzero(pass, sizeof(pass));
+        explicit_bzero(user, sizeof(user));
+        explicit_bzero(domain, sizeof(domain));
+        g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
+        return 0;
+    }
+
+    if (prompt == GIO_ST_ASK_QUESTION) {
+        int picked = s->reply_choice;
+        int valid = (picked >= 0 && picked < s->choice_count);
+        s->pending_prompt = 0;
+        s->reply_ready = 0;
+        s->net_ticks = 0;
+        if (s->state == GIO_ST_ASK_QUESTION) {
+            s->state = GIO_ST_RUNNING;
+            pthread_cond_broadcast(&s->cond);
+        }
+        void *op = s->op;
+        pthread_mutex_unlock(&s->mu);
+
+        if (valid) {
+            g_api.g_mount_operation_set_choice(op, picked);
+            g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
+        } else {
+            g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
+        }
+        return 0;
+    }
+
+    pthread_mutex_unlock(&s->mu);
+    return 0;
+}
+
+// Schedules `on_deliver_reply` on the session's GMainContext without holding `s->mu` across GLib calls.
+static void gio_schedule_reply(GioSession *s) {
+    void *ctx = NULL;
+    pthread_mutex_lock(&s->mu);
+    if (s->loop_active && s->ctx && !s->reply_scheduled) {
+        s->reply_scheduled = 1;
+        s->refcount++;
+        ctx = g_api.g_main_context_ref(s->ctx);
+    }
+    pthread_mutex_unlock(&s->mu);
+    if (!ctx) return;
+
+    void *src = g_api.g_idle_source_new();
+    g_api.g_source_set_callback(src, on_deliver_reply, s, on_source_unref);
+    g_api.g_source_attach(src, ctx);
+    g_api.g_source_unref(src);
+    g_api.g_main_context_unref(ctx);
+}
+
+static void on_ask_password(void *op, const char *message, const char *default_user,
+                            const char *default_domain, uint32_t flags, void *user_data) {
+    // Stop GMountOperation's default RUN_LAST handler, which would otherwise queue an idle
+    // G_MOUNT_OPERATION_UNHANDLED reply on the global default context and retain `op`.
+    g_api.g_signal_stop_emission_by_name(op, "ask-password");
+    GioSession *s = (GioSession *)user_data;
+    pthread_mutex_lock(&s->mu);
+    if (s->cancelled || s->aborted || s->pending_prompt != 0
+        || s->prompt_rounds >= GIO_MAX_PROMPTS
         || (flags & G_ASK_PASSWORD_TCRYPT) != 0) {
         pthread_mutex_unlock(&s->mu);
         g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
@@ -367,64 +527,20 @@ static void on_ask_password(void *op, const char *message, const char *default_u
     s->reply_anonymous = 0;
     s->reply_save = G_PASSWORD_SAVE_NEVER;
     explicit_bzero(s->reply_password, sizeof(s->reply_password));
+    s->pending_prompt = GIO_ST_ASK_PASSWORD;
     s->state = GIO_ST_ASK_PASSWORD;
     pthread_cond_broadcast(&s->cond);
-
-    while (!s->reply_ready && !s->cancelled && !s->aborted) {
-        pthread_cond_wait(&s->cond, &s->mu);
-    }
-
-    if (s->cancelled || s->aborted || s->reply_abort) {
-        explicit_bzero(s->reply_password, sizeof(s->reply_password));
-        s->state = GIO_ST_RUNNING;
-        pthread_mutex_unlock(&s->mu);
-        g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
-        return;
-    }
-
-    int anon = s->reply_anonymous;
-    int save = s->reply_save;
-    char user[GIO_MAX_FIELD];
-    char domain[GIO_MAX_FIELD];
-    char pass[GIO_MAX_FIELD];
-    copy_cstr(user, sizeof(user), s->reply_user);
-    copy_cstr(domain, sizeof(domain), s->reply_domain);
-    copy_cstr(pass, sizeof(pass), s->reply_password);
-    explicit_bzero(s->reply_password, sizeof(s->reply_password));
-    s->net_ticks = 0;
-    s->state = GIO_ST_RUNNING;
     pthread_mutex_unlock(&s->mu);
-
-    if (anon && (flags & G_ASK_PASSWORD_ANONYMOUS_SUPPORTED) != 0) {
-        g_api.g_mount_operation_set_anonymous(op, 1);
-    } else {
-        if ((flags & G_ASK_PASSWORD_ANONYMOUS_SUPPORTED) != 0) {
-            g_api.g_mount_operation_set_anonymous(op, 0);
-        }
-        if ((flags & G_ASK_PASSWORD_NEED_USERNAME) != 0) {
-            g_api.g_mount_operation_set_username(op, user);
-        }
-        if ((flags & G_ASK_PASSWORD_NEED_DOMAIN) != 0) {
-            g_api.g_mount_operation_set_domain(op, domain);
-        }
-        if ((flags & G_ASK_PASSWORD_NEED_PASSWORD) != 0) {
-            g_api.g_mount_operation_set_password(op, pass);
-        }
-        if ((flags & G_ASK_PASSWORD_SAVING_SUPPORTED) != 0) {
-            int clamped = (save == G_PASSWORD_SAVE_PERMANENTLY) ? G_PASSWORD_SAVE_PERMANENTLY
-                        : (save == G_PASSWORD_SAVE_FOR_SESSION) ? G_PASSWORD_SAVE_FOR_SESSION
-                        : G_PASSWORD_SAVE_NEVER;
-            g_api.g_mount_operation_set_password_save(op, clamped);
-        }
-    }
-    explicit_bzero(pass, sizeof(pass));
-    g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
+    // Return immediately so the GMainLoop stays live for `aborted` and completion callbacks.
 }
 
 static void on_ask_question(void *op, const char *message, const char *const *choices, void *user_data) {
+    // Stop GMountOperation's default RUN_LAST handler before returning asynchronously.
+    g_api.g_signal_stop_emission_by_name(op, "ask-question");
     GioSession *s = (GioSession *)user_data;
     pthread_mutex_lock(&s->mu);
-    if (s->cancelled || s->aborted || s->prompt_rounds >= GIO_MAX_PROMPTS
+    if (s->cancelled || s->aborted || s->pending_prompt != 0
+        || s->prompt_rounds >= GIO_MAX_PROMPTS
         || !choices || !choices[0]) {
         pthread_mutex_unlock(&s->mu);
         g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
@@ -441,28 +557,11 @@ static void on_ask_question(void *op, const char *message, const char *const *ch
     s->reply_ready = 0;
     s->reply_abort = 0;
     s->reply_choice = -1;
+    s->pending_prompt = GIO_ST_ASK_QUESTION;
     s->state = GIO_ST_ASK_QUESTION;
     pthread_cond_broadcast(&s->cond);
-
-    while (!s->reply_ready && !s->cancelled && !s->aborted) {
-        pthread_cond_wait(&s->cond, &s->mu);
-    }
-
-    if (s->cancelled || s->aborted || s->reply_abort
-        || s->reply_choice < 0 || s->reply_choice >= s->choice_count) {
-        s->state = GIO_ST_RUNNING;
-        pthread_mutex_unlock(&s->mu);
-        g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_ABORTED);
-        return;
-    }
-
-    int picked = s->reply_choice;
-    s->net_ticks = 0;
-    s->state = GIO_ST_RUNNING;
     pthread_mutex_unlock(&s->mu);
-
-    g_api.g_mount_operation_set_choice(op, picked);
-    g_api.g_mount_operation_reply(op, G_MOUNT_OPERATION_HANDLED);
+    // Return immediately so the GMainLoop stays live for `aborted` and completion callbacks.
 }
 
 static void on_aborted(void *op, void *user_data) {
@@ -470,6 +569,11 @@ static void on_aborted(void *op, void *user_data) {
     GioSession *s = (GioSession *)user_data;
     pthread_mutex_lock(&s->mu);
     s->aborted = 1;
+    s->pending_prompt = 0;
+    explicit_bzero(s->reply_password, sizeof(s->reply_password));
+    if (s->state == GIO_ST_ASK_PASSWORD || s->state == GIO_ST_ASK_QUESTION) {
+        s->state = GIO_ST_RUNNING;
+    }
     pthread_cond_broadcast(&s->cond);
     pthread_mutex_unlock(&s->mu);
 }
@@ -551,6 +655,8 @@ static void on_mount_done(void *source, void *res, void *user_data) {
     if (err) g_api.g_error_free(err);
 
     pthread_mutex_lock(&s->mu);
+    s->pending_prompt = 0;
+    explicit_bzero(s->reply_password, sizeof(s->reply_password));
     copy_cstr(s->local_path, sizeof(s->local_path), lpath);
     copy_cstr(s->error_msg, sizeof(s->error_msg), emsg);
     s->result_code = code;
@@ -628,13 +734,28 @@ static void *gio_thread_main(void *arg) {
     g_api.g_source_set_callback(timer, on_net_tick, s, NULL);
     g_api.g_source_attach(timer, ctx);
 
+    pthread_mutex_lock(&s->mu);
+    s->ctx = ctx;
+    s->op = op;
+    s->loop_active = 1;
+    pthread_mutex_unlock(&s->mu);
+
     g_api.g_file_mount_enclosing_volume(file, 0, op, s->cancellable, on_mount_done, s);
     g_api.g_main_loop_run(s->loop);
+
+    pthread_mutex_lock(&s->mu);
+    s->loop_active = 0;
+    s->pending_prompt = 0;
+    s->op = NULL;
+    s->ctx = NULL;
+    explicit_bzero(s->reply_password, sizeof(s->reply_password));
+    pthread_mutex_unlock(&s->mu);
 
     g_api.g_source_destroy(timer);
     g_api.g_source_unref(timer);
     g_api.g_main_loop_unref(s->loop);
     s->loop = NULL;
+    g_api.g_mount_operation_set_password(op, NULL);
     g_api.g_object_unref(op);
     g_api.g_object_unref(file);
     g_api.g_main_context_pop_thread_default(ctx);
@@ -757,6 +878,177 @@ uint64_t blood_gio_test_stall(uint32_t sleep_ms, int32_t mode) {
     return (uint64_t)(uintptr_t)s;
 }
 
+static gboolean test_fire_prompt(void *user_data) {
+    GioSession *s = (GioSession *)user_data;
+    if (s->test_prompt_mode == 0) {
+        g_api.g_signal_emit_by_name(s->op, "ask-password", "Password required", "ana", "",
+                                    (uint32_t)G_ASK_PASSWORD_NEED_PASSWORD);
+    } else {
+        const char *choices[] = { "Log In Anyway", "No", "Cancel Login", NULL };
+        g_api.g_signal_emit_by_name(s->op, "ask-question", "Verify host key", choices);
+    }
+    // Drain the global default context to prove the default RUN_LAST handler did not queue
+    // a spurious G_MOUNT_OPERATION_UNHANDLED reply.
+    while (g_api.g_main_context_iteration(NULL, 0)) {}
+    return 0;
+}
+
+static gboolean test_fire_abort(void *user_data) {
+    GioSession *s = (GioSession *)user_data;
+    while (g_api.g_main_context_iteration(NULL, 0)) {}
+    void *op = NULL;
+    pthread_mutex_lock(&s->mu);
+    if (!s->loop_active || !s->op || s->state == GIO_ST_DONE) {
+        pthread_mutex_unlock(&s->mu);
+        return 0;
+    }
+    op = s->op;
+    pthread_mutex_unlock(&s->mu);
+
+    g_api.g_signal_emit_by_name(op, "aborted");
+    while (g_api.g_main_context_iteration(NULL, 0)) {}
+
+    pthread_mutex_lock(&s->mu);
+    if (s->state != GIO_ST_DONE) {
+        s->result_code = (s->test_reply_count == 0) ? GIO_RES_UNREACHABLE : GIO_RES_UNSUPPORTED;
+        s->state = GIO_ST_DONE;
+        pthread_cond_broadcast(&s->cond);
+    }
+    pthread_mutex_unlock(&s->mu);
+    g_api.g_main_loop_quit(s->loop);
+    return 0;
+}
+
+static gboolean test_fire_safety_timeout(void *user_data) {
+    GioSession *s = (GioSession *)user_data;
+    pthread_mutex_lock(&s->mu);
+    if (s->state != GIO_ST_DONE) {
+        s->result_code = GIO_RES_TIMED_OUT;
+        s->state = GIO_ST_DONE;
+        pthread_cond_broadcast(&s->cond);
+    }
+    pthread_mutex_unlock(&s->mu);
+    g_api.g_main_loop_quit(s->loop);
+    return 0;
+}
+
+static void on_test_op_reply(void *op, int result, void *user_data) {
+    GioSession *s = (GioSession *)user_data;
+    int got_choice = g_api.g_mount_operation_get_choice(op);
+    pthread_mutex_lock(&s->mu);
+    s->test_reply_count++;
+    s->pending_prompt = 0;
+    int count = s->test_reply_count;
+    int want_choice = s->test_expected_choice;
+    int mode = s->test_prompt_mode;
+    if (mode == 1) {
+        if (count == 1 && result == G_MOUNT_OPERATION_HANDLED && got_choice == want_choice) {
+            s->result_code = GIO_RES_AUTH_REQUIRED;
+        } else {
+            s->result_code = GIO_RES_UNSUPPORTED;
+        }
+    } else {
+        s->result_code = (result == G_MOUNT_OPERATION_ABORTED && count == 1) ? GIO_RES_CANCELLED : GIO_RES_UNSUPPORTED;
+    }
+    s->state = GIO_ST_DONE;
+    pthread_cond_broadcast(&s->cond);
+    pthread_mutex_unlock(&s->mu);
+    g_api.g_main_loop_quit(s->loop);
+}
+
+static void *gio_test_prompt_thread_main(void *arg) {
+    GioSession *s = (GioSession *)arg;
+    void *ctx = g_api.g_main_context_new();
+    g_api.g_main_context_push_thread_default(ctx);
+
+    void *op = g_api.g_mount_operation_new();
+    g_api.g_signal_connect_data(op, "ask-password", (GCallback)on_ask_password, s, NULL, 0);
+    g_api.g_signal_connect_data(op, "ask-question", (GCallback)on_ask_question, s, NULL, 0);
+    g_api.g_signal_connect_data(op, "aborted", (GCallback)on_aborted, s, NULL, 0);
+    g_api.g_signal_connect_data(op, "reply", (GCallback)on_test_op_reply, s, NULL, 0);
+
+    s->loop = g_api.g_main_loop_new(ctx, 0);
+    pthread_mutex_lock(&s->mu);
+    s->ctx = ctx;
+    s->op = op;
+    s->loop_active = 1;
+    pthread_mutex_unlock(&s->mu);
+
+    void *idle = g_api.g_idle_source_new();
+    g_api.g_source_set_callback(idle, test_fire_prompt, s, NULL);
+    g_api.g_source_attach(idle, ctx);
+    g_api.g_source_unref(idle);
+
+    void *safety_timer = g_api.g_timeout_source_new(s->stall_ms);
+    g_api.g_source_set_callback(safety_timer, test_fire_safety_timeout, s, NULL);
+    g_api.g_source_attach(safety_timer, ctx);
+
+    g_api.g_main_loop_run(s->loop);
+
+    pthread_mutex_lock(&s->mu);
+    s->loop_active = 0;
+    s->pending_prompt = 0;
+    s->op = NULL;
+    s->ctx = NULL;
+    explicit_bzero(s->reply_password, sizeof(s->reply_password));
+    if (s->state != GIO_ST_DONE) {
+        s->result_code = s->cancelled ? GIO_RES_CANCELLED : GIO_RES_FAILED;
+        s->state = GIO_ST_DONE;
+        pthread_cond_broadcast(&s->cond);
+    }
+    pthread_mutex_unlock(&s->mu);
+
+    g_api.g_source_destroy(safety_timer);
+    g_api.g_source_unref(safety_timer);
+    g_api.g_main_loop_unref(s->loop);
+    s->loop = NULL;
+    g_api.g_mount_operation_set_password(op, NULL);
+    g_api.g_object_unref(op);
+    g_api.g_main_context_pop_thread_default(ctx);
+    g_api.g_main_context_unref(ctx);
+    gio_mark_thread_exited(s);
+    return NULL;
+}
+
+// Test helper: runs a real GMainContext/GMountOperation signal emission loop
+// (`mode`: 0 = password prompt aborted via `blood_gio_test_trigger_abort` without UI input;
+// 1 = 3-choice question prompt asserting exactly one reply matching `expected_choice`).
+uint64_t blood_gio_test_prompt(int32_t mode, int32_t expected_choice, uint32_t safety_ms) {
+    pthread_once(&g_init_once, gio_load_once);
+    if (!g_api_ready || (mode != 0 && mode != 1) || safety_ms == 0 || safety_ms > 5000) return 0;
+    GioSession *s = gio_session_alloc();
+    if (!s) return 0;
+    s->test_prompt_mode = mode;
+    s->test_expected_choice = expected_choice;
+    s->stall_ms = safety_ms;
+    if (pthread_create(&s->thread, NULL, gio_test_prompt_thread_main, s) != 0) {
+        s->refcount = 1;
+        gio_session_unref(s);
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)s;
+}
+
+// Test helper: triggers a real `aborted` signal on the test prompt session's GMainContext.
+void blood_gio_test_trigger_abort(uint64_t handle) {
+    if (handle == 0 || !g_api_ready) return;
+    GioSession *s = (GioSession *)(uintptr_t)handle;
+    void *ctx = NULL;
+    pthread_mutex_lock(&s->mu);
+    if (s->loop_active && s->ctx) {
+        s->refcount++;
+        ctx = g_api.g_main_context_ref(s->ctx);
+    }
+    pthread_mutex_unlock(&s->mu);
+    if (!ctx) return;
+
+    void *src = g_api.g_idle_source_new();
+    g_api.g_source_set_callback(src, test_fire_abort, s, on_source_unref);
+    g_api.g_source_attach(src, ctx);
+    g_api.g_source_unref(src);
+    g_api.g_main_context_unref(ctx);
+}
+
 // Test helper: exposes the check that a remembered FUSE path is still mounted.
 int32_t blood_gio_test_share_live(const uint8_t *path, size_t path_len) {
     char buf[GIO_MAX_PATH];
@@ -841,8 +1133,9 @@ void blood_gio_reply_password(uint64_t handle, const uint8_t *user, size_t user_
                               int32_t anonymous, int32_t save_mode) {
     if (handle == 0) return;
     GioSession *s = (GioSession *)(uintptr_t)handle;
+    int schedule = 0;
     pthread_mutex_lock(&s->mu);
-    if (s->state == GIO_ST_ASK_PASSWORD && !s->reply_ready) {
+    if (s->pending_prompt == GIO_ST_ASK_PASSWORD && s->state == GIO_ST_ASK_PASSWORD && !s->reply_ready) {
         int bad = (user_len >= sizeof(s->reply_user))
                || (domain_len >= sizeof(s->reply_domain))
                || (pass_len >= sizeof(s->reply_password))
@@ -862,23 +1155,28 @@ void blood_gio_reply_password(uint64_t handle, const uint8_t *user, size_t user_
         }
         s->reply_ready = 1;
         s->state = GIO_ST_RUNNING;
+        schedule = 1;
         pthread_cond_broadcast(&s->cond);
     }
     pthread_mutex_unlock(&s->mu);
+    if (schedule && g_api_ready) gio_schedule_reply(s);
 }
 
 void blood_gio_reply_question(uint64_t handle, int32_t choice) {
     if (handle == 0) return;
     GioSession *s = (GioSession *)(uintptr_t)handle;
+    int schedule = 0;
     pthread_mutex_lock(&s->mu);
-    if (s->state == GIO_ST_ASK_QUESTION && !s->reply_ready) {
+    if (s->pending_prompt == GIO_ST_ASK_QUESTION && s->state == GIO_ST_ASK_QUESTION && !s->reply_ready) {
         s->reply_choice = choice;
         s->reply_abort = (choice < 0 || choice >= s->choice_count) ? 1 : 0;
         s->reply_ready = 1;
         s->state = GIO_ST_RUNNING;
+        schedule = 1;
         pthread_cond_broadcast(&s->cond);
     }
     pthread_mutex_unlock(&s->mu);
+    if (schedule && g_api_ready) gio_schedule_reply(s);
 }
 
 void blood_gio_cancel(uint64_t handle) {
@@ -887,13 +1185,15 @@ void blood_gio_cancel(uint64_t handle) {
     pthread_mutex_lock(&s->mu);
     s->cancelled = 1;
     s->reply_abort = 1;
+    explicit_bzero(s->reply_password, sizeof(s->reply_password));
     if (s->state == GIO_ST_ASK_PASSWORD || s->state == GIO_ST_ASK_QUESTION) {
         s->state = GIO_ST_RUNNING;
     }
     pthread_cond_broadcast(&s->cond);
     pthread_mutex_unlock(&s->mu);
-    if (s->cancellable && g_api_ready) {
-        g_api.g_cancellable_cancel(s->cancellable);
+    if (g_api_ready) {
+        gio_schedule_reply(s);
+        if (s->cancellable) g_api.g_cancellable_cancel(s->cancellable);
     }
 }
 

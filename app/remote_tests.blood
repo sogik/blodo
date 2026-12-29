@@ -734,6 +734,9 @@ test "a remembered GVfs path counts as mounted only while its share is listed" {
         assert Sys.gio_test_share_live(share) == 0
         std.sys.Fs.create_dir("$root/gvfs")?
         assert Sys.gio_test_share_live(share) == 0
+        // Dot entries must never count as a live share.
+        assert Sys.gio_test_share_live("$root/gvfs/.") == 0
+        assert Sys.gio_test_share_live("$root/gvfs/..") == 0
         std.sys.Fs.create_dir(share)?
         assert Sys.gio_test_share_live(share) == 1
         assert Sys.gio_test_share_live(inside) == 1
@@ -741,8 +744,129 @@ test "a remembered GVfs path counts as mounted only while its share is listed" {
         std.sys.Fs.rename(share, "$root/gvfs/dav:host=other")?
         assert Sys.gio_test_share_live(share) == 0
         assert Sys.gio_test_share_live(inside) == 0
+
+        // Legacy `~/.gvfs/` root takes precedence over a `/gvfs/` subdirectory inside the share.
+        let dot_share = "$root/.gvfs/sftp:host=nas"
+        std.sys.Fs.create_dir("$root/.gvfs")?
+        assert Sys.gio_test_share_live("$dot_share/gvfs/missing") == 0
+        std.sys.Fs.create_dir(dot_share)?
+        std.sys.Fs.create_dir("$dot_share/gvfs")?
+        assert Sys.gio_test_share_live("$dot_share/gvfs/missing") == 1
+        std.sys.Fs.rename(dot_share, "$root/.gvfs/sftp:host=other")?
+        assert Sys.gio_test_share_live("$dot_share/gvfs/missing") == 0
+
         // A location with a path of its own, outside GVfs.
         assert Sys.gio_test_share_live(b"/srv/files") == 1
+    }
+}
+
+test "native GIO error mapping and stale-path fresh-process fallback" {
+    // Declining a question suppresses ensuing auth/generic failure without masking network errors.
+    assert is_safe_cancel_choice("Cancel Login")
+    assert is_safe_cancel_choice("_No")
+    assert !is_safe_cancel_choice("Log In Anyway")
+    assert classify_native_gio_error(GIO_RES_AUTH_REQUIRED, true, "") is .Cancelled
+    assert classify_native_gio_error(GIO_RES_FAILED, true, "Login dialog cancelled") is .Cancelled
+    assert classify_native_gio_error(GIO_RES_FAILED, true, "Connection refused") is .Unreachable
+    assert classify_native_gio_error(GIO_RES_FAILED, true, "Socket I/O timed out") is .TimedOut
+    assert classify_native_gio_error(GIO_RES_TIMED_OUT, true, "") is .TimedOut
+    assert classify_native_gio_error(GIO_RES_UNREACHABLE, true, "") is .Unreachable
+    assert classify_native_gio_error(GIO_RES_UNSUPPORTED, true, "") is .Unsupported
+    assert classify_native_gio_error(GIO_RES_NO_FUSE, true, "") is .NoFuse
+    assert classify_native_gio_error(GIO_RES_AUTH_REQUIRED, false, "") is .AuthFailed
+    assert classify_native_gio_error(GIO_RES_FAILED, false, "Permission denied") is .AuthFailed
+    assert classify_native_gio_error(GIO_RES_CANCELLED, false, "") is .Cancelled
+
+    // Empty local path from in-process GIO falls back to a fresh `gio info` subprocess, and async
+    // native prompt handling dismisses unanswered prompts on backend abort and recognises multiple cancel choices.
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = real_dir(tmp.path())?.to_str_lossy()
+        let gvfs = "$root/gvfs"
+        let bob = "$gvfs/dav:host=nas,user=bob"
+        std.sys.Fs.create_dir(gvfs)?
+        std.sys.Fs.create_dir(bob)?
+        let script = "$root/fake-gio-fallback"
+        let body = "#!/bin/sh
+if [ \"$$1\" = \"info\" ]; then
+  while [ \"$$#\" -gt 1 ]; do shift; done
+  if [ \"$$1\" = \"dav://nas/\" ]; then
+    echo \"uri: dav://nas/\"
+    echo \"local path: $bob\"
+    exit 0
+  fi
+  if [ \"$$1\" = \"dav://nofuse/\" ]; then
+    echo \"uri: dav://nofuse/\"
+    exit 0
+  fi
+fi
+exit 1
+"
+        write_script(script, body)?
+
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.gio = script.clone()
+        l.gvfs_test_root = .Some(path(gvfs))
+
+        l.connect_id.store(10u64, .Release)
+        l.complete_native_connect(10u64, "dav://nas/", .None)
+        assert drain_until_connect(l) is .Connected { id: 10u64, path: p, .. } && p == path(bob)
+
+        l.connect_id.store(11u64, .Release)
+        l.complete_native_connect(11u64, "dav://nofuse/", .None)
+        assert drain_until_connect(l) is .ConnectFailed { id: 11u64, why: .NoFuse, .. }
+
+        l.connect_id.store(12u64, .Release)
+        l.complete_native_connect(12u64, "dav://nas/", .Some(path("/tmp/outside")))
+        assert drain_until_connect(l) is .ConnectFailed { id: 12u64, why: .NoFuse, .. }
+
+        if Sys.gio_available() != 0 {
+            // Backend abort while a password prompt is unanswered finishes cleanly without any UI input;
+            // abort is synchronised after observing AuthPrompt (no timing race under load).
+            let h_abort = Sys.gio_test_prompt(0, -1, 2_000u32)
+            assert h_abort != 0u64
+            scope {
+                let _ = l.gio_live.fetch_add(1u64, .SeqCst)
+                l.connect_id.store(13u64, .Release)
+                let runner = fork { l.run_native_gio_session(13u64, "sftp://srv/", h_abort) }
+                assert hear(l) is .AuthPrompt { id: 13u64, round: 1u64, request: .Password { .. } }
+                l.gio_handle.with({ mut cur => if cur == h_abort { Sys.gio_test_trigger_abort(cur) } })
+                assert hear(l) is .ConnectFailed { id: 13u64, why: .Unreachable, .. }
+                runner.join_ok()
+            }
+            assert l.gio_live.load(.SeqCst) == 0u64
+
+            // Picking the second safe cancel choice ("Cancel Login", index 2) through real signal emission
+            // and the async reply loop delivers exactly one reply with choice 2 and maps to Cancelled.
+            let h_cancel = Sys.gio_test_prompt(1, 2, 2_000u32)
+            assert h_cancel != 0u64
+            scope {
+                let _ = l.gio_live.fetch_add(1u64, .SeqCst)
+                l.connect_id.store(14u64, .Release)
+                let runner = fork { l.run_native_gio_session(14u64, "sftp://srv/", h_cancel) }
+                assert hear(l) is .AuthPrompt { id: 14u64, round: 1u64, request: .Question { choices, .. } } && choices.len() == 3u64
+                let _ = l.auth_replies.send(.Question { id: 14u64, round: 1u64, choice: 2 })
+                assert hear(l) is .ConnectFailed { id: 14u64, why: .Cancelled, .. }
+                runner.join_ok()
+            }
+            assert l.gio_live.load(.SeqCst) == 0u64
+
+            // Picking a non-cancel choice ("Log In Anyway", index 0) delivers choice 0 and preserves AuthFailed.
+            let h_auth = Sys.gio_test_prompt(1, 0, 2_000u32)
+            assert h_auth != 0u64
+            scope {
+                let _ = l.gio_live.fetch_add(1u64, .SeqCst)
+                l.connect_id.store(15u64, .Release)
+                let runner = fork { l.run_native_gio_session(15u64, "sftp://srv/", h_auth) }
+                assert hear(l) is .AuthPrompt { id: 15u64, round: 1u64, request: .Question { .. } }
+                let _ = l.auth_replies.send(.Question { id: 15u64, round: 1u64, choice: 0 })
+                assert hear(l) is .ConnectFailed { id: 15u64, why: .AuthFailed, .. }
+                runner.join_ok()
+            }
+            assert l.gio_live.load(.SeqCst) == 0u64
+        }
     }
 }
 
