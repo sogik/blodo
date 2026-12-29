@@ -52,11 +52,19 @@ fn has_looks(name: [u8]) -> bool {
 
 /// What the picture of an entry is made of, if it can have one. What is in a server stays there.
 fn App.model(a: App, e: u64) -> Option<Model> {
+    if !a.can_show(e) { return .None }
     let m = a.pane.page.list.meta[e]
-    if !m.known || m.size == 0u64 || (m.flags & (IS_DIR | IS_BROKEN | IS_SPECIAL | IS_FAR)) != 0u8 { return .None }
-    if a.pane.page.list.guard.far || !has_looks(last_part(a.pane.page.list.name(e))) { return .None }
-    let room = ((SHOT_W * a.grid_scale * a.lens.density).to_u64(), (a.shot_h() * a.lens.density).to_u64())
-    .Some(Model { path: a.pane.page.entry(e), mtime: m.mtime, size: m.size, room })
+    .Some(Model { path: a.pane.page.entry(e), mtime: m.mtime, size: m.size, room: a.print_room() })
+}
+
+/// How many dots of the screen there are for each.
+priv fn App.print_room(a: App) -> (u64, u64) { ((SHOT_W * a.grid_scale * a.lens.density).to_u64(), (a.shot_h() * a.lens.density).to_u64()) }
+
+/// Whether an entry can have a picture.
+priv fn App.can_show(a: App, e: u64) -> bool {
+    let m = a.pane.page.list.meta[e]
+    if !m.known || m.size == 0u64 || (m.flags & (IS_DIR | IS_BROKEN | IS_SPECIAL | IS_FAR)) != 0u8 { return false }
+    !a.pane.page.list.guard.far && has_looks(last_part(a.pane.page.list.name(e)))
 }
 
 /// A picture that the graphics card has.
@@ -66,8 +74,25 @@ struct Shot { id: ui.ImageId, w: u64, h: u64 }
 /// The one there is of an entry of a folder. That of how the file was before will do until the next comes.
 fn App.shot_of(a: App, page: Page, e: u64) -> Option<Shot> {
     if a.prints.made.is_empty() || !has_looks(last_part(page.list.name(e))) { return .None }
-    let .Some(p) = a.prints.made.get_view(page.entry(e)) else { return .None }
+    let .Some(at) = a.prints.find(page.roots[page.list.meta[e].root.to_u64()].view_of(), page.list.name(e)) else { return .None }
+    let p = a.prints.made.values_view()[at]
     if p.id.is_none() { .None } else { .Some(Shot { id: p.id, w: p.w, h: p.h }) }
+}
+
+/// Where the one of `name` in `root` is kept. It is looked for on every frame, so the path, which would
+/// be that of `Page.entry`, is never put together.
+fn Prints.find(p: Prints, root: [u8], name: [u8]) -> Option<u64> {
+    let base = if name.len > 0u64 && name[0u64] == '/' { root[0u64..0u64] } else { root }
+    let sep: [u8] = if base.len > 0u64 && name.len > 0u64 && base[base.len - 1u64] != '/' { b"/" } else { b"" }
+    let hash = std.hash.fnv1a_from(std.hash.fnv1a_from(std.hash.fnv1a(base), sep), name)
+    let from = base.len + sep.len
+    try {
+        .Some(p.made.find(hash, { key =>
+            let k = key.view_of()
+            // The names differ more often than the folder does.
+            k.len == from + name.len && std.bytes.eq(k[from..k.len], name) && std.bytes.eq(k[0u64..base.len], base) && std.bytes.eq(k[base.len..from], sep)
+        })?)
+    } catch { std.NotFound {} => .None }
 }
 
 /// Asks for the pictures that are missing on screen, and for those a little further on. What is not
@@ -97,17 +122,23 @@ priv fn App.missing_prints(mut a: App, most: u64, mut due: Vec<Model>) {
     // The same that is not read ahead when the pointer rests on it.
     let slow = a.pane.page.took > 40u64 * MS || holds_mounts(a.pane.page.path.view_of())
     let more = if slow { 0u64 } else { (last - first) / 2u64 }
-    let rows: Vec<u64> = []
-    for r in first..std.num.min(last + more, n) { rows.push(r) }
-    for r in first.saturating_sub(more)..first { rows.push(r) }
-    for i in 0u64..std.num.min(rows.len(), most) {
-        let .Some(m) = a.model(a.pane.rows[rows[i]].to_u64()) else { continue }
-        if a.prints.made.index_of_opt(m.path) is .Some(at) {
+    // First those from here on, and then those before.
+    let ahead = std.num.min(last + more, n).saturating_sub(first)
+    let back = first.saturating_sub(more)
+    let room = a.print_room()
+    for i in 0u64..std.num.min(ahead + (first - back), most) {
+        let e = a.pane.rows[if i < ahead { first + i } else { back + i - ahead }].to_u64()
+        if !a.can_show(e) { continue }
+        let d = a.pane.page.list.meta[e]
+        if a.prints.find(a.pane.page.roots[d.root.to_u64()].view_of(), a.pane.page.list.name(e)) is .Some(at) {
+            let now = a.now
             let made = a.prints.made.values_view_mut()
-            made[at].used = a.now
+            made[at].used = now
+            let same = made[at].model.mtime == d.mtime && made[at].model.size == d.size && made[at].model.room == room
             // One that could not be made is asked for again, once its time has come.
-            if made[at].model == m && (made[at].poor == 0u64 || a.now < made[at].again) { continue }
+            if same && (made[at].poor == 0u64 || now < made[at].again) { continue }
         }
+        let .Some(m) = a.model(e) else { continue }
         if !due.contains(m) { due.push(move m) }
     }
 }
@@ -152,12 +183,15 @@ priv fn Prints.drop(mut p: Prints, path: std.path.OsPath) {
 
 /// Lets go of a quarter of them, the ones that were wanted longest ago, once there are too many.
 /// Those that are wanted now stay, however many they are: they would be asked for again.
-priv fn Prints.trim(mut p: Prints) {
+fn Prints.trim(mut p: Prints) {
     if p.made.len() <= PRINTS_MOST && p.held <= PRINTS_BYTES { return }
-    let order: Vec<(u64, std.path.OsPath)> = []
-    p.made.for_each({ path, one => order.push((one.used, path.clone())) })
+    let order: Vec<(u64, u64)> = []
+    for i in 0u64..p.made.len() { order.push((p.made.values_view()[i].used, i)) }
     order.sort_by({ a, b => a.0.cmp(b.0) })
-    for i in 0u64..order.len() / 4u64 { if order[i].0 < p.looked { p.drop(order[i].1) } }
+    // Their paths first: the places change once one of them is out.
+    let old: Vec<std.path.OsPath> = []
+    for i in 0u64..order.len() / 4u64 { if order[i].0 < p.looked { old.push(p.made.values_view()[order[i].1].model.path.clone()) } }
+    for path in old { p.drop(path) }
 }
 
 /// Takes to the graphics card what has come, and out of it what nobody keeps.

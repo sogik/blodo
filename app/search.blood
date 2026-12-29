@@ -486,7 +486,8 @@ fn walker(l: Line, w: Walk, lane: Lane, top: std.os.DirFd) needs { std.os.Libc }
         w.read(l, top, path, mut block, mut buf, mut kids)
         if kids.len() > 0u64 {
             let _ = lane.left.fetch_add(kids.len(), .AcqRel)
-            for k in std.mem.replace(mut kids, []) { let _ = lane.todo.send(k.clone()) }
+            let some = std.mem.replace(mut kids, [])
+            for k in move some { let _ = lane.todo.send(move k) }
         }
         if lane.left.fetch_sub(1u64, .AcqRel) == 1u64 { lane.todo.close() }
         let now = std.perf.now_ns()
@@ -628,10 +629,13 @@ priv fn Finder.let_go(mut f: Finder, l: Line) {
 }
 
 /// Nobody is asking this finder anything.
-priv fn Finder.rest_now(mut f: Finder) {
+fn Finder.rest_now(mut f: Finder) {
     f.seek.quest = 0u64
     f.rest.clear()
     f.tell_at = 0u64
+    // The names stay a while in case somebody comes back. What was found in them does not.
+    f.hits = []
+    f.list = Listing {}
     // The walk is called off and a later one starts with an empty index.
     f.coming = Index {}
 }

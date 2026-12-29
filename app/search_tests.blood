@@ -529,6 +529,25 @@ test "every walk starts over with an early first answer" {
     }
 }
 
+test "a finder at rest keeps the names and lets go of what was found" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/tmp/no trash"))
+        defer Line.release(move l)
+        let f = Finder {}
+        f.seek = Seek { quest: 1u64, query: "nota" }
+        f.out = 1u64
+        f.take_in(l, block_of([":nota", ":otro"]), true)
+        assert found_text(find_said_so_far(l)) == "1: nota"
+        assert f.hits.len() > 0u64 && f.list.len() == 1u64
+        f.rest_now()
+        assert f.hits.is_empty() && f.list.len() == 0u64
+        // The next question is answered with the same names, without reading the folders.
+        f.start(l, Seek { quest: 2u64, query: "otro" })
+        assert f.index.whole && !f.wanted
+        assert found_text(find_said_so_far(l)) == "1: otro"
+    }
+}
+
 /// An answer that is already there, though the folders are not all read.
 priv fn find_said_so_far(l: Line) -> Said {
     match move l.said.recv_timeout(5_000_000_000u64) {

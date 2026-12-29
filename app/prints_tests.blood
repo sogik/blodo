@@ -399,3 +399,48 @@ test "those who make them leave what nobody wants" {
         assert l.said.len() == 0u64
     }
 }
+
+/// Looks for the picture of an entry as each frame does, with nothing taken from the heap.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn looked_for(a: App, e: u64) -> bool { a.shot_of(a.pane.page, e) is .Some(_) }
+
+test "looking for a picture that is there, or is not, takes no memory" {
+    let a = hung(["a.png", "a name that is far too long to be kept in place.png", "c.png"])
+    let _ = deliver(mut a, 4u32, 4u32)
+    let _ = deliver(mut a, 4u32, 4u32)
+    uploaded(mut a)
+    let there: u64 = 0u64
+    for i in 0u64..3u64 { if looked_for(a, i) { there += 1u64 } }
+    assert there == 2u64
+}
+
+test "a picture is found by its folder and its name as by its whole path" {
+    let roots = ["", "/", "/casa", "/casa/", "/casa/a", "casa"]
+    let names = ["", "f.png", "a/f.png", "/f.png", "/casa/f.png", "ñ.png"]
+    // One path at a time, so that a wrong one is never taken for it.
+    for r in roots { for n in names {
+        let p = Prints {}
+        let path = std.path.OsPath.from_str(r).join(n)
+        p.made.insert(path.clone(), Print { model: Model { path: path.clone(), mtime: 1, size: 1u64, room: (8u64, 8u64) } })
+        for r2 in roots { for n2 in names {
+            assert (p.find(r2, n2) is .Some(_)) == (std.path.OsPath.from_str(r2).join(n2) == path)
+        } }
+    } }
+}
+
+test "of too many pictures, only the ones wanted longest ago go" {
+    let p = Prints { looked: 1_000u64 }
+    // The oldest are not the first that came.
+    for i in 0u64..PRINTS_MOST + 1u64 {
+        let path = std.path.OsPath.from_str("/f$i")
+        let used = (i * 7u64) % (PRINTS_MOST + 1u64)
+        p.made.insert(path.clone(), Print { model: Model { path: path.clone(), mtime: 1, size: 1u64, room: (8u64, 8u64) }, used, w: 1u64, h: 1u64, id: ui.ImageId { raw: (used + 1u64).to_u32() } })
+        p.held += 4u64
+    }
+    p.trim()
+    let out = (PRINTS_MOST + 1u64) / 4u64
+    assert p.made.len() == PRINTS_MOST + 1u64 - out && p.held == p.made.len() * 4u64
+    p.made.for_each({ path, one => assert one.used >= out && path == one.model.path })
+    assert p.gone.len() == out
+    for id in p.gone { assert id.raw.to_u64() <= out }
+}

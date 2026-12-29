@@ -27,6 +27,18 @@ priv fn plain(w: u32, h: u32, rgba: [u8; 4]) -> image.Image {
     image.Image { w, h, pixels: move out }
 }
 
+/// A picture, opened and made to fit.
+priv fn shown_of(b: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> fails { image.Error } {
+    let .Some(o) = open_picture(b, room, wanted)? else { return .None }
+    .Some(Opened.shown(move o)?)
+}
+
+/// The same with a TGA.
+priv fn shown_tga(b: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> fails { image.Error } {
+    let .Some(o) = open_tga(b, room, wanted)? else { return .None }
+    .Some(Opened.shown(move o)?)
+}
+
 /// How a JPEG begins when it says how the camera was held.
 priv fn held(turn: u16, big: bool) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
@@ -194,7 +206,7 @@ test "a TIFF is known by its marks, in either byte order" {
         assert is_picture(t.view_of())
         let head = image.inspect(t.view_of(), image.Caps { max_pixels: POINTS_MOST })?
         assert head.format is .Tiff && (head.w, head.h) == (3u32, 2u32)
-        let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+        let .Some(p) = shown_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
         assert (p.w, p.h, p.image.w, p.image.h) == (3u64, 2u64, 3u32, 2u32)
         assert p.image.pixels[0u64..4u64].to_vec() == [10u8, 20u8, 30u8, 255u8]
     }
@@ -212,7 +224,7 @@ test "a TIFF says how it was held, and is turned as it says" {
             assert tiff_turn(t.view_of()) == turn.to_u8()
             let as_it_is = image.tiff_decode(t.view_of(), image.Caps { max_pixels: POINTS_MOST })?
             let want = turned(as_it_is, turn.to_u8())
-            let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+            let .Some(p) = shown_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
             assert (p.w, p.h) == (if turn >= 5u32 { (3u64, 2u64) } else { (2u64, 3u64) })
             assert (p.image.w, p.image.h) == (want.w, want.h)
             assert p.image.pixels.len() == want.pixels.len()
@@ -221,7 +233,7 @@ test "a TIFF says how it was held, and is turned as it says" {
     }
     // A quarter turn to the right: what was above goes to the right.
     let t = held_tiff(6u32, false)
-    let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+    let .Some(p) = shown_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
     assert (p.image.w, p.image.h) == (3u32, 2u32)
     assert p.image.pixels[0u64..4u64].to_vec() == [0u8, 220u8, 220u8, 255u8] // the cyan was below left
     assert p.image.pixels[8u64..12u64].to_vec() == [220u8, 0u8, 0u8, 255u8] // the red was above
@@ -240,7 +252,7 @@ test "a TGA is seen by its name and a header that fits" {
         // With its footer and without it: `image` only finds a TGA by the footer, so both come through here.
         for raw in [t[0u64..t.len()], t[0u64..t.len() - 26u64]] {
             assert tga_head_ok(raw)
-            let .Some(p) = tga_picture(raw, (64u64, 64u64), { => true })? else { assert false; return }
+            let .Some(p) = shown_tga(raw, (64u64, 64u64), { => true })? else { assert false; return }
             assert (p.w, p.h, p.image.w, p.image.h) == (4u64, 3u64, 4u32, 3u32)
             let want = image.tga_decode(raw, image.Caps { max_pixels: POINTS_MOST })?
             assert p.image.pixels.len() == want.pixels.len()
@@ -256,7 +268,7 @@ test "a TGA is seen by its name and a header that fits" {
     let roto = t[0u64..20u64]
     assert tga_head_ok(roto)
     let bad = false
-    try { let _ = tga_picture(roto, (64u64, 64u64), { => true })? } catch { e => bad = true }
+    try { let _ = shown_tga(roto, (64u64, 64u64), { => true })? } catch { e => bad = true }
     assert bad
 }
 
@@ -322,14 +334,14 @@ test "a TIFF or TGA that `image` rejects as malformed still shows through ffmpeg
 test "a large picture is made to fit, and one that fits is left as it is" {
     let png = image.png_encode(plain(300u32, 100u32, [200u8, 40u8, 40u8, 255u8]))?
     let raw = png[0u64..png.len()]
-    let .Some(p) = picture_of(raw, (60u64, 60u64), { => true })? else { assert false; return }
+    let .Some(p) = shown_of(raw, (60u64, 60u64), { => true })? else { assert false; return }
     assert (p.w, p.h, p.image.w, p.image.h) == (300u64, 100u64, 60u32, 20u32)
     assert p.image.pixels.len() == 60u64 * 20u64 * 4u64
     assert p.image.pixels[0u64..4u64].to_vec() == [200u8, 40u8, 40u8, 255u8]
-    let .Some(q) = picture_of(raw, (300u64, 100u64), { => true })? else { assert false; return }
+    let .Some(q) = shown_of(raw, (300u64, 100u64), { => true })? else { assert false; return }
     assert (q.image.w, q.image.h) == (300u32, 100u32)
     // Nobody wants it any more.
-    assert picture_of(raw, (60u64, 60u64), { => false })? is .None
+    assert shown_of(raw, (60u64, 60u64), { => false })? is .None
 }
 
 test "a photo is opened in part when it shows small, and turned after" {
@@ -345,7 +357,7 @@ test "a photo is opened in part when it shows small, and turned after" {
     b.push_bytes(held(6u16, false).view_of())
     b.push_bytes(jpg[2u64..jpg.len()])
     for (room, w, h) in [((1_000u64, 1_000u64), 320u32, 640u32), ((160u64, 200u64), 100u32, 200u32), ((20u64, 20u64), 10u32, 20u32), ((41u64, 81u64), 41u32, 81u32)] {
-        let .Some(p) = picture_of(b.view_of(), room, { => true })? else { assert false; return }
+        let .Some(p) = shown_of(b.view_of(), room, { => true })? else { assert false; return }
         assert (p.w, p.h) == (320u64, 640u64)
         assert (p.image.w, p.image.h) == (w, h)
         // A quarter turn to the right leaves the red half above.
@@ -647,3 +659,27 @@ test "nothing comes back once nobody wants it" {
 }
 
 
+
+test "the beginning of a file is read up to what is asked, or to its end" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        // Longer than what is read at once.
+        let all = Vec.from_fn<u8>(2_500_000u64, { i => (i % 251u64).to_u8() })
+        std.sys.Fs.write("$root/f", all)?
+        let home = std.os.DirFd.open_dir_bytes(root)?
+        defer std.os.DirFd.close_quiet(move home)
+        let file = home.open_at_bytes("f", std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)?
+        defer std.os.close_quiet(move file)
+        for (most, len) in [(0u64, 0u64), (10u64, 10u64), (1_048_577u64, 1_048_577u64), (2_500_000u64, 2_500_000u64), (3_000_000u64, 2_500_000u64)] {
+            let .Some(got) = read_start(file, most, { => true })? else { assert false; return }
+            assert std.bytes.eq(got.view_of(), all[0u64..len])
+        }
+        // Nobody wants it any more, before it begins or half way.
+        assert read_start(file, 10u64, { => false })? is .None
+        let times: u64 = 0u64
+        assert read_start(file, 2_500_000u64, { => times += 1u64; times < 3u64 })? is .None
+        assert times == 3u64
+    }
+}

@@ -104,26 +104,27 @@ priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<
             fail std.os.Errno { code: std.os.EFBIG }
         }
         let .Some(all) = read_start(file, stx.size, wanted)? else { return .None }
-        let raw = all.view_of()
+        // Said now, so that the file is let go of as soon as it is open, or cannot be.
+        let tiff = is_tiff(all.view_of())
+        let turn = if tiff { tiff_turn(all.view_of()) } else { exif_turn(all.view_of()) }
         let (other, code): (Option<Picture>, i32) = try {
-            let .Some(p) = picture_of(raw, room, wanted)? else { return .None }
-            return .Some(.Picture { pic: move p })
+            let .Some(o) = open_picture(all.view_of(), room, wanted)? else { return .None }
+            return .Some(.Picture { pic: Opened.shown(move o)? })
         } catch {
             // Too many points to have them all at once, or a way to keep them that is hardly used.
-            image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .Some(if is_tiff(raw) { tiff_turn(raw) } else { exif_turn(raw) }), room, wanted)?, std.os.EFBIG)
+            image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .Some(turn), room, wanted)?, std.os.EFBIG)
             image.Error.Unsupported => (photo_of(path, room, wanted)?, 0)
             // `image` is stricter than some real files: a TIFF it rejects may still open through ffmpeg.
-            image.Error.Malformed => if is_tiff(raw) { (photo_of(path, room, wanted)?, DAMAGED) } else { (.None, DAMAGED) }
+            image.Error.Malformed => if tiff { (photo_of(path, room, wanted)?, DAMAGED) } else { (.None, DAMAGED) }
         }
         return .Some(if other is .Some(p) { .Picture { pic: move p } } else { .Nothing { code } })
     }
     // TGA has no mark of its own, so its name and a header that fits are what say it is one.
     if ends_like(name, ".tga") && tga_head_ok(first) && stx.size <= PICTURE_MOST {
         let .Some(all) = read_start(file, stx.size, wanted)? else { return .None }
-        let raw = all.view_of()
         let (other, code): (Option<Picture>, i32) = try {
-            let .Some(p) = tga_picture(raw, room, wanted)? else { return .None }
-            return .Some(.Picture { pic: move p })
+            let .Some(o) = open_tga(all.view_of(), room, wanted)? else { return .None }
+            return .Some(.Picture { pic: Opened.shown(move o)? })
         } catch {
             image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .None, room, wanted)?, std.os.EFBIG)
             image.Error.Unsupported => (photo_of(path, room, wanted)?, 0)
@@ -186,15 +187,14 @@ fn film_at(path: std.path.OsPath) -> Option<Film> needs { Sys, std.os.Libc } {
 
 /// The first `most` bytes of a file, or as many as it has.
 priv fn read_start(file: std.os.Fd, most: u64, wanted: || -> bool from { wanted }) -> Option<std.bytes.Bytes> needs { std.os.Libc } fails { std.os.Errno } {
-    let out = std.bytes.Bytes.zeroed(most)
-    let at: u64 = 0u64
-    while at < most {
+    // Room for all of it, and none of it is written before the file is.
+    let out = std.bytes.Bytes.with_capacity(most)
+    while out.len() < most {
         if !wanted() { return .None }
-        let n = file.pread(mut out.slice_mut(at, std.num.min(most, at + 1_048_576u64)), at)?
-        if n == 0u64 { break }
-        at += n
+        let at = out.len()
+        // It does not come back until it has them all, so they are few: on a slow disk it can be left soon.
+        if out.read_at(file.borrow().raw_fd(), at, std.num.min(most - at, 262_144u64))? == 0u64 { break }
     }
-    out.truncate(at)
     .Some(move out)
 }
 
@@ -272,8 +272,29 @@ pub fn Picture.size_in(p: Picture, room: (u64, u64)) -> (u64, u64) {
     fit_in(p.w * times, p.h * times, room)
 }
 
-/// Opens a picture and makes it fit in `room`.
-fn picture_of(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> fails { image.Error } {
+/// A picture as it was in its file. What is left to do no longer needs the file.
+struct Opened {
+    image: image.Image
+    /// How large it has to be before it is turned.
+    to: (u64, u64)
+    turn: u8 = 1u8
+    alpha: bool
+    /// How large the whole of it is, once it is turned.
+    w: u64
+    h: u64
+}
+
+/// Makes it fit, turns it and puts squares behind it.
+fn Opened.shown(move o: Opened) -> Picture fails { image.Error } {
+    let Opened { image: im, to: (to_w, to_h), turn, alpha, w, h } = move o
+    if im.w.to_u64() != to_w || im.h.to_u64() != to_h { im = image.resample(im, to_w.to_u32(), to_h.to_u32(), .Lanczos)? }
+    let shown = turned(move im, turn)
+    if alpha { over_squares(mut shown) }
+    Picture { image: move shown, w, h }
+}
+
+/// Opens a picture that has to fit in `room`.
+fn open_picture(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Opened> fails { image.Error } {
     let caps = image.Caps { max_pixels: POINTS_MOST }
     let head = image.inspect(bytes, caps)?
     let jpeg = head.format is .Jpeg
@@ -293,10 +314,7 @@ fn picture_of(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted })
         image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale: part })?
     } else { image.decode(bytes, caps)? }
     if !wanted() { return .None }
-    if im.w.to_u64() != to_w || im.h.to_u64() != to_h { im = image.resample(im, to_w.to_u32(), to_h.to_u32(), .Lanczos)? }
-    let shown = turned(move im, turn)
-    if head.has_alpha { over_squares(mut shown) }
-    .Some(Picture { image: move shown, w, h })
+    .Some(Opened { image: move im, to: (to_w, to_h), turn, alpha: head.has_alpha, w, h })
 }
 
 /// Whether `b` begins with a header that could be a TGA. It has no mark, so this only puts away
@@ -310,17 +328,14 @@ fn tga_head_ok(b: [u8]) -> bool {
     depth == 8u8 || depth == 15u8 || depth == 16u8 || depth == 24u8 || depth == 32u8
 }
 
-/// Opens a TGA, which `image` only finds by its footer, and makes it fit in `room`.
-fn tga_picture(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> fails { image.Error } {
+/// Opens a TGA, which `image` only finds by its footer, and has to fit in `room`.
+fn open_tga(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Opened> fails { image.Error } {
     let caps = image.Caps { max_pixels: POINTS_MOST }
     let head = image.tga_inspect(bytes, caps)?
     let (w, h) = (head.w.to_u64(), head.h.to_u64())
-    let (fit_w, fit_h) = fit_in(w, h, room)
     let im = image.tga_decode(bytes, caps)?
     if !wanted() { return .None }
-    if im.w.to_u64() != fit_w || im.h.to_u64() != fit_h { im = image.resample(im, fit_w.to_u32(), fit_h.to_u32(), .Lanczos)? }
-    if head.has_alpha { over_squares(mut im) }
-    .Some(Picture { image: move im, w, h })
+    .Some(Opened { image: move im, to: fit_in(w, h, room), alpha: head.has_alpha, w, h })
 }
 
 /// How a JPEG says that the camera was held: from 1, straight, to 8.

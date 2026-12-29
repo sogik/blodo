@@ -315,11 +315,14 @@ priv fn corner_of(strip: image.Image, top: u64, room: (u64, u64)) -> Option<imag
 
 /// A photo of a kind that is not opened here. Nothing if it is not one.
 fn photo_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
-    let whole = by_ffmpeg(path, [], [], wanted)?
-    try { picture_of(whole.text.view_of(), room, wanted)? } catch {
+    let Told { text, late, .. } = by_ffmpeg(path, [], [], wanted)?
+    try {
+        let .Some(o) = open_picture(text.view_of(), room, wanted)? else { return .None }
+        .Some(Opened.shown(move o)?)
+    } catch {
         image.Error.PixelLimit { w, h } => photo_in(path, w.to_u64(), h.to_u64(), .None, room, wanted)?
         image.Error.Unsupported | image.Error.Malformed => {
-            if whole.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+            if late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
             .None
         }
     }
