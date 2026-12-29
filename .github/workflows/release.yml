@@ -36,35 +36,39 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install what the build needs
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 file \
-            clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
-            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
-            libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
-            libzstd-dev liblzma-dev
-          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Its key changes with the script (which pins the version), so a new build starts on its own.
-      - name: Cache wgpu-native
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/wgpu-native-build/dist
-          key: wgpu-native-dist-${{ matrix.arch }}-${{ hashFiles('tools/wgpu.sh') }}
+      - parallel:
+          - name: Install what the build needs
+            run: |
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 file \
+                clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
+                libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
+                libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
+                libzstd-dev liblzma-dev
+              echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
 
-      - name: Install Blood and wgpu-native
-        run: |
-          curl -fsSL --retry 3 https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD"
-          # Built here, in the container that the AppImage is packed in, and with the small
-          # GPU allocations: see pkg/ui/README.md.
-          ./tools/wgpu.sh
-          # Only libwgpu_native.so is linked; drop the 17 MB static archive before caching dist/.
-          rm -f ~/.cache/wgpu-native-build/dist/*/*/lib/libwgpu_native.a
-          # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
-          cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
+          # Its key changes with the script (which pins the version), so a new build starts on its own.
+          - name: Cache wgpu-native
+            uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            with:
+              path: ~/.cache/wgpu-native-build/dist
+              key: wgpu-native-dist-${{ matrix.arch }}-${{ hashFiles('tools/wgpu.sh') }}
+
+      - parallel:
+          - name: Install Blood
+            run: curl -fsSL --retry 3 https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD"
+
+          - name: Install wgpu-native
+            run: |
+              # Built here, in the container that the AppImage is packed in, and with the small
+              # GPU allocations: see pkg/ui/README.md.
+              ./tools/wgpu.sh
+              # Only libwgpu_native.so is linked; drop the 17 MB static archive before caching dist/.
+              rm -f ~/.cache/wgpu-native-build/dist/*/*/lib/libwgpu_native.a
+              # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
+              cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
 
       - name: Build
         env:
