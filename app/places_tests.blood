@@ -109,19 +109,26 @@ test "the menu of the side bar is about the folder it was opened on" {
     a.pick_only(1u64)
     a.take(.SideMenu { path: path("/obra/src"), x: 60.0, y: 200.0 })
     let .Menu { items, .. } = a.mode else { assert false }
-    assert items.len() == 2u64 && items[0u64].label == "en otra pestaña" && items[1u64].label == "quitar de favoritos"
+    assert items.len() == 3u64 && items[0u64].label == "en otra pestaña" && items[1u64].label == "abrir una terminal aquí" && items[2u64].label == "quitar de favoritos"
     a.key(.Down, PLAIN_KEYS)
     a.key(.Enter, PLAIN_KEYS)
     assert a.pane.tabs.len() == 2u64 && a.pane.tab == 0u64 && wishes(mut a) == "adelanta /obra/src"
     a.take(.SideMenu { path: path("/obra/src"), x: 60.0, y: 200.0 })
     a.take(.Choose { ix: 1u64 })
+    assert wishes(mut a) == "terminal /obra/src"
+    a.take(.SideMenu { path: path("/obra/src"), x: 60.0, y: 200.0 })
+    a.take(.Choose { ix: 2u64 })
     assert side_of(a) == "inicio documentos" && wishes(mut a) == "ajusta places - = file:///obra/src"
-    // Those of the desktop, the disks and the trash can only be opened.
-    for p in ["/casa/docs", "/", ""] {
+    // Those of the desktop and the disks are only opened, and a terminal is opened in them.
+    for p in ["/casa/docs", "/"] {
         a.take(.SideMenu { path: std.path.OsPath.from_str(p), x: 60.0, y: 200.0 })
-        assert a.mode is .Menu { items: some, .. } && some.len() == 1u64
+        assert a.mode is .Menu { items: some, .. } && some.len() == 2u64 && some[1u64].act is .TerminalIn
         a.cancel()
     }
+    // The trash is only opened.
+    a.take(.SideMenu { path: std.path.OsPath.new(), x: 60.0, y: 200.0 })
+    assert a.mode is .Menu { items: some, .. } && some.len() == 1u64
+    a.cancel()
     // And the one of the list is still about the list.
     a.open_menu(300.0, 200.0)
     a.act(.Like)

@@ -2,7 +2,7 @@
 namespace explorer
 
 @derive(Copy, Eq, Show)
-pub enum Act { Open, OpenTab, Preview, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, Terminal, Connect, Unmount, Trash, Restore, Erase, EraseAll, Settings, Help }
+pub enum Act { Open, OpenTab, Preview, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, NewFile, Terminal, TerminalIn, Connect, Unmount, Trash, Restore, Erase, EraseAll, Settings, Help }
 
 /// An entry of the menu. `gap` leaves a space before it.
 pub struct Item { act: Act, label: str, keys: str, on: bool, gap: bool = false }
@@ -33,6 +33,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
         let out: Vec<Item> = [
             Item { act: .Open, label: a.t.open.clone(), keys: a.t.key_enter.clone(), on: true }
             Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "", on: true }
+            Item { act: .TerminalIn, label: a.t.terminal.clone(), keys: "", on: true }
             Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
             Item { act: .Unpack, label: a.t.unpack_there.clone(), keys: "${a.t.key_ctrl} e", on: true }
             Item { act: .Reveal, label: a.t.reveal.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: a.pane.count == 1u64 }
@@ -47,7 +48,9 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
             Item { act: .Trash, label: a.t.throw.clone(), keys: a.t.key_delete.clone(), on: true, gap: true }
         ]
         if !a.all_packed() { out.retain({ it => !(it.act is .Unpack) }) }
-        if !a.all_folders() { out.retain({ it => !(it.act is .OpenTab | .Like) }) }
+        if !a.all_folders() { out.retain({ it => !(it.act is .OpenTab | .Like | .TerminalIn) }) }
+        // A terminal of its own is for one folder at a time.
+        if a.pane.count != 1u64 { out.retain({ it => !(it.act is .TerminalIn) }) }
         if !a.two() { out.retain({ it => !(it.act is .CopyOver | .MoveOver) }) }
         return out
     }
@@ -55,6 +58,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
     if !some {
         return [
             Item { act: .NewFolder, label: a.t.new_folder.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} n", on: true }
+            Item { act: .NewFile, label: a.t.new_file.clone(), keys: "", on: true }
             move paste
             Item { act: .Terminal, label: a.t.terminal.clone(), keys: "f4", on: true, gap: true }
             Item { act: .Connect, label: a.t.remote.connect.clone(), keys: "", on: true }
@@ -67,6 +71,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
     let out: Vec<Item> = [
         Item { act: .Open, label: a.t.open.clone(), keys: a.t.key_enter.clone(), on: true }
         Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: true }
+        Item { act: .TerminalIn, label: a.t.terminal.clone(), keys: "", on: true }
         Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
         Item { act: .Unpack, label: a.t.unpack_here.clone(), keys: "${a.t.key_ctrl} e", on: true }
         Item { act: .Copy, label: a.t.copy.clone(), keys: "${a.t.key_ctrl} c", on: true, gap: true }
@@ -81,7 +86,9 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
         Item { act: .Trash, label: a.t.throw.clone(), keys: a.t.key_delete.clone(), on: true, gap: true }
     ]
     if !a.all_packed() { out.retain({ it => !(it.act is .Unpack) }) }
-    if !a.all_folders() { out.retain({ it => !(it.act is .OpenTab | .Like) }) }
+    if !a.all_folders() { out.retain({ it => !(it.act is .OpenTab | .Like | .TerminalIn) }) }
+    // A terminal of its own is for one folder at a time.
+    if a.pane.count != 1u64 { out.retain({ it => !(it.act is .TerminalIn) }) }
     if !a.two() { out.retain({ it => !(it.act is .CopyOver | .MoveOver) }) }
     out
 }
@@ -129,7 +136,7 @@ pub fn App.act(mut a: App, what: Act) {
     a.focus = .List
     let bin = a.in_bin()
     // What is made here shows in the folder, not among what was found in it.
-    if what is .Paste || what is .NewFolder { a.stop_hunt(false) }
+    if what is .Paste || what is .NewFolder || what is .NewFile { a.stop_hunt(false) }
     match what {
         .Open => a.open_picked()
         .OpenTab => { if about is .Some(path) { a.open_behind(path) } else { a.open_picked_behind() } }
@@ -146,7 +153,9 @@ pub fn App.act(mut a: App, what: Act) {
         .Unpack => a.unpack_picked()
         .CopyPath => a.copy_path()
         .NewFolder => { if !bin && a.pane.trip is .None { a.start(.NewFolder { dir: a.pane.page.path.clone() }, Errand { rename: true }) } }
+        .NewFile => { if !bin && a.pane.trip is .None { a.start(.NewFile { dir: a.pane.page.path.clone() }, Errand { rename: true }) } }
         .Terminal => { if !bin { a.wants.push(.Ask { what: .Terminal { path: a.pane.page.path.clone() } }) } }
+        .TerminalIn => { if !bin { a.wants.push(.Ask { what: .Terminal { path: a.terminal_dir(about) } }) } }
         .Connect => a.start_connect()
         .Unmount => { if about is .Some(path) { a.unmount(path) } }
         .Trash => {
@@ -160,6 +169,13 @@ pub fn App.act(mut a: App, what: Act) {
         .Settings => a.open_settings()
         .Help => a.open_help()
     }
+}
+
+/// The folder the menu was about, or the one that is selected when the menu is not about one.
+priv fn App.terminal_dir(a: App, about: Option<std.path.OsPath>) -> std.path.OsPath {
+    if about is .Some(path) { return path.clone() }
+    let picked = a.pick_paths()
+    if picked.len() == 1u64 { picked[0u64].clone() } else { a.pane.page.path.clone() }
 }
 
 /// Goes into the folder or opens the files that are selected.

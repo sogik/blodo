@@ -70,6 +70,7 @@ priv fn wishes(mut a: App) -> str {
                 .Rename { dir, from, to } => "renombra ${dir.to_str_lossy()}/${shown_name(from.view_of())} a ${shown_name(to.view_of())}"
                 .RenameMany { items } => "renombra ${items.len()}"
                 .NewFolder { dir } => "crea en ${dir.to_str_lossy()}"
+                .NewFile { dir } => "hace un archivo en ${dir.to_str_lossy()}"
                 .Put { from, into, copy } => "${if copy { "copia" } else { "mueve" }} ${paths_text(from)} a ${into.to_str_lossy()}"
                 .Trash { paths } => "tira ${paths_text(paths)}"
                 .Restore { paths } => "recupera ${paths_text(paths)}"
@@ -587,12 +588,92 @@ test "the arrows move, and shift selects on the way" {
     assert a.pane.count == 4u64
 }
 
+test "the right of a row in the list is the background" {
+    let a = opened(Vec.from_fn<str>(200u64, { i => "f$i" }))
+    let room = a.list_w()
+    // The row stops at the edge, and the scroll thumb stays at the far right.
+    assert a.row_at(room - EDGE - 1.0, row_top(0u64)) == 0u64
+    assert a.row_at(room - EDGE, row_top(0u64)) == NONE
+    assert a.row_at(room - 1.0, row_top(0u64)) == NONE
+    assert a.thumb() is .Some(_)
+    // A press there is a press on the background.
+    a.pick_all()
+    a.press(room - EDGE + 6.0, row_top(1u64), .Left, 1u32, PLAIN_KEYS)
+    assert a.pane.count == 0u64 && a.pane.cursor == NONE
+    a.pick_all()
+    a.press(room - EDGE + 6.0, row_top(1u64), .Right, 1u32, PLAIN_KEYS)
+    assert a.pane.count == 0u64
+    assert a.mode is .Menu { items, .. } && items[0u64].act is .NewFolder
+    a.cancel()
+    // Dragging into the edge still takes the rows on the way.
+    a.press(100.0, row_top(1u64), .Left, 1u32, PLAIN_KEYS)
+    a.drag_to(room - 2.0, row_top(4u64))
+    assert a.pane.count == 4u64 && a.pane.cursor == 4u64
+}
+
+/// Whether the menu has an entry that does `act`.
+priv fn offers(a: App, act: Act) -> bool {
+    for it in a.menu_items() { if it.act == act { return true } }
+    false
+}
+
+test "a new file is made from the background, in the folder on screen" {
+    let a = opened(["carpeta/", "nota"])
+    a.pick_none()
+    let items = a.menu_items()
+    assert items[0u64].act is .NewFolder
+    assert items[1u64].act is .NewFile
+    assert items[1u64].label == "archivo nuevo" && items[1u64].keys == ""
+    a.act(.NewFile)
+    assert wishes(mut a) == "hace un archivo en /casa"
+    // What is selected is not a folder to make a file in.
+    a.pick_only(1u64)
+    assert !offers(a, .NewFile) && !offers(a, .NewFolder)
+    // Nor is there one in the trash.
+    a.go(std.path.OsPath.new())
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: page_of("", ["viejo"]), watch: -1 })
+    a.pick_none()
+    assert !offers(a, .NewFile)
+}
+
+test "a terminal is offered for one folder, and opens in it" {
+    let a = opened(["carpeta/", "otra/", "nota"])
+    a.pick_only(0u64)
+    let items = a.menu_items()
+    // Right after the one for a new tab.
+    assert items[1u64].act is .OpenTab
+    assert items[2u64].act is .TerminalIn && items[2u64].keys == ""
+    a.open_menu(100.0, 100.0)
+    a.act(.TerminalIn)
+    assert wishes(mut a) == "terminal /casa/carpeta"
+    // Not for a file, nor for several folders.
+    a.pick_only(2u64)
+    assert !offers(a, .TerminalIn)
+    a.pick_only(0u64)
+    a.pick_to(1u64)
+    assert a.pane.count == 2u64
+    assert !offers(a, .TerminalIn)
+    a.pick_all()
+    assert !offers(a, .TerminalIn)
+    // Nor in the trash.
+    a.go(std.path.OsPath.new())
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: page_of("", ["viejo/"]), watch: -1 })
+    a.pick_all()
+    assert !offers(a, .TerminalIn)
+    // F4 is the folder on screen, also when another one is selected.
+    let b = opened(["carpeta/", "otra/"])
+    b.pick_only(0u64)
+    b.key(.F { n: 4u8 }, PLAIN_KEYS)
+    assert wishes(mut b) == "terminal /casa"
+}
+
 test "the list scrolls to what the arrows reach" {
     let a = opened(Vec.from_fn<str>(200u64, { i => "f$i" }))
     a.key(.End, PLAIN_KEYS)
     let bottom = a.pane.scroll
-    assert bottom == (200.0 * ROW + 12.0 - a.list_h()).to_f64() || bottom > 0.0
-    assert a.row_at(100.0, a.list_h() - 14.0) == 199u64
+    // A whole row stays free under the last one.
+    assert bottom == (200.0 * ROW + ROW - a.list_h()).to_f64() || bottom > 0.0
+    assert a.row_at(100.0, a.list_h() - ROW - 14.0) == 199u64
     a.key(.Home, PLAIN_KEYS)
     assert a.pane.scroll == 0.0
     // The wheel glides there and stops exactly.

@@ -48,6 +48,7 @@ pub const SPANISH: Texts = Texts {
 
     none_found: "nada se llama así"
     none_found_how: "ni aquí ni en las subcarpetas, esc vuelve a la carpeta"
+    none_found_hidden: "no se ha buscado entre los ocultos, ctrl h los incluye"
     searching: "buscando…"
     searching_how: "{0} en las subcarpetas"
     seen: Noun { one: "nombre mirado", many: "nombres mirados" }
@@ -120,6 +121,7 @@ pub const SPANISH: Texts = Texts {
     like: "añadir a favoritos"
     unlike: "quitar de favoritos"
     new_folder: "carpeta nueva"
+    new_file: "archivo nuevo"
     terminal: "abrir una terminal aquí"
     throw: "tirar a la papelera"
     restore: "recuperar"
@@ -196,7 +198,6 @@ pub const SPANISH: Texts = Texts {
     taken: "ya hay algo con ese nombre"
     disk_full: "no queda espacio en el disco"
     read_only: "el disco es de solo lectura"
-    long_name: "el nombre es demasiado largo"
     not_empty: "la carpeta no está vacía"
     in_use: "se está usando"
     odd_name: "este disco no admite ese nombre"
@@ -212,9 +213,12 @@ pub const SPANISH: Texts = Texts {
     leads_out: "su nombre lleva fuera de la carpeta"
     no_program: "falta el programa {0}"
     bin_disk_full: "el disco está lleno del todo, vacía la papelera para hacer sitio"
-    write_name: "escribe un nombre"
-    slash_name: "el nombre no puede llevar /"
-    kept_name: "ese nombre está reservado"
+    naming: NameTexts {
+        write: "escribe un nombre"
+        slash: "el nombre no puede llevar /"
+        kept: "ese nombre está reservado"
+        long: "el nombre es demasiado largo"
+    }
 
     cannot_open: "no se pudo abrir {0}: {1}"
     cannot_start: "no se pudo abrir {0}"
@@ -222,6 +226,7 @@ pub const SPANISH: Texts = Texts {
     cannot_rename: "no se pudo cambiar el nombre: {0}"
     cannot_rename_one: "no se pudo cambiar el nombre a {0}: {1}"
     cannot_make: "no se pudo crear la carpeta: {0}"
+    cannot_make_file: "no se pudo crear el archivo: {0}"
     cannot_undo: "no se pudo deshacer: {0}"
     cannot_pack: "no se pudo comprimir: {0}"
     cannot_move: "no se pudo mover {0}: {1}"
@@ -259,6 +264,8 @@ pub const SPANISH: Texts = Texts {
     renamed_many: Noun { one: "elemento renombrado", many: "elementos renombrados" }
     folder_made: "carpeta creada"
     folder_name: "carpeta nueva"
+    file_made: "archivo creado"
+    file_name: "archivo nuevo"
     item_copied: Noun { one: "elemento copiado", many: "elementos copiados" }
     item_moved: Noun { one: "elemento movido", many: "elementos movidos" }
     was_here: "ya estaba aquí"
@@ -278,6 +285,7 @@ pub const SPANISH: Texts = Texts {
         done_and: "deshecho: {0}"
         copy_left: "{0} ya no es la copia, así que se queda"
         copies_left: "{0} ya no son las copias, así que se quedan"
+        file_left: "{0} ha cambiado desde entonces, así que se queda"
     }
     remote: RemoteTexts {
         connect: "conectar a servidor…"

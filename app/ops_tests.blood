@@ -88,6 +88,36 @@ test "a new folder finds a free name, and undo removes it only while it is empty
     }
 }
 
+test "a new file finds a free name, and undo only takes it while it is untouched" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let own = at(root, "papelera")
+        let p = Progress {}
+        let dir = std.path.OsPath.from_str(root)
+        let a = perform(.NewFile { dir: dir.clone() }, own, SPANISH, p)
+        assert !a.bad && a.text == "archivo creado"
+        assert list_text(root) == "archivo nuevo"
+        // The first one is written to, so it is a file of the user's from now on.
+        std.sys.Fs.write("$root/archivo nuevo", b"uno")?
+        let b = perform(.NewFile { dir: dir.clone() }, own, SPANISH, p)
+        assert list_text(root) == "archivo nuevo | archivo nuevo (2)"
+        assert std.sys.Fs.read_text("$root/archivo nuevo")? == "uno"
+        // One nobody touched goes to the trash.
+        assert perform(.Undo { what: b.undo.clone() }, own, SPANISH, p).text == "deshecho: archivo nuevo (2) está en la papelera"
+        assert list_text(root) == "papelera | archivo nuevo"
+        assert list_text("$root/papelera/files") == "archivo nuevo (2)"
+        // The one that was written to stays, with what is in it.
+        let back = perform(.Undo { what: a.undo.clone() }, own, SPANISH, p)
+        assert back.bad && back.text == "archivo nuevo ha cambiado desde entonces, así que se queda"
+        assert std.sys.Fs.read_text("$root/archivo nuevo")? == "uno"
+        // A folder that is not there says why.
+        let gone = perform(.NewFile { dir: at(root, "nada") }, own, SPANISH, p)
+        assert gone.bad && gone.text == "no se pudo crear el archivo: ya no existe"
+    }
+}
+
 test "copying keeps contents, permissions, dates and links" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?

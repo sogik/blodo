@@ -48,6 +48,7 @@ pub const CATALAN: Texts = Texts {
 
     none_found: "res no es diu així"
     none_found_how: "ni aquí ni a les subcarpetes, esc torna a la carpeta"
+    none_found_hidden: "no s’ha cercat entre els ocults, ctrl h els inclou"
     searching: "cercant…"
     searching_how: "{0} a les subcarpetes"
     seen: Noun { one: "nom mirat", many: "noms mirats" }
@@ -120,6 +121,7 @@ pub const CATALAN: Texts = Texts {
     like: "afegeix als preferits"
     unlike: "treu dels preferits"
     new_folder: "carpeta nova"
+    new_file: "fitxer nou"
     terminal: "obre un terminal aquí"
     throw: "llença a la paperera"
     restore: "recupera"
@@ -196,7 +198,6 @@ pub const CATALAN: Texts = Texts {
     taken: "ja hi ha alguna cosa amb aquest nom"
     disk_full: "no queda espai al disc"
     read_only: "el disc és de només lectura"
-    long_name: "el nom és massa llarg"
     not_empty: "la carpeta no és buida"
     in_use: "s’està fent servir"
     odd_name: "aquest disc no admet aquest nom"
@@ -212,9 +213,12 @@ pub const CATALAN: Texts = Texts {
     leads_out: "el seu nom surt de la carpeta"
     no_program: "falta el programa {0}"
     bin_disk_full: "el disc és ple del tot, buida la paperera per fer lloc"
-    write_name: "escriu un nom"
-    slash_name: "el nom no pot portar /"
-    kept_name: "aquest nom està reservat"
+    naming: NameTexts {
+        write: "escriu un nom"
+        slash: "el nom no pot portar /"
+        kept: "aquest nom està reservat"
+        long: "el nom és massa llarg"
+    }
 
     cannot_open: "no s’ha pogut obrir {0}: {1}"
     cannot_start: "no s’ha pogut obrir {0}"
@@ -222,6 +226,7 @@ pub const CATALAN: Texts = Texts {
     cannot_rename: "no s’ha pogut canviar el nom: {0}"
     cannot_rename_one: "no s’ha pogut canviar el nom a {0}: {1}"
     cannot_make: "no s’ha pogut crear la carpeta: {0}"
+    cannot_make_file: "no s’ha pogut crear el fitxer: {0}"
     cannot_undo: "no s’ha pogut desfer: {0}"
     cannot_pack: "no s’ha pogut comprimir: {0}"
     cannot_move: "no s’ha pogut moure {0}: {1}"
@@ -259,6 +264,8 @@ pub const CATALAN: Texts = Texts {
     renamed_many: Noun { one: "element reanomenat", many: "elements reanomenats" }
     folder_made: "carpeta creada"
     folder_name: "carpeta nova"
+    file_made: "fitxer creat"
+    file_name: "fitxer nou"
     item_copied: Noun { one: "element copiat", many: "elements copiats" }
     item_moved: Noun { one: "element mogut", many: "elements moguts" }
     was_here: "ja era aquí"
@@ -278,6 +285,7 @@ pub const CATALAN: Texts = Texts {
         done_and: "desfet: {0}"
         copy_left: "{0} ja no és la còpia, així que es queda"
         copies_left: "{0} ja no són les còpies, així que es queden"
+        file_left: "{0} ha canviat des de llavors, així que es queda"
     }
     remote: RemoteTexts {
         connect: "connecta a un servidor…"

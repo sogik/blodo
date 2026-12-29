@@ -317,3 +317,35 @@ test "a menu opened on very many things still acts on them, and at once" {
     a.act(.Copy)
     assert a.clip.len() == 30_000u64
 }
+
+test "a terminal from a search result opens where the result is" {
+    let a = hunting()
+    let _ = found_now(mut a, ["docs/nota/"], true)
+    a.pick_only(0u64)
+    assert offers(a, .TerminalIn)
+    a.open_menu(100.0, 100.0)
+    a.act(.TerminalIn)
+    assert wishes(mut a) == "terminal /casa/docs/nota"
+}
+
+test "a search that found nothing says that hidden files were left out" {
+    let a = hunting()
+    assert !a.settings.hidden
+    assert a.none_found_how() == "no se ha buscado entre los ocultos, ctrl h los incluye"
+    a.choose(.Hidden, 1u64)
+    assert a.none_found_how() == "ni aquí ni en las subcarpetas, esc vuelve a la carpeta"
+}
+
+test "ctrl h during a search searches again, hidden files included" {
+    let a = hunting()
+    assert a.pane.hunt.on && !a.settings.hidden
+    a.wants.clear()
+    a.key(.Char { ch: 104u32 }, ui.Mods { cmd: true })
+    assert a.settings.hidden && a.pane.hunt.on
+    let asked = false
+    for w in a.wants {
+        if w is .Seek { seek } { assert seek.hidden && seek.query == "nota" && seek.root == path("/casa"); asked = true }
+    }
+    assert asked
+    assert wishes(mut a) == "ajusta hidden = yes, busca 'nota' en /casa"
+}

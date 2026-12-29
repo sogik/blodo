@@ -48,6 +48,7 @@ pub const ITALIAN: Texts = Texts {
 
     none_found: "niente si chiama così"
     none_found_how: "né qui né nelle sottocartelle, esc torna alla cartella"
+    none_found_hidden: "i file nascosti non sono stati cercati, ctrl h li include"
     searching: "ricerca…"
     searching_how: "{0} nelle sottocartelle"
     seen: Noun { one: "nome esaminato", many: "nomi esaminati" }
@@ -120,6 +121,7 @@ pub const ITALIAN: Texts = Texts {
     like: "aggiungi ai preferiti"
     unlike: "togli dai preferiti"
     new_folder: "nuova cartella"
+    new_file: "nuovo file"
     terminal: "apri un terminale qui"
     throw: "sposta nel cestino"
     restore: "ripristina"
@@ -196,7 +198,6 @@ pub const ITALIAN: Texts = Texts {
     taken: "c’è già qualcosa con questo nome"
     disk_full: "sul disco non c’è più spazio"
     read_only: "il disco è in sola lettura"
-    long_name: "il nome è troppo lungo"
     not_empty: "la cartella non è vuota"
     in_use: "è in uso"
     odd_name: "questo disco non accetta quel nome"
@@ -212,9 +213,12 @@ pub const ITALIAN: Texts = Texts {
     leads_out: "il suo nome esce dalla cartella"
     no_program: "manca il programma {0}"
     bin_disk_full: "il disco è pieno, svuota il cestino per fare spazio"
-    write_name: "scrivi un nome"
-    slash_name: "un nome non può avere /"
-    kept_name: "quel nome è riservato"
+    naming: NameTexts {
+        write: "scrivi un nome"
+        slash: "un nome non può avere /"
+        kept: "quel nome è riservato"
+        long: "il nome è troppo lungo"
+    }
 
     cannot_open: "impossibile aprire {0}: {1}"
     cannot_start: "impossibile aprire {0}"
@@ -222,6 +226,7 @@ pub const ITALIAN: Texts = Texts {
     cannot_rename: "impossibile rinominare: {0}"
     cannot_rename_one: "impossibile rinominare {0}: {1}"
     cannot_make: "impossibile creare la cartella: {0}"
+    cannot_make_file: "impossibile creare il file: {0}"
     cannot_undo: "impossibile annullare: {0}"
     cannot_pack: "impossibile comprimere: {0}"
     cannot_move: "impossibile spostare {0}: {1}"
@@ -259,6 +264,8 @@ pub const ITALIAN: Texts = Texts {
     renamed_many: Noun { one: "elemento rinominato", many: "elementi rinominati" }
     folder_made: "cartella creata"
     folder_name: "nuova cartella"
+    file_made: "file creato"
+    file_name: "nuovo file"
     item_copied: Noun { one: "elemento copiato", many: "elementi copiati" }
     item_moved: Noun { one: "elemento spostato", many: "elementi spostati" }
     was_here: "era già qui"
@@ -278,6 +285,7 @@ pub const ITALIAN: Texts = Texts {
         done_and: "annullato: {0}"
         copy_left: "{0} non è più la copia, quindi resta com’è"
         copies_left: "{0} non sono più le copie, quindi restano come sono"
+        file_left: "{0} è cambiato nel frattempo, quindi resta"
     }
     remote: RemoteTexts {
         connect: "connetti a un server…"

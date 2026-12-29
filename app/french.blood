@@ -48,6 +48,7 @@ pub const FRENCH: Texts = Texts {
 
     none_found: "rien ne porte ce nom"
     none_found_how: "ni ici ni dans les sous-dossiers, esc revient au dossier"
+    none_found_hidden: "les fichiers cachés n’ont pas été cherchés, ctrl h les inclut"
     searching: "recherche…"
     searching_how: "{0} dans les sous-dossiers"
     seen: Noun { one: "nom examiné", many: "noms examinés" }
@@ -120,6 +121,7 @@ pub const FRENCH: Texts = Texts {
     like: "ajouter aux favoris"
     unlike: "retirer des favoris"
     new_folder: "nouveau dossier"
+    new_file: "nouveau fichier"
     terminal: "ouvrir un terminal ici"
     throw: "mettre à la corbeille"
     restore: "restaurer"
@@ -196,7 +198,6 @@ pub const FRENCH: Texts = Texts {
     taken: "quelque chose porte déjà ce nom"
     disk_full: "il ne reste plus d’espace sur le disque"
     read_only: "le disque est en lecture seule"
-    long_name: "le nom est trop long"
     not_empty: "le dossier n’est pas vide"
     in_use: "il est en cours d’utilisation"
     odd_name: "ce disque refuse ce nom"
@@ -212,9 +213,12 @@ pub const FRENCH: Texts = Texts {
     leads_out: "son nom sort du dossier"
     no_program: "il manque le programme {0}"
     bin_disk_full: "le disque est plein, vide la corbeille pour faire de la place"
-    write_name: "tape un nom"
-    slash_name: "un nom ne peut pas contenir /"
-    kept_name: "ce nom est réservé"
+    naming: NameTexts {
+        write: "tape un nom"
+        slash: "un nom ne peut pas contenir /"
+        kept: "ce nom est réservé"
+        long: "le nom est trop long"
+    }
 
     cannot_open: "impossible d’ouvrir {0}\u{A0}: {1}"
     cannot_start: "impossible d’ouvrir {0}"
@@ -222,6 +226,7 @@ pub const FRENCH: Texts = Texts {
     cannot_rename: "impossible de le renommer\u{A0}: {0}"
     cannot_rename_one: "impossible de renommer {0}\u{A0}: {1}"
     cannot_make: "impossible de créer le dossier\u{A0}: {0}"
+    cannot_make_file: "impossible de créer le fichier\u{A0}: {0}"
     cannot_undo: "impossible d’annuler\u{A0}: {0}"
     cannot_pack: "impossible de compresser\u{A0}: {0}"
     cannot_move: "impossible de déplacer {0}\u{A0}: {1}"
@@ -259,6 +264,8 @@ pub const FRENCH: Texts = Texts {
     renamed_many: Noun { one: "élément renommé", many: "éléments renommés" }
     folder_made: "dossier créé"
     folder_name: "nouveau dossier"
+    file_made: "fichier créé"
+    file_name: "nouveau fichier"
     item_copied: Noun { one: "élément copié", many: "éléments copiés" }
     item_moved: Noun { one: "élément déplacé", many: "éléments déplacés" }
     was_here: "il était déjà là"
@@ -278,6 +285,7 @@ pub const FRENCH: Texts = Texts {
         done_and: "annulé\u{A0}: {0}"
         copy_left: "{0} n’est plus la copie, il est donc laissé tel quel"
         copies_left: "{0} ne sont plus les copies, ils sont donc laissés tels quels"
+        file_left: "{0} a changé depuis, il reste donc en place"
     }
     remote: RemoteTexts {
         connect: "connexion à un serveur…"

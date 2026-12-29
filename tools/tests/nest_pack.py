@@ -25,7 +25,7 @@ try:
     check("todo.tar.zst con el teclado", here() == ["fotos", "nota.txt", "todo.tar.zst"], here()); shot(f"{OUT}/pack-2.png")
     # With the mouse: the menu of the first one, compress, a format, the button.
     p.click(*row(0)); p.click(*row(0), code=0x111); time.sleep(0.2); shot(f"{OUT}/pack-3.png")
-    p.click(row(0)[0] + 60, row(0)[1] + 7 + 90 + 9 + 90 + 9 + 30 + 15); time.sleep(0.25); shot(f"{OUT}/pack-4.png")
+    p.click(row(0)[0] + 60, row(0)[1] + 7 + 120 + 9 + 90 + 9 + 30 + 15); time.sleep(0.25); shot(f"{OUT}/pack-4.png")
     p.click(*card(24 + 51 + 8 + 87 + 8 + 30, 120)); time.sleep(0.15); shot(f"{OUT}/pack-5.png")
     p.click(*card(200, 20)); time.sleep(0.1); p.write("x"); time.sleep(0.1)      # a click on the card leaves the keyboard in the field
     p.click(*card(CARD_W - 80, CRATE_H - 36)); time.sleep(0.5); shot(f"{OUT}/pack-6.png")

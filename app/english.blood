@@ -48,6 +48,7 @@ pub const ENGLISH: Texts = Texts {
 
     none_found: "nothing has that name"
     none_found_how: "neither here nor in the subfolders, esc goes back to the folder"
+    none_found_hidden: "hidden files were not searched, ctrl h includes them"
     searching: "searching…"
     searching_how: "{0} in the subfolders"
     seen: Noun { one: "name checked", many: "names checked" }
@@ -120,6 +121,7 @@ pub const ENGLISH: Texts = Texts {
     like: "add to favorites"
     unlike: "remove from favorites"
     new_folder: "new folder"
+    new_file: "new file"
     terminal: "open a terminal here"
     throw: "move to the trash"
     restore: "restore"
@@ -196,7 +198,6 @@ pub const ENGLISH: Texts = Texts {
     taken: "something already has that name"
     disk_full: "there is no space left on the disk"
     read_only: "the disk is read-only"
-    long_name: "the name is too long"
     not_empty: "the folder is not empty"
     in_use: "it is being used"
     odd_name: "this disk does not allow that name"
@@ -212,9 +213,12 @@ pub const ENGLISH: Texts = Texts {
     leads_out: "its name leads out of the folder"
     no_program: "the program {0} is missing"
     bin_disk_full: "the disk is completely full, empty the trash to make room"
-    write_name: "type a name"
-    slash_name: "a name cannot have /"
-    kept_name: "that name is reserved"
+    naming: NameTexts {
+        write: "type a name"
+        slash: "a name cannot have /"
+        kept: "that name is reserved"
+        long: "the name is too long"
+    }
 
     cannot_open: "could not open {0}: {1}"
     cannot_start: "could not open {0}"
@@ -222,6 +226,7 @@ pub const ENGLISH: Texts = Texts {
     cannot_rename: "could not rename it: {0}"
     cannot_rename_one: "could not rename {0}: {1}"
     cannot_make: "could not make the folder: {0}"
+    cannot_make_file: "could not make the file: {0}"
     cannot_undo: "could not undo it: {0}"
     cannot_pack: "could not compress it: {0}"
     cannot_move: "could not move {0}: {1}"
@@ -259,6 +264,8 @@ pub const ENGLISH: Texts = Texts {
     renamed_many: Noun { one: "item renamed", many: "items renamed" }
     folder_made: "folder made"
     folder_name: "new folder"
+    file_made: "file made"
+    file_name: "new file"
     item_copied: Noun { one: "item copied", many: "items copied" }
     item_moved: Noun { one: "item moved", many: "items moved" }
     was_here: "it was already here"
@@ -278,6 +285,7 @@ pub const ENGLISH: Texts = Texts {
         done_and: "undone: {0}"
         copy_left: "{0} is not the copy any more, so it is left alone"
         copies_left: "{0} are not the copies any more, so they are left alone"
+        file_left: "{0} has changed since, so it is left alone"
     }
     remote: RemoteTexts {
         connect: "connect to server…"

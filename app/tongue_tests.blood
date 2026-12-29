@@ -74,7 +74,7 @@ test "what the cards say fits in them, with a name of any length" {
     let long = "an-uncommonly-long-name-for-a-file-that-somebody-kept.tar.gz"
     for s in TONGUES {
         let t = s.tongue.texts()
-        let lines = [t.erase_warn.clone(), t.pack_again.clone(), t.zip_how.clone(), t.zst_how.clone(), t.gz_how.clone(), t.xz_how.clone(), t.tar_how.clone(), t.write_name.clone(), t.slash_name.clone(), t.kept_name.clone(), t.long_name.clone()]
+        let lines = [t.erase_warn.clone(), t.pack_again.clone(), t.zip_how.clone(), t.zst_how.clone(), t.gz_how.clone(), t.xz_how.clone(), t.tar_how.clone(), t.naming.write.clone(), t.naming.slash.clone(), t.naming.kept.clone(), t.naming.long.clone()]
         for text in lines { assert letters(text).to_f32() * ADVANCE_SMALL <= room }
         for text in [t.erase_ask.clone(), t.pack_what.clone(), t.auth.title.clone(), t.auth.verify.clone()] {
             let title = title_with(text, long, room)

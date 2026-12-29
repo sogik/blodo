@@ -285,6 +285,7 @@ fn App.like(mut a: App, paths: Vec<std.path.OsPath>) {
 /// The menu of a folder of the side bar, at `x`, `y` of the window. Without a path it is the trash.
 pub fn App.side_menu(mut a: App, path: std.path.OsPath, x: f32, y: f32) {
     let out: Vec<Item> = [Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "", on: true }]
+    if !path.is_empty() { out.push(Item { act: .TerminalIn, label: a.t.terminal.clone(), keys: "", on: true }) }
     if a.all_favourites([path.clone()]) { out.push(Item { act: .Like, label: a.t.unlike.clone(), keys: "", on: true }) }
     if a.gvfs_drive(path) is .Some(_) {
         out.push(Item { act: .Unmount, label: a.t.remote.unmount.clone(), keys: "", on: !a.is_unmounting(path), gap: true })

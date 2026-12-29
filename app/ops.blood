@@ -11,6 +11,7 @@ pub enum Job {
     Rename { dir: std.path.OsPath, from: std.bytes.Bytes, to: std.bytes.Bytes }
     RenameMany { items: Vec<RenameOne> }
     NewFolder { dir: std.path.OsPath }
+    NewFile { dir: std.path.OsPath }
     Put { from: Vec<std.path.OsPath>, into: std.path.OsPath, copy: bool }
     Trash { paths: Vec<std.path.OsPath> }
     /// Entries of a trash go back to where they were.
@@ -34,6 +35,8 @@ pub enum Undo {
     Rename { items: Vec<RenameOne> }
     /// A new folder is removed, if it is still empty.
     NewFolder { path: std.path.OsPath }
+    /// A new file goes to the trash, unless it is no longer what was made.
+    NewFile { made: Copied }
     /// The copies go to the trash, if they are still what the copy made.
     Copy { made: Vec<Copied> }
     Trash { items: Vec<Trashed> }
@@ -44,6 +47,7 @@ pub fn Undo.len(u: Undo) -> u64 {
     match u {
         .Nothing => 0u64
         .NewFolder { .. } => 1u64
+        .NewFile { .. } => 1u64
         .Move { pairs } => pairs.len()
         .Rename { items } => items.len()
         .Copy { made } => made.len()
@@ -123,6 +127,7 @@ pub fn perform(job: Job, trash: std.path.OsPath, t: Texts, p: Progress) -> Outco
         .Rename { dir, from, to } => rename(dir, from.view_of(), to.view_of(), t)
         .RenameMany { items } => rename_many(items, t)
         .NewFolder { dir } => new_folder(dir, t)
+        .NewFile { dir } => new_file(dir, t)
         .Put { from, into, copy } => if tops(from) is .Some(few) { put(few, into, copy, t, p) } else { put(from, into, copy, t, p) }
         .Trash { paths } => if tops(paths) is .Some(few) { throw_away(few, trash, t, p) } else { throw_away(paths, trash, t, p) }
         .Restore { paths } => restore(paths, t, p)
@@ -177,7 +182,7 @@ pub fn Texts.reason(t: Texts, code: i32) -> str {
     if code == std.os.EEXIST { return t.taken.clone() }
     if code == std.os.ENOSPC { return t.disk_full.clone() }
     if code == std.os.EROFS { return t.read_only.clone() }
-    if code == std.os.ENAMETOOLONG { return t.long_name.clone() }
+    if code == std.os.ENAMETOOLONG { return t.naming.long.clone() }
     if code == std.os.ENOTEMPTY { return t.not_empty.clone() }
     if code == std.os.EBUSY { return t.in_use.clone() }
     if code == std.os.EINVAL { return t.odd_name.clone() }
@@ -207,10 +212,10 @@ priv fn parent_of(path: std.path.OsPath) -> std.path.OsPath { std.path.OsPath.fr
 
 /// Whether `name` can be the name of one entry.
 pub fn Texts.name_problem(t: Texts, name: [u8]) -> Option<str> {
-    if name.len == 0u64 { return .Some(t.write_name.clone()) }
-    if name.len > 255u64 { return .Some(t.long_name.clone()) }
-    if std.bytes.find_byte(name, 0u64, name.len, '/') < name.len { return .Some(t.slash_name.clone()) }
-    if std.bytes.eq(name, ".") || std.bytes.eq(name, "..") { return .Some(t.kept_name.clone()) }
+    if name.len == 0u64 { return .Some(t.naming.write.clone()) }
+    if name.len > 255u64 { return .Some(t.naming.long.clone()) }
+    if std.bytes.find_byte(name, 0u64, name.len, '/') < name.len { return .Some(t.naming.slash.clone()) }
+    if std.bytes.eq(name, ".") || std.bytes.eq(name, "..") { return .Some(t.naming.kept.clone()) }
     .None
 }
 
@@ -401,6 +406,25 @@ priv fn new_folder(dir: std.path.OsPath, t: Texts) -> Outcome needs { Sys } {
         return Outcome { text: t.folder_made.clone(), undo: .NewFolder { path: move path }, dir: dir.clone(), names: [move name] }
     }
     bad(fill(t.cannot_make, [t.too_many_named.clone()]))
+}
+
+/// The same for a file: an empty one, under a name nobody has.
+priv fn new_file(dir: std.path.OsPath, t: Texts) -> Outcome needs { Sys, std.os.Libc } {
+    let door = try { std.os.DirFd.open_dir_bytes(dir.view_of())? } catch { e => return bad(fill(t.cannot_make_file, [t.reason(e.code)])) }
+    defer std.os.DirFd.close_quiet(move door)
+    for n in 1u64..10_000u64 {
+        let name = numbered(t.file_name, n, true)
+        let path = dir.join(name.view_of())
+        let code = try {
+            let made = door.open_at_bytes(name.view_of(), std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC, 0o666u32)?
+            std.os.close_quiet(move made)
+            0
+        } catch { e => e.code }
+        if code == std.os.EEXIST { continue }
+        if code != 0 { return bad(fill(t.cannot_make_file, [t.reason(code)])) }
+        return Outcome { text: t.file_made.clone(), undo: .NewFile { made: copied_at(path.clone()) }, dir: dir.clone(), names: [move name] }
+    }
+    bad(fill(t.cannot_make_file, [t.too_many_named.clone()]))
 }
 
 /// `name` itself for the first try, then "foto (2).jpg", "foto (3).jpg". A copy of "foto (2).jpg"
@@ -2090,6 +2114,13 @@ priv fn take_back(what: Undo, own: std.path.OsPath, t: Texts, p: Progress) -> Ou
             let code = try { let _ = Sys.rmdir(c_path(path.view_of()).view_of())?; 0 } catch { e => e.code }
             if code != 0 { return bad(fill(t.cannot_undo, [t.reason(code)])) }
             Outcome { text: t.undoing.done.clone() }
+        }
+        .NewFile { made } => {
+            let name = shown_name(leaf(made.path))
+            if look(made.path.view_of(), false) is .Some(st) && !made.holds(st) { return bad(fill(t.undoing.file_left, [name])) }
+            let o = throw_away([made.path.clone()], own, t, p)
+            if o.bad { return o }
+            Outcome { text: fill(t.undoing.done_and, [o.text.clone()]) }
         }
         .Copy { made } => undo_copies(made, own, t, p)
         .Trash { items } => {

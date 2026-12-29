@@ -444,8 +444,11 @@ priv fn columns(w: f32) -> Columns {
     Columns { name: 48.0, name_w: std.num.max(end - 48.0, 40.0), size, size_w, time, time_w }
 }
 
+/// Where the columns of the list go, in either view.
+priv fn App.cols_w(a: App) -> f32 { if a.settings.grid { a.list_w() } else { a.list_w() - EDGE } }
+
 priv fn heads(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
-    let c = columns(a.list_w())
+    let c = columns(a.cols_w())
     let hot = v.style(ui.Style { hover_color: .Some(look.text) })
     v.row("heads", ui.Box { h: .Fixed { pt: HEAD } }) { mut v =>
         block(mut v, 0.0, HEAD - 1.0, a.size.w, 1.0, look.line)
@@ -510,7 +513,7 @@ priv fn list(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
 }
 
 priv fn rows(a: App, p: Pane, writing: u64, look: Look, w: f32, mut v: ui.View<Msg>) {
-    let c = columns(w)
+    let c = columns(w - EDGE)
     let (first, last) = a.sight_of(p)
     let room = (c.name_w / ADVANCE).to_u64()
     let words = Words.of(p.query.value)
@@ -523,7 +526,7 @@ priv fn rows(a: App, p: Pane, writing: u64, look: Look, w: f32, mut v: ui.View<M
         let y = a.plan().at(r, p.scroll).y
         let on = p.picked[e]
         let faint = p.faded[e] || (m.flags & IS_HIDDEN) != 0u8
-        if on { block(mut v, 0.0, y, w, ROW, look.wash) } else if r == p.over { block(mut v, 0.0, y, w, ROW, look.hover) }
+        if on { block(mut v, 0.0, y, w - EDGE, ROW, look.wash) } else if r == p.over { block(mut v, 0.0, y, w - EDGE, ROW, look.hover) }
 
         say(mut v, file_icon(raw, m.flags), 14.0, y + 4.0, 22.0, 22.0, look.tint(m.flags, on, faint), font_icon(22.0))
 
@@ -594,13 +597,19 @@ pub fn match_in(text: str, words: Words, k: u64) -> Option<Hit> {
     .None
 }
 
+/// What a search that found nothing says: that it left out the hidden files, unless they were
+/// searched too.
+pub fn App.none_found_how(a: App) -> str {
+    if a.settings.hidden { a.t.none_found_how.clone() } else { a.t.none_found_hidden.clone() }
+}
+
 /// An empty list says why, and what to do about it.
 priv fn nothing(a: App, p: Pane, look: Look, w: f32, h: f32, mut v: ui.View<Msg>) {
     if !p.opened || (p.waiting && p.page.list.len() == 0u64 && !p.in_bin()) { return }
     let hidden = p.page.list.len()
     let query = p.query.value
     if p.hunt.on {
-        let how = if p.hunt.done { a.t.none_found_how.clone() } else { fill(a.t.searching_how, [a.t.count_of(p.hunt.seen, a.t.seen)]) }
+        let how = if p.hunt.done { a.none_found_how() } else { fill(a.t.searching_how, [a.t.count_of(p.hunt.seen, a.t.seen)]) }
         void(look, if p.hunt.done { a.t.none_found } else { a.t.searching }, how, w, h, mut v)
         return
     }

@@ -48,6 +48,7 @@ pub const GERMAN: Texts = Texts {
 
     none_found: "nichts heißt so"
     none_found_how: "weder hier noch in den Unterordnern, esc geht zurück zum Ordner"
+    none_found_hidden: "versteckte Dateien wurden nicht durchsucht, strg h schließt sie ein"
     searching: "Suche läuft…"
     searching_how: "{0} in den Unterordnern"
     seen: Noun { one: "Name geprüft", many: "Namen geprüft" }
@@ -120,6 +121,7 @@ pub const GERMAN: Texts = Texts {
     like: "als Favorit merken"
     unlike: "Favorit entfernen"
     new_folder: "neuer Ordner"
+    new_file: "neue Datei"
     terminal: "Terminal hier öffnen"
     throw: "in den Papierkorb"
     restore: "wiederherstellen"
@@ -196,7 +198,6 @@ pub const GERMAN: Texts = Texts {
     taken: "etwas heißt schon so"
     disk_full: "auf dem Datenträger ist kein Platz mehr"
     read_only: "der Datenträger ist schreibgeschützt"
-    long_name: "der Name ist zu lang"
     not_empty: "der Ordner ist nicht leer"
     in_use: "es wird gerade benutzt"
     odd_name: "dieser Datenträger erlaubt diesen Namen nicht"
@@ -212,9 +213,12 @@ pub const GERMAN: Texts = Texts {
     leads_out: "sein Name führt aus dem Ordner hinaus"
     no_program: "das Programm {0} fehlt"
     bin_disk_full: "der Datenträger ist ganz voll, leere den Papierkorb, um Platz zu schaffen"
-    write_name: "gib einen Namen ein"
-    slash_name: "ein Name darf kein / enthalten"
-    kept_name: "dieser Name ist reserviert"
+    naming: NameTexts {
+        write: "gib einen Namen ein"
+        slash: "ein Name darf kein / enthalten"
+        kept: "dieser Name ist reserviert"
+        long: "der Name ist zu lang"
+    }
 
     cannot_open: "{0} konnte nicht geöffnet werden: {1}"
     cannot_start: "{0} konnte nicht geöffnet werden"
@@ -222,6 +226,7 @@ pub const GERMAN: Texts = Texts {
     cannot_rename: "konnte nicht umbenannt werden: {0}"
     cannot_rename_one: "{0} konnte nicht umbenannt werden: {1}"
     cannot_make: "der Ordner konnte nicht angelegt werden: {0}"
+    cannot_make_file: "die Datei konnte nicht angelegt werden: {0}"
     cannot_undo: "konnte nicht rückgängig gemacht werden: {0}"
     cannot_pack: "konnte nicht gepackt werden: {0}"
     cannot_move: "{0} konnte nicht verschoben werden: {1}"
@@ -259,6 +264,8 @@ pub const GERMAN: Texts = Texts {
     renamed_many: Noun { one: "Element umbenannt", many: "Elemente umbenannt" }
     folder_made: "Ordner angelegt"
     folder_name: "neuer Ordner"
+    file_made: "Datei angelegt"
+    file_name: "neue Datei"
     item_copied: Noun { one: "Element kopiert", many: "Elemente kopiert" }
     item_moved: Noun { one: "Element verschoben", many: "Elemente verschoben" }
     was_here: "es war schon hier"
@@ -278,6 +285,7 @@ pub const GERMAN: Texts = Texts {
         done_and: "rückgängig gemacht: {0}"
         copy_left: "{0} ist nicht mehr die Kopie, also bleibt es"
         copies_left: "{0} sind nicht mehr die Kopien, also bleiben sie"
+        file_left: "{0} wurde seitdem geändert und bleibt deshalb"
     }
     remote: RemoteTexts {
         connect: "mit Server verbinden…"

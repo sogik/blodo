@@ -39,7 +39,7 @@ try:
     click(SIDE + 60, row(1)); key(D, CTRL); check("ctrl d la guarda", eventually(lambda: kept() == [f"file://{W}/b%20dos%20%C3%B1%20%25"]), kept()); one = side("1"); check("y se ve", one.tobytes() != none.tobytes())
     click(60, own(0)); check("pulsarla la abre", eventually(lambda: shown("fav.log")[-1] == W + "/b dos ñ %"), shown("fav.log")); key(LEFT)
     # The right button and the keyboard, and the list keeps the focus after it.
-    click(60, own(0), code=0x111); key(DOWN); key(DOWN); key(ENTER); check("se quita desde su menú", eventually(lambda: kept() == []), kept())
+    click(60, own(0), code=0x111); key(DOWN); key(DOWN); key(DOWN); key(ENTER); check("se quita desde su menú", eventually(lambda: kept() == []), kept())
     p.move(X0 + 700, Y0 + 600); time.sleep(0.2); check("y desaparece", side("2").tobytes() == none.tobytes())
     key(DOWN); key(ENTER); check("el teclado sigue en la lista", eventually(lambda: shown("fav.log")[-1] != W), shown("fav.log")); key(LEFT)
     # Two windows that know nothing of each other.

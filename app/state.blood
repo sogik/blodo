@@ -364,10 +364,12 @@ pub fn Pane.in_bin(p: Pane) -> bool { p.page.path.is_empty() }
 
 fn App.furthest(a: App) -> f64 { a.furthest_in(a.pane) }
 
-/// How far down the list of a pane goes.
+/// How far down the list of a pane goes. In the list a whole row is left free under the last one,
+/// so that the background can be reached there.
 fn App.furthest_in(a: App, of: Pane) -> f64 {
     let p = a.plan()
-    std.num.max(p.top.to_f64() + p.lines(of.rows.len()).to_f64() * p.h.to_f64() + 12.0 - a.list_h().to_f64(), 0.0)
+    let spare = if a.settings.grid { 12.0 } else { ROW }
+    std.num.max(p.top.to_f64() + p.lines(of.rows.len()).to_f64() * p.h.to_f64() + spare.to_f64() - a.list_h().to_f64(), 0.0)
 }
 
 /// The entry shown in `row`, or `NONE`.

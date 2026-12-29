@@ -48,6 +48,7 @@ pub const CHINESE: Texts = Texts {
 
     none_found: "没有叫这个名字的"
     none_found_how: "这里和子文件夹里都没有，esc 返回文件夹"
+    none_found_hidden: "未搜索隐藏文件，ctrl h 可将其包含在内"
     searching: "正在搜索…"
     searching_how: "子文件夹中，{0}"
     seen: Noun { one: "个名称已检查", many: "个名称已检查" }
@@ -120,6 +121,7 @@ pub const CHINESE: Texts = Texts {
     like: "添加到收藏"
     unlike: "从收藏中移除"
     new_folder: "新建文件夹"
+    new_file: "新建文件"
     terminal: "在此打开终端"
     throw: "移到回收站"
     restore: "还原"
@@ -196,7 +198,6 @@ pub const CHINESE: Texts = Texts {
     taken: "已有同名的项"
     disk_full: "磁盘空间不足"
     read_only: "磁盘是只读的"
-    long_name: "名称太长"
     not_empty: "文件夹不是空的"
     in_use: "正在使用中"
     odd_name: "此磁盘不允许这个名称"
@@ -212,9 +213,12 @@ pub const CHINESE: Texts = Texts {
     leads_out: "名称指向文件夹之外"
     no_program: "缺少程序 {0}"
     bin_disk_full: "磁盘已完全占满，请清空回收站以腾出空间"
-    write_name: "请输入名称"
-    slash_name: "名称中不能有 /"
-    kept_name: "该名称是保留名称"
+    naming: NameTexts {
+        write: "请输入名称"
+        slash: "名称中不能有 /"
+        kept: "该名称是保留名称"
+        long: "名称太长"
+    }
 
     cannot_open: "无法打开{0}：{1}"
     cannot_start: "无法打开{0}"
@@ -222,6 +226,7 @@ pub const CHINESE: Texts = Texts {
     cannot_rename: "无法重命名：{0}"
     cannot_rename_one: "无法重命名{0}：{1}"
     cannot_make: "无法新建文件夹：{0}"
+    cannot_make_file: "无法新建文件：{0}"
     cannot_undo: "无法撤销：{0}"
     cannot_pack: "无法压缩：{0}"
     cannot_move: "无法移动{0}：{1}"
@@ -259,6 +264,8 @@ pub const CHINESE: Texts = Texts {
     renamed_many: Noun { one: "项已重命名", many: "项已重命名" }
     folder_made: "已新建文件夹"
     folder_name: "新建文件夹"
+    file_made: "已新建文件"
+    file_name: "新建文件"
     item_copied: Noun { one: "项已复制", many: "项已复制" }
     item_moved: Noun { one: "项已移动", many: "项已移动" }
     was_here: "它本来就在这里"
@@ -278,6 +285,7 @@ pub const CHINESE: Texts = Texts {
         done_and: "已撤销：{0}"
         copy_left: "{0}已经不是副本，因此保留"
         copies_left: "{0}已经不是副本，因此保留"
+        file_left: "{0} 之后有改动，因此保留"
     }
     remote: RemoteTexts {
         connect: "连接到服务器…"

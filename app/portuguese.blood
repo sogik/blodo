@@ -48,6 +48,7 @@ pub const PORTUGUESE: Texts = Texts {
 
     none_found: "nada tem esse nome"
     none_found_how: "nem aqui nem nas subpastas, esc volta para a pasta"
+    none_found_hidden: "os arquivos ocultos não foram pesquisados, ctrl h os inclui"
     searching: "buscando…"
     searching_how: "{0} nas subpastas"
     seen: Noun { one: "nome verificado", many: "nomes verificados" }
@@ -120,6 +121,7 @@ pub const PORTUGUESE: Texts = Texts {
     like: "pôr nos favoritos"
     unlike: "tirar dos favoritos"
     new_folder: "nova pasta"
+    new_file: "novo arquivo"
     terminal: "abrir um terminal aqui"
     throw: "mover para a lixeira"
     restore: "restaurar"
@@ -196,7 +198,6 @@ pub const PORTUGUESE: Texts = Texts {
     taken: "já existe algo com esse nome"
     disk_full: "não há mais espaço no disco"
     read_only: "o disco é só de leitura"
-    long_name: "o nome é longo demais"
     not_empty: "a pasta não está vazia"
     in_use: "está em uso"
     odd_name: "este disco não aceita esse nome"
@@ -212,9 +213,12 @@ pub const PORTUGUESE: Texts = Texts {
     leads_out: "o nome dele sai da pasta"
     no_program: "falta o programa {0}"
     bin_disk_full: "o disco está cheio, esvazie a lixeira para abrir espaço"
-    write_name: "digite um nome"
-    slash_name: "um nome não pode ter /"
-    kept_name: "esse nome é reservado"
+    naming: NameTexts {
+        write: "digite um nome"
+        slash: "um nome não pode ter /"
+        kept: "esse nome é reservado"
+        long: "o nome é longo demais"
+    }
 
     cannot_open: "não foi possível abrir {0}: {1}"
     cannot_start: "não foi possível abrir {0}"
@@ -222,6 +226,7 @@ pub const PORTUGUESE: Texts = Texts {
     cannot_rename: "não foi possível renomear: {0}"
     cannot_rename_one: "não foi possível renomear {0}: {1}"
     cannot_make: "não foi possível criar a pasta: {0}"
+    cannot_make_file: "não foi possível criar o arquivo: {0}"
     cannot_undo: "não foi possível desfazer: {0}"
     cannot_pack: "não foi possível compactar: {0}"
     cannot_move: "não foi possível mover {0}: {1}"
@@ -259,6 +264,8 @@ pub const PORTUGUESE: Texts = Texts {
     renamed_many: Noun { one: "item renomeado", many: "itens renomeados" }
     folder_made: "pasta criada"
     folder_name: "nova pasta"
+    file_made: "arquivo criado"
+    file_name: "novo arquivo"
     item_copied: Noun { one: "item copiado", many: "itens copiados" }
     item_moved: Noun { one: "item movido", many: "itens movidos" }
     was_here: "já estava aqui"
@@ -278,6 +285,7 @@ pub const PORTUGUESE: Texts = Texts {
         done_and: "desfeito: {0}"
         copy_left: "{0} já não é a cópia, então fica como está"
         copies_left: "{0} já não são as cópias, então ficam como estão"
+        file_left: "{0} mudou desde então, por isso fica"
     }
     remote: RemoteTexts {
         connect: "conectar a um servidor…"

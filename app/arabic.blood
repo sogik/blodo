@@ -48,6 +48,7 @@ pub const ARABIC: Texts = Texts {
 
     none_found: "لا شيء بهذا الاسم"
     none_found_how: "\u{200F}لا هنا ولا في المجلدات الفرعية، esc يعود إلى المجلد"
+    none_found_hidden: "\u{200F}لم يُبحث في الملفات المخفية، ctrl h يشملها"
     searching: "جارٍ البحث…"
     searching_how: "\u{200F}في المجلدات الفرعية، {0}"
     seen: Noun { one: "الأسماء", many: "الأسماء" }
@@ -120,6 +121,7 @@ pub const ARABIC: Texts = Texts {
     like: "إضافة إلى المفضلة"
     unlike: "إزالة من المفضلة"
     new_folder: "مجلد جديد"
+    new_file: "ملف جديد"
     terminal: "فتح طرفية هنا"
     throw: "نقل إلى المهملات"
     restore: "استعادة"
@@ -196,7 +198,6 @@ pub const ARABIC: Texts = Texts {
     taken: "هناك شيء بهذا الاسم بالفعل"
     disk_full: "لا توجد مساحة على القرص"
     read_only: "القرص للقراءة فقط"
-    long_name: "الاسم طويل جدًا"
     not_empty: "المجلد ليس فارغًا"
     in_use: "قيد الاستخدام"
     odd_name: "هذا القرص لا يسمح بهذا الاسم"
@@ -212,9 +213,12 @@ pub const ARABIC: Texts = Texts {
     leads_out: "اسمه يخرج من المجلد"
     no_program: "\u{200F}البرنامج {0} مفقود"
     bin_disk_full: "\u{200F}القرص ممتلئ تمامًا، أفرغ المهملات لإخلاء مساحة"
-    write_name: "اكتب اسمًا"
-    slash_name: "\u{200F}لا يمكن أن يحتوي الاسم على /"
-    kept_name: "هذا الاسم محجوز"
+    naming: NameTexts {
+        write: "اكتب اسمًا"
+        slash: "\u{200F}لا يمكن أن يحتوي الاسم على /"
+        kept: "هذا الاسم محجوز"
+        long: "الاسم طويل جدًا"
+    }
 
     cannot_open: "\u{200F}تعذر فتح {0}: {1}"
     cannot_start: "\u{200F}تعذر فتح {0}"
@@ -222,6 +226,7 @@ pub const ARABIC: Texts = Texts {
     cannot_rename: "\u{200F}تعذر تغيير الاسم: {0}"
     cannot_rename_one: "\u{200F}تعذر تغيير اسم {0}: {1}"
     cannot_make: "\u{200F}تعذر إنشاء المجلد: {0}"
+    cannot_make_file: "\u{200F}تعذر إنشاء الملف: {0}"
     cannot_undo: "\u{200F}تعذر التراجع: {0}"
     cannot_pack: "\u{200F}تعذر الضغط: {0}"
     cannot_move: "\u{200F}تعذر نقل {0}: {1}"
@@ -259,6 +264,8 @@ pub const ARABIC: Texts = Texts {
     renamed_many: Noun { one: "العناصر المعاد تسميتها", many: "العناصر المعاد تسميتها" }
     folder_made: "تم إنشاء المجلد"
     folder_name: "مجلد جديد"
+    file_made: "تم إنشاء الملف"
+    file_name: "ملف جديد"
     item_copied: Noun { one: "العناصر المنسوخة", many: "العناصر المنسوخة" }
     item_moved: Noun { one: "العناصر المنقولة", many: "العناصر المنقولة" }
     was_here: "كان موجودًا هنا بالفعل"
@@ -278,6 +285,7 @@ pub const ARABIC: Texts = Texts {
         done_and: "\u{200F}تم التراجع: {0}"
         copy_left: "\u{200F}{0} لم يعد نسخة، لذلك تُرك كما هو"
         copies_left: "\u{200F}{0} لم تعد نسخًا، لذلك تُركت كما هي"
+        file_left: "\u{200F}تغيّر {0} منذ ذلك الحين، لذا سيبقى"
     }
     remote: RemoteTexts {
         connect: "\u{200F}الاتصال بالخادم…"

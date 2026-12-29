@@ -101,6 +101,8 @@ pub struct UndoTexts {
     copy_left: str
     /// 0: how many `item`.
     copies_left: str
+    /// 0: the name. A new file that was written to since.
+    file_left: str
 }
 
 /// What connecting to or unmounting a network server says.
@@ -142,6 +144,20 @@ pub struct AuthTexts {
     remember: str
     connect: str
     too_long: str
+}
+
+/// How a name is refused before anything uses it. They sit in a group of their own because what
+/// `Texts` writes as JSON is already as much as it may hold.
+@derive(std.Json)
+pub struct NameTexts {
+    /// Nothing was written.
+    write: str
+    /// Names cannot have a slash in them.
+    slash: str
+    /// `.` and `..` are not names.
+    kept: str
+    /// The disk takes fewer bytes than it has.
+    long: str
 }
 
 /// Everything the window says, but for the names of files. `{0}`, `{1}`… stand for what `fill` puts
@@ -193,6 +209,8 @@ pub struct Texts {
 
     none_found: str
     none_found_how: str
+    /// What a search for nothing says when hidden files were left out.
+    none_found_hidden: str
     searching: str
     /// 0: how many `seen`.
     searching_how: str
@@ -288,6 +306,7 @@ pub struct Texts {
     like: str
     unlike: str
     new_folder: str
+    new_file: str
     terminal: str
     throw: str
     restore: str
@@ -391,7 +410,6 @@ pub struct Texts {
     taken: str
     disk_full: str
     read_only: str
-    long_name: str
     not_empty: str
     in_use: str
     odd_name: str
@@ -408,9 +426,7 @@ pub struct Texts {
     /// 0: the program.
     no_program: str
     bin_disk_full: str
-    write_name: str
-    slash_name: str
-    kept_name: str
+    naming: NameTexts
 
     // What went wrong. 0: the name, 1: why.
 
@@ -423,6 +439,7 @@ pub struct Texts {
     /// 0: the name, 1: why.
     cannot_rename_one: str
     cannot_make: str
+    cannot_make_file: str
     cannot_undo: str
     cannot_pack: str
     cannot_move: str
@@ -476,6 +493,9 @@ pub struct Texts {
     folder_made: str
     /// How a new folder is called.
     folder_name: str
+    file_made: str
+    /// How a new file is called.
+    file_name: str
     item_copied: Noun
     item_moved: Noun
     was_here: str

@@ -48,6 +48,7 @@ pub const JAPANESE: Texts = Texts {
 
     none_found: "その名前のものはありません"
     none_found_how: "ここにもサブフォルダにもありません。esc でフォルダに戻ります"
+    none_found_hidden: "隠しファイルは検索していません。ctrl h で含めます"
     searching: "検索中…"
     searching_how: "サブフォルダ内、{0}"
     seen: Noun { one: "件の名前を確認済み", many: "件の名前を確認済み" }
@@ -120,6 +121,7 @@ pub const JAPANESE: Texts = Texts {
     like: "お気に入りに追加"
     unlike: "お気に入りから削除"
     new_folder: "新しいフォルダ"
+    new_file: "新しいファイル"
     terminal: "ここでターミナルを開く"
     throw: "ゴミ箱に移動"
     restore: "元に戻す"
@@ -196,7 +198,6 @@ pub const JAPANESE: Texts = Texts {
     taken: "その名前のものがすでにあります"
     disk_full: "ディスクに空きがありません"
     read_only: "ディスクは読み取り専用です"
-    long_name: "名前が長すぎます"
     not_empty: "フォルダが空ではありません"
     in_use: "使用中です"
     odd_name: "このディスクでは使えない名前です"
@@ -212,9 +213,12 @@ pub const JAPANESE: Texts = Texts {
     leads_out: "名前がフォルダの外を指しています"
     no_program: "プログラム {0} が見つかりません"
     bin_disk_full: "ディスクが完全にいっぱいです。ゴミ箱を空にして空きを作ってください"
-    write_name: "名前を入力してください"
-    slash_name: "名前に / は使えません"
-    kept_name: "その名前は予約されています"
+    naming: NameTexts {
+        write: "名前を入力してください"
+        slash: "名前に / は使えません"
+        kept: "その名前は予約されています"
+        long: "名前が長すぎます"
+    }
 
     cannot_open: "{0}を開けませんでした：{1}"
     cannot_start: "{0}を開けませんでした"
@@ -222,6 +226,7 @@ pub const JAPANESE: Texts = Texts {
     cannot_rename: "名前を変更できませんでした：{0}"
     cannot_rename_one: "{0}の名前を変更できませんでした：{1}"
     cannot_make: "フォルダを作成できませんでした：{0}"
+    cannot_make_file: "ファイルを作成できませんでした：{0}"
     cannot_undo: "元に戻せませんでした：{0}"
     cannot_pack: "圧縮できませんでした：{0}"
     cannot_move: "{0}を移動できませんでした：{1}"
@@ -259,6 +264,8 @@ pub const JAPANESE: Texts = Texts {
     renamed_many: Noun { one: "件の名前を変更しました", many: "件の名前を変更しました" }
     folder_made: "フォルダを作成しました"
     folder_name: "新しいフォルダ"
+    file_made: "ファイルを作成しました"
+    file_name: "新しいファイル"
     item_copied: Noun { one: "件をコピーしました", many: "件をコピーしました" }
     item_moved: Noun { one: "件を移動しました", many: "件を移動しました" }
     was_here: "すでにここにあります"
@@ -278,6 +285,7 @@ pub const JAPANESE: Texts = Texts {
         done_and: "元に戻しました：{0}"
         copy_left: "{0}はもうコピーではないので、そのままにしました"
         copies_left: "{0}はもうコピーではないので、そのままにしました"
+        file_left: "{0} はその後変更されたため、そのまま残します"
     }
     remote: RemoteTexts {
         connect: "サーバーに接続…"

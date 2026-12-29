@@ -352,10 +352,10 @@ test "App state handles remote connect, non-hijacking late completion, cancel, w
     assert !a.hear(.GvfsShares { gen: 1u64, list: [gdrive.clone()] })
     assert a.drives.len() == 3u64
     a.take(.SideMenu { path: share.clone(), x: 60.0, y: 200.0 })
-    assert a.mode is .Menu { items: items, .. } && items.len() == 2u64 && items[1u64].act is .Unmount
+    assert a.mode is .Menu { items: items, .. } && items.len() == 3u64 && items[1u64].act is .TerminalIn && items[2u64].act is .Unmount
     a.cancel()
     a.take(.SideMenu { path: path("/"), x: 60.0, y: 200.0 })
-    assert a.mode is .Menu { items: root_items, .. } && root_items.len() == 1u64
+    assert a.mode is .Menu { items: root_items, .. } && root_items.len() == 2u64
     a.cancel()
 
     // Explicit F5 refreshes drives when drives are populated.

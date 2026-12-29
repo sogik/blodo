@@ -7,6 +7,9 @@ namespace explorer
 @derive(Copy, Eq, Show)
 pub struct Plan { across: u64, left: f32, top: f32, w: f32, h: f32, gap: f32 }
 
+/// What is left at the right of a row in the list, so that the background can be reached there.
+pub const EDGE: f32 = 36.0
+
 /// The least that one takes across in the grid, and how tall it is.
 priv const TILE_LEAST: f32 = 148.0
 pub const TILE_H: f32 = 168.0
@@ -34,7 +37,7 @@ fn App.zoom_grid(mut a: App, dy: f32, precise: bool) {
 
 pub fn App.plan(a: App) -> Plan {
     let w = a.list_w()
-    if !a.settings.grid { return Plan { across: 1u64, left: 0.0, top: 0.0, w, h: ROW, gap: 0.0 } }
+    if !a.settings.grid { return Plan { across: 1u64, left: 0.0, top: 0.0, w: std.num.max(w - EDGE, 0.0), h: ROW, gap: 0.0 } }
     let room = std.num.max(w - GRID_PAD - THUMB_ROOM, TILE_LEAST * 0.75)
     let across = std.num.max(1u64, (room / (TILE_LEAST * a.grid_scale)).to_u64())
     Plan { across, left: GRID_PAD, top: GRID_PAD, w: (room / across.to_f32()).floor(), h: TILE_H - SHOT_H + a.shot_h(), gap: 4.0 }

@@ -119,6 +119,7 @@ Where the speed comes from:
 - **Grid view** with thumbnails. Hold **Ctrl** and scroll to resize them.
 - **Connect to SMB, SFTP, NFS, WebDAV, and FTP servers** from the path bar.
 - **Bulk rename** with a live preview.
+- **Right click** makes a file or opens a terminal in the folder.
 - **Archives**: compresses to and extracts from ZIP, TAR, TAR.GZ, TAR.ZST, and TAR.XZ on
   its own.
 - **Undo** for copying, moving, renaming, and throwing away.

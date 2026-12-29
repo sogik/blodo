@@ -81,7 +81,7 @@ priv fn App.pack_name(a: App) -> str {
 
 /// Why it cannot have that name.
 priv fn App.pack_problem(a: App) -> Option<str> {
-    if a.field.value.len == 0u64 || a.field.value == a.form.ending() { return .Some(a.t.write_name.clone()) }
+    if a.field.value.len == 0u64 || a.field.value == a.form.ending() { return .Some(a.t.naming.write.clone()) }
     a.t.name_problem(a.pack_name())
 }
 
