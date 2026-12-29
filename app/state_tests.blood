@@ -1327,3 +1327,88 @@ test "an answer with a number the list does not have is left alone" {
     let _ = a.hear(.Few { turn: a.pane.turn, at: [3_000u32], meta: [Meta { size: 9u64, known: true }], stamp: a.pane.page.stamp })
     assert a.pane.page.list.len() == 3_000u64
 }
+
+/// Whether the single selected entry, if there is exactly one, is the one the flags point at.
+priv fn only_holds(a: App) -> bool {
+    if a.pane.count != 1u64 { return a.pane.only == NONE }
+    if a.pane.only == NONE || a.pane.only >= a.pane.picked.len() { return false }
+    if !a.pane.picked[a.pane.only] { return false }
+    for i in 0u64..a.pane.picked.len() { if a.pane.picked[i] && i != a.pane.only { return false } }
+    true
+}
+
+test "the one selected entry is known without looking, as the cursor goes" {
+    let a = opened(Vec.from_fn<str>(40u64, { i => "f$i" }))
+    for r in 0u64..20u64 {
+        a.pick_only(r)
+        assert a.pane.count == 1u64 && a.pane.only == a.entry_at(r) && only_holds(a)
+    }
+    for _i in 0u64..10u64 { a.key(.Down, PLAIN_KEYS) }
+    assert a.pane.count == 1u64 && only_holds(a)
+    for _i in 0u64..5u64 { a.key(.Up, PLAIN_KEYS) }
+    assert a.pane.count == 1u64 && only_holds(a)
+}
+
+test "toggling keeps the one selected entry known through every count" {
+    let a = opened(Vec.from_fn<str>(10u64, { i => "f$i" }))
+    a.pick_toggle(2u64)
+    assert a.pane.count == 1u64 && a.pane.only == a.entry_at(2u64) && only_holds(a)
+    a.pick_toggle(5u64)
+    assert a.pane.count == 2u64 && a.pane.only == NONE && only_holds(a)
+    a.pick_toggle(5u64)
+    assert a.pane.count == 1u64 && a.pane.only == a.entry_at(2u64) && only_holds(a)
+    a.pick_toggle(2u64)
+    assert a.pane.count == 0u64 && a.pane.only == NONE && only_holds(a)
+    assert a.picks().len() == 0u64
+    // A range and all of them leave it unknown.
+    a.pick_to(3u64)
+    assert a.pane.count == 2u64 && a.pane.only == NONE && only_holds(a)
+    a.pick_all()
+    assert a.pane.count == 10u64 && only_holds(a)
+    a.pick_none()
+    assert a.pane.count == 0u64 && a.pane.only == NONE && only_holds(a)
+}
+
+test "a filter that hides the only selected entry forgets it in one step" {
+    let a = opened(["alfa", "beta", "gama", "delta"])
+    a.pick_only(2u64)
+    assert only_holds(a)
+    a.pane.query.set("bet")
+    a.lay_out()
+    // What is not shown is not selected.
+    assert a.pane.count == 0u64 && a.pane.only == NONE && only_holds(a)
+    assert a.picks().len() == 0u64
+    a.refilter()
+    // The one that shows is the one that is selected.
+    assert a.pane.count == 1u64 && a.pane.only == a.entry_at(a.pane.cursor) && only_holds(a)
+}
+
+test "hidden entries leave the selection, and a late detail keeps it known" {
+    let a = opened(["a.txt", "b.txt", "c.txt"])
+    a.pick_only(1u64)
+    let e = a.entry_at(1u64)
+    a.pane.page.list.meta[e].flags |= IS_HIDDEN
+    a.lay_out()
+    assert a.pane.count == 0u64 && a.pane.only == NONE && only_holds(a)
+    // The other way round: what is selected loses a size it did not have.
+    a.pick_only(0u64)
+    let k = a.entry_at(0u64)
+    a.pane.page.list.meta[k].known = false
+    a.lay_out()
+    assert a.pane.count == 1u64 && a.pane.only == k && a.pane.unsized == 1u64 && only_holds(a)
+    a.pane.page.list.meta[k].known = true
+    a.pane.page.list.meta[k].size = 4u64
+    a.pane.partial = true
+    assert a.hear(.Details { turn: a.pane.turn, at: [k.to_u32()], meta: [a.pane.page.list.meta[k]] })
+    assert a.pane.count == 1u64 && a.pane.weight == 4u64 && a.pane.unsized == 0u64 && only_holds(a)
+}
+
+test "the one selected entry survives going to another tab and back" {
+    let a = opened(Vec.from_fn<str>(12u64, { i => "f$i" }))
+    a.pick_only(3u64)
+    assert only_holds(a)
+    a.new_tab()
+    assert a.pane.count == 0u64 && a.pane.only == NONE
+    a.turn_tab(true)
+    assert a.pane.count == 1u64 && a.pane.only == a.entry_at(a.pane.cursor) && only_holds(a)
+}

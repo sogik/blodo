@@ -373,27 +373,67 @@ priv fn pair_at(b: [u8], at: u64, big: bool) -> u32 {
     if at + 2u64 > b.len { 0u32 } else if big { std.bytes.load_u16_be(b, at).to_u32() } else { std.bytes.load_u16_le(b, at).to_u32() }
 }
 
-/// Turns a picture that was taken with the camera held in that way.
+/// Turns a picture that was taken with the camera held in that way. Each way has its own loop, so
+/// that no turn is chosen again for every point, and the last ones go tile by tile to keep what is
+/// being read where the processor can find it.
 fn turned(move im: image.Image, turn: u8) -> image.Image {
     if turn < 2u8 || turn > 8u8 { return im }
     let w = im.w.to_u64()
     let h = im.h.to_u64()
     let (to_w, to_h) = if turn >= 5u8 { (h, w) } else { (w, h) }
-    let out: Vec<u8> = Vec.with_capacity_u8(im.pixels.len())
-    for y in 0u64..to_h {
-        for x in 0u64..to_w {
-            // Where the point that goes here was.
-            let (px, py) = match turn {
-                2u8 => (w - 1u64 - x, y)
-                3u8 => (w - 1u64 - x, h - 1u64 - y)
-                4u8 => (x, h - 1u64 - y)
-                5u8 => (y, x)
-                6u8 => (y, h - 1u64 - x)
-                7u8 => (w - 1u64 - y, h - 1u64 - x)
-                _ => (w - 1u64 - y, x)
+    let src = im.pixels
+    // Held the other way up: whole rows, in the other order.
+    if turn == 4u8 {
+        let out: Vec<u8> = Vec.with_capacity_u8(src.len())
+        let stride = w * 4u64
+        for y in 0u64..h {
+            let from = (h - 1u64 - y) * stride
+            out.push_bytes(src[from..from + stride])
+        }
+        return image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: move out }
+    }
+    let out: Vec<u8> = Vec.filled<u8>(src.len(), 0u8)
+    if turn == 2u8 || turn == 3u8 {
+        for y in 0u64..to_h {
+            for x in 0u64..to_w {
+                // Where the point that goes here was.
+                let px = w - 1u64 - x
+                let py = if turn == 2u8 { y } else { h - 1u64 - y }
+                let at = (py * w + px) * 4u64
+                let to = (y * to_w + x) * 4u64
+                out[to] = src[at]
+                out[to + 1u64] = src[at + 1u64]
+                out[to + 2u64] = src[at + 2u64]
+                out[to + 3u64] = src[at + 3u64]
             }
-            let at = (py * w + px) * 4u64
-            out.push_bytes(im.pixels[at..at + 4u64])
+        }
+    } else {
+        let block: u64 = 16u64
+        let by = 0u64
+        while by < to_h {
+            let bx = 0u64
+            while bx < to_w {
+                let y_end = std.num.min(by + block, to_h)
+                let x_end = std.num.min(bx + block, to_w)
+                for y in by..y_end {
+                    for x in bx..x_end {
+                        let (px, py) = match turn {
+                            5u8 => (y, x),
+                            6u8 => (y, h - 1u64 - x),
+                            7u8 => (w - 1u64 - y, h - 1u64 - x),
+                            _ => (w - 1u64 - y, x),
+                        }
+                        let at = (py * w + px) * 4u64
+                        let to = (y * to_w + x) * 4u64
+                        out[to] = src[at]
+                        out[to + 1u64] = src[at + 1u64]
+                        out[to + 2u64] = src[at + 2u64]
+                        out[to + 3u64] = src[at + 3u64]
+                    }
+                }
+                bx += block
+            }
+            by += block
         }
     }
     image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: move out }

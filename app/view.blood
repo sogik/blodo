@@ -515,6 +515,8 @@ priv fn rows(a: App, p: Pane, writing: u64, look: Look, w: f32, mut v: ui.View<M
     let room = (c.name_w / ADVANCE).to_u64()
     let words = Words.of(p.query.value)
     let found = p.finds()
+    // The date of every row is told against this one moment, not against one looked for again each.
+    let today = moment_at(a.wall, a.zone)
     for r in first..last {
         let e = p.rows[r].to_u64()
         let m = p.page.list.meta[e]
@@ -557,39 +559,61 @@ priv fn rows(a: App, p: Pane, writing: u64, look: Look, w: f32, mut v: ui.View<M
         let tone = if on { look.soft } else { look.dim }
         if c.size_w > 0.0 && (m.flags & (IS_DIR | IS_BROKEN | IS_FAR)) == 0u8 { say_right(mut v, a.t.size_text(m.size), c.size + c.size_w, y, ROW - 1.0, tone) }
         // A server that does not answer has no date.
-        if c.time_w > 0.0 && m.mtime != 0 { say_right(mut v, a.t.date_text(m.mtime, a.wall, a.zone), c.time + c.time_w, y, ROW - 1.0, tone) }
+        if c.time_w > 0.0 && m.mtime != 0 { say_right(mut v, a.t.date_text_at(m.mtime, today, a.zone), c.time + c.time_w, y, ROW - 1.0, tone) }
     }
 }
 
 @derive(Copy)
 pub struct Hit { from: u64, len: u64 }
 
+/// Which letter of those starting at `starts` holds the offset `at`: the last one not after it.
+priv fn boundary(starts: Vec<u64>, at: u64) -> u64 {
+    let from: u64 = 0u64
+    let to = starts.len() - 1u64
+    while from < to {
+        let mid = (from + to + 1u64) / 2u64
+        if starts[mid] <= at { from = mid } else { to = mid - 1u64 }
+    }
+    from
+}
+
 /// Which letters of `text` match word number `k` of the filter.
 pub fn match_in(text: str, words: Words, k: u64) -> Option<Hit> {
     let want = words.text.view_range(if k == 0u64 { 0u64 } else { words.ends[k - 1u64].to_u64() }, words.ends[k].to_u64())
+    if want.len == 0u64 { return .None }
     let raw: [u8] = text
+    // The letters are folded once, and where each begins in that and on the screen is kept, so that
+    // a word is looked for in one pass instead of folding the rest of the name for every letter.
     let folded = std.bytes.Bytes.new()
-    let n: u64 = 0u64
+    let starts: Vec<u64> = []
+    let cols: Vec<u64> = []
     let i: u64 = 0u64
+    let col: u64 = 0u64
     while i < raw.len {
+        starts.push(folded.len())
+        cols.push(col)
         let c = letter_at(text, i)
-        folded.clear()
-        push_fold(mut folded, raw[i..raw.len])
-        if std.bytes.starts_with(folded.view_of(), want) {
-            let len = c.width
-            let end = c.end
-            while end < raw.len {
-                folded.clear()
-                push_fold(mut folded, raw[i..end])
-                if folded.len() >= want.len { break }
-                let more = letter_at(text, end)
-                len += more.width
-                end = more.end
-            }
-            return .Some(Hit { from: n, len })
-        }
-        n += c.width
+        push_fold(mut folded, raw[i..c.end])
+        col += c.width
         i = c.end
+    }
+    // The end of the last letter, which closes the last match.
+    starts.push(folded.len())
+    cols.push(col)
+    let hay = folded.view_of()
+    let at = std.bytes.find(hay, 0u64, hay.len, want)
+    while at < hay.len {
+        let first = boundary(starts, at)
+        // A word may begin in the middle of what a letter became, as the second "s" of an "ß". Then
+        // only a match that begins a letter counts.
+        if starts[first] == at {
+            let last = first + 1u64
+            while last < starts.len() && starts[last] < at + want.len { last += 1u64 }
+            return .Some(Hit { from: cols[first], len: cols[last] - cols[first] })
+        }
+        let next = std.bytes.find(hay, at + 1u64, hay.len, want)
+        if next <= at { break }
+        at = next
     }
     .None
 }

@@ -57,6 +57,8 @@ struct Stage {
     viewed: u64 = 0u64
     /// The work of each frame, from what caused it to handing it over, also for the trace.
     drawn: Vec<u64> = []
+    /// Where the news of the watched folders is read, kept from one turn to the next.
+    notify_buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(16_384u64)
 }
 
 fn Stage.new(l: Line, sh: ui.Window, trace: bool) -> Stage needs { ui.WindowHost } {
@@ -85,7 +87,8 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     a.now = now
     a.wall = std.sys.Clock.wall().ns / 1_000_000_000
 
-    let news = l.changed()
+    let buf_len = st.notify_buf.len()
+    let news = l.changed(mut st.notify_buf.slice_mut(0u64, buf_len))
     if news.len() > 0u64 { a.changed(news) }
     if st.wake is .Some(k) { let _ = k.rearm() }
     if l.disks_changed() { a.weigh() }
@@ -224,10 +227,10 @@ priv fn Stage.sum_up(mut st: Stage) needs { std.sys.Stdio } {
 }
 
 /// Asks the readers. True if it is about a folder to show, which makes the older ones stop.
-priv fn Line.send(l: Line, what: Ask) -> bool {
+priv fn Line.send(l: Line, move what: Ask) -> bool {
     let number: u64 = match what { .Folder { turn, .. } | .Bin { turn, .. } => turn, _ => 0u64 }
     if number > 0u64 { l.turn.set(number) }
-    l.ask(what.clone())
+    l.ask(move what)
     number > 0u64
 }
 
@@ -386,9 +389,9 @@ pub fn main() -> u8 {
 
         scope {
             // Reading starts before there is a window to show it in.
-            for want in std.mem.replace(mut a.wants, []) {
-                match want {
-                    .Ask { what } => { let _ = l.send(what) }
+            for want in move std.mem.replace(mut a.wants, []) {
+                match move want {
+                    .Ask { what } => { let _ = l.send(move what) }
                     .Connect { id, uri } => {
                         l.connect_id.store(id, .Release)
                         let _ = l.connects.send(ConnectAsk { id, uri: uri.clone() })

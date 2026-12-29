@@ -936,7 +936,7 @@ fn is_ascii(text: [u8]) -> bool {
 
 /// A date as MS-DOS had it: local time, from 1980 to 2107, in steps of two seconds.
 fn dos_time(secs: i64, zone: Zone) -> u32 {
-    let t = local_moment(secs, zone)
+    let t = moment_at(secs, zone)
     let year = t.date.year.to_i64()
     if year < 1980 { return 0x0021_0000u32 }
     if year > 2107 { return 0xFF9F_BF7Du32 }

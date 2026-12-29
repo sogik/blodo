@@ -35,13 +35,11 @@ priv fn deliver(mut a: App, w: u32, h: u32) -> str {
 priv fn uploaded(mut a: App) {
     a.prints.gone.clear()
     a.prints.fresh = 0u64
+    let now = a.now
     let n: u32 = 0u32
     a.prints.made.for_each_mut({ _path, mut p =>
         n += 1u32
-        if p.points.len() > 0u64 {
-            p.id = ui.ImageId { raw: n }
-            p.points = []
-        }
+        if p.points.len() > 0u64 { let _ = p.take_upload(ui.ImageId { raw: n }, now) }
     })
 }
 
@@ -142,10 +140,10 @@ test "one that comes late does not take the place of the new one for good" {
     a.pane.page.list.meta[0u64].mtime = 99
     a.want_prints()
     let _ = deliver(mut a, 4u32, 4u32)
-    let _ = a.hear(.Printed { model: move old, made: .Some(image.Image { w: 2u32, h: 2u32, pixels: Vec.filled<u8>(16u64, 1u8) }) })
-    a.want_prints()
-    assert due(a) == "a.png"
-    let _ = deliver(mut a, 4u32, 4u32)
+    uploaded(mut a)
+    // The old one is not waited for any more, so it is left where it is, at once.
+    assert !a.hear(.Printed { model: move old, made: .Some(image.Image { w: 2u32, h: 2u32, pixels: Vec.filled<u8>(16u64, 1u8) }) })
+    assert a.shot_of(a.pane.page, 0u64) is .Some(s) && s.w == 4u64 && s.h == 4u64
     a.want_prints()
     assert a.prints.due.len() == 0u64 && a.prints.held == 64u64
 }
@@ -437,10 +435,118 @@ test "of too many pictures, only the ones wanted longest ago go" {
         p.made.insert(path.clone(), Print { model: Model { path: path.clone(), mtime: 1, size: 1u64, room: (8u64, 8u64) }, used, w: 1u64, h: 1u64, id: ui.ImageId { raw: (used + 1u64).to_u32() } })
         p.held += 4u64
     }
-    p.trim()
+    p.trim([])
     let out = (PRINTS_MOST + 1u64) / 4u64
     assert p.made.len() == PRINTS_MOST + 1u64 - out && p.held == p.made.len() * 4u64
     p.made.for_each({ path, one => assert one.used >= out && path == one.model.path })
     assert p.gone.len() == out
     for id in p.gone { assert id.raw.to_u64() <= out }
+}
+
+test "a picture that the graphics card will not take is asked for again later" {
+    let a = hung(["a.png"])
+    let _ = deliver(mut a, 4u32, 4u32)
+    assert a.prints.held == 64u64 && a.prints.fresh == 1u64
+    let now = a.now
+    // It cannot be uploaded, so no picture is kept and the room it took is given back.
+    let freed: u64 = 0u64
+    a.prints.made.for_each_mut({ _path, mut p => freed += p.take_upload(ui.ImageId.none(), now) })
+    a.prints.held = a.prints.held.saturating_sub(freed)
+    assert freed == 64u64 && a.prints.held == 0u64
+    assert a.shot_of(a.pane.page, 0u64) is .None
+    // Whatever was wrong is still wrong when it is tried again too soon.
+    a.want_prints()
+    assert due(a) == ""
+    a.now = now + PRINTS_WAIT - 1u64
+    a.want_prints()
+    assert due(a) == ""
+    a.now = now + PRINTS_WAIT
+    a.want_prints()
+    assert due(a) == "a.png"
+    // A second upload failure waits twice as long, and once it succeeds the shot stays.
+    let _ = deliver(mut a, 4u32, 4u32)
+    let second = a.now
+    let freed2: u64 = 0u64
+    a.prints.made.for_each_mut({ _path, mut p => freed2 += p.take_upload(ui.ImageId.none(), second) })
+    a.prints.held = a.prints.held.saturating_sub(freed2)
+    assert freed2 == 64u64 && a.prints.held == 0u64
+    a.now = second + PRINTS_WAIT * 2u64 - 1u64
+    a.want_prints()
+    assert due(a) == ""
+    a.now = second + PRINTS_WAIT * 2u64
+    a.want_prints()
+    assert due(a) == "a.png"
+    let _ = deliver(mut a, 4u32, 4u32)
+    uploaded(mut a)
+    assert a.shot_of(a.pane.page, 0u64) is .Some(s) && s.w == 4u64 && s.h == 4u64
+}
+
+test "the wheel is waited for before larger pictures are asked for" {
+    let a = hung(["a.png"])
+    let _ = deliver(mut a, 172u32, 108u32)
+    uploaded(mut a)
+    a.wants.clear()
+    // A notch in: the pictures on screen are scaled as they are for a moment.
+    a.zoom_grid(-1.0, false)
+    assert a.zoom_at == a.now + ZOOM_WAIT && a.grid_scale > 1.0
+    a.want_prints()
+    assert wishes(mut a) == "" && due(a) == ""
+    // The window is to wake once the waiting is over.
+    assert a.due() == ZOOM_WAIT
+    a.now = a.zoom_at - 1u64
+    a.want_prints()
+    assert wishes(mut a) == "" && due(a) == ""
+    a.now = a.zoom_at
+    a.want_prints()
+    assert due(a) == "a.png" && wishes(mut a) == "fotos de /casa/a.png"
+    let _ = a.tick(MS)
+    assert a.zoom_at == 0u64
+}
+
+test "zooming out reuses the picture that is already larger" {
+    let a = laid(["a.png"])
+    let _ = a.resize(FIVE)
+    // Two notches in, as a trackpad says.
+    a.zoom_grid(-480.0, true)
+    assert a.grid_scale == 2.0
+    a.now = a.zoom_at
+    a.want_prints()
+    assert due(a) == "a.png"
+    let room = a.prints.due[0u64].room
+    let _ = deliver(mut a, room.0.to_u32(), room.1.to_u32())
+    uploaded(mut a)
+    assert a.shot_of(a.pane.page, 0u64) is .Some(s) && s.w == room.0 && s.h == room.1
+    a.wants.clear()
+    // Back out to where it began: the larger one shows as well, without making another.
+    a.zoom_grid(480.0, true)
+    assert a.grid_scale == 1.0
+    a.now = a.zoom_at
+    a.want_prints()
+    assert due(a) == "" && wishes(mut a) == ""
+    assert a.shot_of(a.pane.page, 0u64) is .Some(s) && s.w == room.0 && s.h == room.1
+}
+
+test "the pictures farthest from what is on screen are let go first" {
+    let a = laid(photos(200u64))
+    let _ = a.resize(FIVE)
+    a.prints.looked = 1_000u64
+    // Every one of the first rows is kept, all asked for at the same time.
+    for r in 0u64..120u64 {
+        let e = a.pane.rows[r].to_u64()
+        let at = a.pane.page.entry(e)
+        let m = Model { path: at.clone(), mtime: 0, size: 1u64, room: (8u64, 8u64) }
+        a.prints.made.insert(at, Print { model: move m, used: 0u64, w: 1_000u64, h: 1_000u64 })
+        a.prints.held += 4_000_000u64
+    }
+    assert a.prints.made.len() == 120u64 && a.prints.held == 480_000_000u64
+    let (_, last) = a.in_sight()
+    // Of these, the rows below what shows are the farthest, and go first.
+    assert last < 90u64
+    a.trim_prints()
+    assert a.prints.made.len() == 90u64 && a.prints.held == 360_000_000u64
+    for r in 0u64..120u64 {
+        let e = a.pane.rows[r].to_u64()
+        let here = a.prints.find(a.pane.page.path.view_of(), a.pane.page.list.name(e)) is .Some(_)
+        assert here == (r < 90u64)
+    }
 }

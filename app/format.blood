@@ -129,9 +129,10 @@ priv const FIRST: i64 = -62_167_219_200
 priv const LAST: i64 = 253_402_214_400
 
 @derive(Copy)
-priv struct Moment { day: i64, hour: i64, minute: i64, date: std.time.Date }
+pub struct Moment { day: i64, hour: i64, minute: i64, date: std.time.Date }
 
-priv fn local_moment(secs: i64, z: Zone) -> Moment {
+/// The parts of a date at `secs` in `z`, so that many can be told apart from one same moment.
+pub fn moment_at(secs: i64, z: Zone) -> Moment {
     let safe = if secs < FIRST { FIRST } else if secs > LAST { LAST } else { secs }
     let local = safe + z.at(safe)
     let past = local % DAY
@@ -144,8 +145,13 @@ priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// A date as short as it can be: "today 14:32", "yesterday 9:05", "13 sep 14:32", "13 sep 2024".
 pub fn Texts.date_text(t: Texts, secs: i64, now: i64, z: Zone) -> str {
-    let m = local_moment(secs, z)
-    let n = local_moment(now, z)
+    t.date_text_at(secs, moment_at(now, z), z)
+}
+
+/// The same when the moment of `today` is already known, as for every row of a list.
+pub fn Texts.date_text_at(t: Texts, secs: i64, today: Moment, z: Zone) -> str {
+    let m = moment_at(secs, z)
+    let n = today
     let clock = "${m.hour}:${two(m.minute)}"
     if m.day == n.day { return "${t.dates.today} $clock" }
     if m.day == n.day - 1 { return "${t.dates.yesterday} $clock" }

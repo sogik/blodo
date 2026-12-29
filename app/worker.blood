@@ -308,19 +308,19 @@ pub fn Line.release(move l: Line) {
     for f in move finds { std.sync.Channel.release(move f) }
 }
 
-/// The watched folders that changed since last time, once each. -1 means some news was lost.
-pub fn Line.changed(l: Line) -> Vec<i32> needs { Sys } {
+/// The watched folders that changed since last time, once each. -1 means some news was lost. The
+/// events are read into `buf`, which the caller keeps from one turn to the next.
+pub fn Line.changed(l: Line, mut buf: [u8]) -> Vec<i32> needs { Sys } {
     let out: Vec<i32> = []
-    if l.notify < 0 { return out }
-    let buf = std.bytes.Bytes.zeroed(16_384u64)
+    if l.notify < 0 || buf.len == 0u64 { return out }
     while true {
-        let n = try { Sys.read(l.notify, mut buf.slice_mut(0u64, 16_384u64))?.to_u64() } catch { _ => 0u64 }
+        let n = try { Sys.read(l.notify, mut buf)?.to_u64() } catch { _ => 0u64 }
         // Each event is its watch, what happened, a cookie and the length of the name after it.
         let i: u64 = 0u64
         while i + 16u64 <= n {
-            let watch = std.bytes.load_u32_le(buf.view_of(), i).to_i32()
-            let what = std.bytes.load_u32_le(buf.view_of(), i + 4u64)
-            i += 16u64 + std.bytes.load_u32_le(buf.view_of(), i + 12u64).to_u64()
+            let watch = std.bytes.load_u32_le(buf, i).to_i32()
+            let what = std.bytes.load_u32_le(buf, i + 4u64)
+            i += 16u64 + std.bytes.load_u32_le(buf, i + 12u64).to_u64()
             // The system says goodbye to a watch we removed ourselves.
             if (what & 0x8000u32) == 0u32 && !out.contains(watch) { out.push(watch) }
         }
@@ -484,21 +484,27 @@ fn Line.guard(l: Line, dir: std.os.DirFd, far: bool) -> Guard needs { Sys, std.o
     if nets.len() == 0u64 { held } else { Guard { nets, here: whereabouts(dir), ino: held.ino, disk: held.disk } }
 }
 
-/// Asks each server what the links of a folder that lead to it are.
-priv fn Line.ask_links(l: Line, turn: u64, path: std.path.OsPath, names: Listing) needs { Sys } {
-    let links = names.far_links()
+/// The links of a folder that lead to a server, grouped by that server, before the folder is given
+/// away. Each link is felt once, not once for every server.
+priv fn Line.link_groups(l: Line, path: std.path.OsPath, names: Listing) -> Vec<(std.bytes.Bytes, Vec<u32>, Vec<std.path.OsPath>)> needs { Sys } {
+    let groups: Vec<(std.bytes.Bytes, Vec<u32>, Vec<std.path.OsPath>)> = []
     let feeler = Feeler {}
-    for n in 0u64..names.guard.nets.len() {
-        let at: Vec<u32> = []
-        let paths: Vec<std.path.OsPath> = []
-        for i in links {
-            if feeler.feel(names.guard.here.view_of(), names.name(i.to_u64()), names.guard.nets) is .Some(r) && r.net == n {
-                at.push(i)
-                paths.push(path.join(names.name(i.to_u64())))
-            }
+    let links = names.far_links()
+    for i in links {
+        let .Some(r) = feeler.feel(names.guard.here.view_of(), names.name(i.to_u64()), names.guard.nets) else { continue }
+        let n = r.net
+        if n >= names.guard.nets.len() { continue }
+        let seen = false
+        for g in groups { if std.bytes.eq(g.0.view_of(), names.guard.nets[n].view_of()) { seen = true } }
+        if !seen { groups.push((names.guard.nets[n].clone(), [], [])) }
+        for k in 0u64..groups.len() {
+            if !std.bytes.eq(groups[k].0.view_of(), names.guard.nets[n].view_of()) { continue }
+            groups[k].1.push(i)
+            groups[k].2.push(path.join(names.name(i.to_u64())))
+            break
         }
-        if at.len() > 0u64 { l.write_to(names.guard.nets[n].view_of(), .Links { turn, at: move at, paths: move paths }) }
     }
+    groups
 }
 
 /// What changes in a folder: an entry made, removed, renamed, written or given other permissions,
@@ -546,14 +552,19 @@ priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: b
         list.guard = l.guard(dir, far)
         let loose = !all && read_first(l, turn, mut list, dir)
         if loose || read_details(l, turn, began, mut list, dir, path, std.u64.MAX) {
-            let links: Option<Listing> = if list.guard.nets.len() > 0u64 && list.far_links().len() > 0u64 { .Some(list.clone()) } else { .None }
+            let groups = if list.guard.nets.len() > 0u64 && list.far_links().len() > 0u64 { l.link_groups(path, list) } else {
+                []
+            }
             let page = page_of_one(path, move list, began)
             if loose {
                 page.whole = false
                 page.asked = Vec.filled<bool>(page.list.len(), false)
             }
             l.say(.Folder { turn, page: move page, watch })
-            if links is .Some(names) { l.ask_links(turn, path, names) }
+            for g in move groups {
+                let (net, at, paths) = move g
+                l.write_to(net.view_of(), .Links { turn, at: move at, paths: move paths })
+            }
         } else { l.say(.Dropped { watch }) }
         0
     } catch { e => e.code }

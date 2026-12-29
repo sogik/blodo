@@ -1,5 +1,11 @@
 namespace explorer
 
+/// Reads the news of the watched folders, as a turn of the window does.
+priv fn news(l: Line) -> Vec<i32> needs { Sys } {
+    let buf = std.bytes.Bytes.zeroed(16_384u64)
+    l.changed(mut buf.slice_mut(0u64, 16_384u64))
+}
+
 /// The next answer, or a stop if none comes in five seconds.
 fn hear(l: Line) -> Said {
     match move l.said.recv_timeout(5_000_000_000u64) {
@@ -47,14 +53,14 @@ test "a reader answers with the folder, sorted, and with a watch on it" {
                 _ => { assert false }
             }
             // A change in the folder reaches its watch, once however many events there are.
-            assert l.changed().len() == 0u64
+            assert news(l).len() == 0u64
             std.sys.Fs.write("$root/nuevo", b"x")?
             std.sys.Fs.write("$root/otro", b"x")?
-            assert l.changed() == [watched]
-            assert l.changed().len() == 0u64
+            assert news(l) == [watched]
+            assert news(l).len() == 0u64
             l.forget(watched)
             std.sys.Fs.write("$root/tarde", b"x")?
-            assert l.changed().len() == 0u64
+            assert news(l).len() == 0u64
 
             l.ask(.Folder { turn: 1u64, path: at(root, "no existe"), all: true })
             match move hear(l) {

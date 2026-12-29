@@ -683,3 +683,39 @@ test "the beginning of a file is read up to what is asked, or to its end" {
         assert times == 3u64
     }
 }
+
+test "every way of holding the camera turns a picture that is not square" {
+    let w = 19u64
+    let h = 13u64
+    let pix: Vec<u8> = []
+    for i in 0u64..w * h {
+        pix.push((i & 255u64).to_u8())
+        pix.push(((i * 7u64) & 255u64).to_u8())
+        pix.push(((i * 13u64) & 255u64).to_u8())
+        pix.push(255u8)
+    }
+    let im = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pix }
+    for turn in 1u8..=8u8 {
+        let out = turned(im.clone(), turn)
+        let (to_w, to_h) = if turn >= 5u8 { (h, w) } else { (w, h) }
+        assert out.w.to_u64() == to_w && out.h.to_u64() == to_h
+        for y in 0u64..to_h {
+            for x in 0u64..to_w {
+                // Where the old way says the point that goes here was.
+                let (px, py) = match turn {
+                    1u8 => (x, y),
+                    2u8 => (w - 1u64 - x, y)
+                    3u8 => (w - 1u64 - x, h - 1u64 - y)
+                    4u8 => (x, h - 1u64 - y)
+                    5u8 => (y, x)
+                    6u8 => (y, h - 1u64 - x)
+                    7u8 => (w - 1u64 - y, h - 1u64 - x)
+                    _ => (w - 1u64 - y, x)
+                }
+                let at = (py * w + px) * 4u64
+                let to = (y * to_w + x) * 4u64
+                for k in 0u64..4u64 { assert out.pixels[to + k] == im.pixels[at + k] }
+            }
+        }
+    }
+}

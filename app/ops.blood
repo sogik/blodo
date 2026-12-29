@@ -1860,7 +1860,7 @@ priv fn write_new(dir: std.os.DirFd, name: [u8], text: [u8]) needs { std.os.Libc
 /// Now, as notes say it.
 priv fn note_date() -> str needs { std.sys.Clock } {
     let secs = std.sys.Clock.wall().ns / 1_000_000_000
-    let t = local_moment(secs, Zone { since: [std.i64.MIN], offset: [zone_at(secs)] })
+    let t = moment_at(secs, Zone { since: [std.i64.MIN], offset: [zone_at(secs)] })
     "${t.date.year}-${two(t.date.month.to_i64())}-${two(t.date.day.to_i64())}T${two(t.hour)}:${two(t.minute)}:${two(((secs % 60) + 60) % 60)}"
 }
 

@@ -228,6 +228,9 @@ test "Ctrl wheel resizes the grid and its requested pictures" {
     let (width, height) = a.prints.due[0].room
     assert ui.engine.dispatch_host_event(up, mut w, mut a)
     assert a.plan().h > before.h && a.plan().across < before.across
+    // The pictures of the new size are wanted once the wheel stops.
+    assert a.prints.due[0].room == (width, height)
+    a.now = a.zoom_at
     a.want_prints()
     let (wide, high) = a.prints.due[0].room
     assert wide > width && high > height
@@ -235,4 +238,34 @@ test "Ctrl wheel resizes the grid and its requested pictures" {
     assert a.plan() == before && a.pane.goal == goal
     assert ui.engine.dispatch_host_event(ui.engine.HostEvent { mods: 0u32, b: -384, ..up }, mut w, mut a)
     assert a.plan() == before && a.pane.goal > goal
+}
+
+/// Where the filter marks a name, as `from` and `len`, or where it does not.
+priv fn mark(text: str, query: str) -> (u64, u64) {
+    match match_in(text, Words.of(query), 0u64) {
+        .Some(h) => (h.from, h.len)
+        _ => (NONE, 0u64)
+    }
+}
+
+test "a filter finds its word once, wherever the letters are folded to" {
+    assert mark("foto.png", "to") == (2u64, 2u64)
+    assert mark("foto.png", "FOTO") == (0u64, 4u64)
+    assert mark("Canción.mp3", "cion") == (3u64, 4u64)
+    // An accent takes one place on the screen, and folding it does not move the mark.
+    assert mark("año nuevo", "año") == (0u64, 3u64)
+    assert mark("München", "nch") == (2u64, 3u64)
+    assert mark("über", "ber") == (1u64, 3u64)
+    // A letter that becomes two in the search still marks the one letter.
+    assert mark("Straße", "strasse") == (0u64, 6u64)
+    assert mark("Straße", "e") == (5u64, 1u64)
+    // Wide letters take two places each.
+    assert mark("日本.png", "本") == (2u64, 2u64)
+    assert mark("日本語", "本語") == (2u64, 4u64)
+    // Not there at all, or only in the middle of what a letter became.
+    assert mark("foto", "zz") == (NONE, 0u64)
+    assert mark("straße", "ssx") == (NONE, 0u64)
+    // It begins at the letter, and takes as many whole letters as the word needs.
+    assert mark("straße", "sse") == (4u64, 2u64)
+    assert mark("", "a") == (NONE, 0u64)
 }

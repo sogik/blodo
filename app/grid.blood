@@ -29,7 +29,11 @@ fn App.zoom_grid(mut a: App, dy: f32, precise: bool) {
     let scale = std.num.max(0.75, std.num.min(2.0, a.grid_scale - steps / 8.0))
     // Discard only movement past a limit so reversing direction takes one step.
     if (scale == 2.0 && a.grid_pull < 0.0) || (scale == 0.75 && a.grid_pull > 0.0) { a.grid_pull = 0.0 }
-    if scale != a.grid_scale { a.keep_place({ mut a => a.grid_scale = scale }) }
+    if scale != a.grid_scale {
+        // The pictures of the new scale are wanted once the wheel stops.
+        a.zoom_at = a.now + ZOOM_WAIT
+        a.keep_place({ mut a => a.grid_scale = scale })
+    }
 }
 
 pub fn App.plan(a: App) -> Plan {

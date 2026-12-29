@@ -1,5 +1,11 @@
 namespace explorer
 
+/// Reads the news of the watched folders, as a turn of the window does.
+priv fn changes(l: Line) -> Vec<i32> needs { Sys } {
+    let buf = std.bytes.Bytes.zeroed(16_384u64)
+    l.changed(mut buf.slice_mut(0u64, 16_384u64))
+}
+
 /// A line for each setting, as the file has them.
 priv fn settled(s: Settings) -> str {
     let tongue = if s.tongue is .Some(t) { "${t}" } else { "-" }
@@ -230,7 +236,7 @@ test "the window hears when the desktop changes its colours" {
             std.sys.Fs.write("$root/kdeglobals.new", raw("[Colors:Window]\nBackgroundNormal=$colour\n"))?
             std.sys.Fs.rename("$root/kdeglobals.new", "$root/kdeglobals")?
             if a.day_watch >= 0 {
-                a.changed(l.changed())
+                a.changed(changes(l))
                 assert std.text.starts_with(wishes(mut a), "mira los colores")
             }
             l.tell_colours()
@@ -238,12 +244,12 @@ test "the window hears when the desktop changes its colours" {
             assert a.light() == light && a.day_watch >= 0
             // Asking for it is not a change.
             a.wants.clear()
-            a.changed(l.changed())
+            a.changed(changes(l))
             assert wishes(mut a) == ""
         }
         // Written in place, too.
         std.sys.Fs.write("$root/kdeglobals", b"[Colors:Window]\nBackgroundNormal=1,1,1\n")?
-        a.changed(l.changed())
+        a.changed(changes(l))
         assert std.text.starts_with(wishes(mut a), "mira los colores")
         // Another theme stops looking.
         let watch = a.day_watch
@@ -279,7 +285,7 @@ test "the window takes the colours of Omarchy, and those of the next theme" {
         assert a.palette() == .Some(had) && !a.light() && a.look().paper == ui.Color.from_rgb(0x1a1b26u32, 1.0)
         let stamp = a.chrome_stamp()
         a.wants.clear()
-        a.changed(l.changed())
+        a.changed(changes(l))
         assert wishes(mut a) == ""
         // As Omarchy does it: the old one goes, the new one takes its place, and its name is written.
         std.sys.Fs.create_dir("$now/next-theme")?
@@ -288,10 +294,10 @@ test "the window takes the colours of Omarchy, and those of the next theme" {
         // Whoever asks just then finds no theme, but goes on waiting for the next one.
         l.tell_colours()
         assert a.hear(hear(l)) && a.palette() is .None && a.day_watch >= 0
-        let _ = l.changed()
+        let _ = changes(l)
         std.sys.Fs.rename("$now/next-theme", "$now/theme")?
         a.wants.clear()
-        a.changed(l.changed())
+        a.changed(changes(l))
         assert std.text.starts_with(wishes(mut a), "mira los colores")
         l.tell_colours()
         assert a.hear(hear(l)) && a.light()
