@@ -140,8 +140,8 @@ priv fn crate_card(a: App, look: Look, ways: Vec<std.bytes.Bytes>, mut v: ui.Vie
     let y = ((a.size.h - CRATE_H) / 2.0).round()
     v.stack("crate", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         card(a, look, ui.Rect.new(x, y, CARD_W, CRATE_H), mut v)
-        let what = if ways.len() == 1u64 { fit(line_of(last_part(ways[0u64].view_of())), 30u64) } else { a.t.count_of(ways.len(), a.t.item) }
-        say(mut v, fill(a.t.pack_what, [what]), x + 24.0, y + 18.0, CARD_W - 48.0, 28.0, look.text, font_bold(18.0))
+        let what = if ways.len() == 1u64 { line_of(last_part(ways[0u64].view_of())) } else { a.t.count_of(ways.len(), a.t.item) }
+        say(mut v, title_with(a.t.pack_what, what, CARD_W - 48.0), x + 24.0, y + 18.0, CARD_W - 48.0, 28.0, look.text, font_bold(18.0))
         let forms = offered()
         for i in 0u64..forms.len() { chip(look, forms[i], x + 24.0 + chip_x(forms, i), y + FORMS_Y, OFFERED[i].0 == a.form, mut v) }
         say(mut v, a.pack_hint(), x + 24.0, y + FORMS_Y + CHIP + 8.0, CARD_W - 48.0, 22.0, if a.pack_problem() is .Some(_) { look.bright } else { look.soft }, font(SMALL))

@@ -53,13 +53,35 @@ test "every language has twelve months and buttons that fit" {
     for s in TONGUES {
         let t = s.tongue.texts()
         let n: u64 = 0u64
-        for m in std.text.split(t.months, " ") {
-            assert letters(m) == 3u64
+        for m in std.text.split(t.dates.months, " ") {
+            assert m.len > 0u64
             n += 1u64
         }
         assert n == 12u64
+        // The longest dates still leave a gap with the column before.
+        let z = Zone { since: [std.i64.MIN], offset: [0] }
+        for month in 0i64..12 {
+            let at: i64 = 1_703_419_200 + month * 30 * 86_400 + 12 * 3_600 // from 2023-12-24 12:00 on
+            for now in [at, at + 86_400, at + 2 * 86_400, at + 400 * 86_400] { assert letters(t.date_text(at, now, z)).to_f32() * ADVANCE_SMALL < 112.0 + 14.0 }
+        }
         // Those that have the same room whatever they say.
         for text in [t.cancel.clone(), t.erase_yes.clone(), t.pack_yes.clone(), t.batch_yes.clone()] { assert letters(text) <= 10u64 }
+    }
+}
+
+test "what the cards say fits in them, with a name of any length" {
+    let room: f32 = CARD_W - 48.0
+    let long = "an-uncommonly-long-name-for-a-file-that-somebody-kept.tar.gz"
+    for s in TONGUES {
+        let t = s.tongue.texts()
+        let lines = [t.erase_warn.clone(), t.pack_again.clone(), t.zip_how.clone(), t.zst_how.clone(), t.gz_how.clone(), t.xz_how.clone(), t.tar_how.clone(), t.write_name.clone(), t.slash_name.clone(), t.kept_name.clone(), t.long_name.clone()]
+        for text in lines { assert letters(text).to_f32() * ADVANCE_SMALL <= room }
+        for text in [t.erase_ask.clone(), t.pack_what.clone(), t.auth.title.clone(), t.auth.verify.clone()] {
+            let title = title_with(text, long, room)
+            assert letters(title).to_f32() * ADVANCE * 18.0 / TEXT <= room
+            assert std.text.contains(title, "an-unc")
+            assert std.text.contains(title_with(text, "nota.txt", room), "nota.txt")
+        }
     }
 }
 
@@ -107,6 +129,20 @@ test "the language comes from the code of the system" {
     assert tongue_of("") is .None
 }
 
+test "the code of the system finds the new languages" {
+    assert tongue_of("fr_CA.UTF-8") == .Some(.French)
+    assert tongue_of("pt_BR") == .Some(.Portuguese)
+    assert tongue_of("it_IT") == .Some(.Italian)
+    assert tongue_of("de_AT") == .Some(.German)
+    assert tongue_of("ja_JP.UTF-8") == .Some(.Japanese)
+    assert tongue_of("zh_CN.UTF-8") == .Some(.Chinese)
+    assert tongue_of("ar_EG.UTF-8") == .Some(.Arabic)
+    assert tongue_of("ca_ES.UTF-8") == .Some(.Catalan)
+    // Estonian is not German, and "item" is not Italian.
+    assert tongue_of("deb") is .None
+    assert tongue_of("item") is .None
+}
+
 test "numbers and dates in English" {
     assert ENGLISH.size_text(1_236_000_000u64) == "1.24 GB"
     assert ENGLISH.size_text(12_345u64) == "12.3 kB"
@@ -122,6 +158,26 @@ test "numbers and dates in English" {
     assert ENGLISH.date_text(now - 86_400, now, z) == "yesterday 12:32"
     assert ENGLISH.date_text(1_704_067_200, now, z) == "1 jan 0:00"
     assert ENGLISH.date_text(1_703_000_000, now, z) == "19 dec 2023"
+}
+
+test "numbers and dates in the new languages" {
+    assert FRENCH.size_text(1_236_000_000u64) == "1,24 Go"
+    assert FRENCH.size_text(12_345u64) == "12,3 ko"
+    assert FRENCH.count_text(12_345u64) == "12\u{202F}345"
+    // Nothing of something is called as one of it in French.
+    assert FRENCH.count_of(0u64, FRENCH.item) == "0 élément"
+    assert FRENCH.count_of(3u64, FRENCH.item) == "3 éléments"
+    let z = Zone { since: [std.i64.MIN], offset: [0] }
+    let now: i64 = 1_733_011_200 // 2024-12-01
+    // 2024-09-13 14:32, and the same day a year later.
+    assert JAPANESE.date_text(1_726_237_920, now, z) == "9月13日 14:32"
+    assert JAPANESE.date_text(1_726_237_920, 1_735_689_600, z) == "2024年9月13日"
+    assert GERMAN.date_text(1_694_563_200, now, z) == "13. Sep 2023"
+    assert CATALAN.date_text(1_694_563_200, now, z) == "13 set. 2023"
+    assert CATALAN.count_of(1u64, CATALAN.item) == "1 element"
+    // In Arabic what is counted goes first, and the mark at the start has it read from the right.
+    assert ARABIC.count_of(3u64, ARABIC.item) == "\u{200F}العناصر: 3"
+    assert ARABIC.date_text(1_694_563_200, now, z) == "\u{200F}13 سبتمبر 2023"
 }
 
 test "another language changes what the window says at once" {
@@ -159,7 +215,10 @@ test "the keys fit and the same headings start each group in every language" {
         for i in 0u64..keys.len() {
             let (chord, what) = key_entry(keys[i])
             assert what.len > 0u64
-            assert (chord.len == 0u64) == (key_entry(ENGLISH_KEYS[i]).0.len == 0u64)
+            let theirs = key_entry(ENGLISH_KEYS[i]).0
+            assert (chord.len == 0u64) == (theirs.len == 0u64)
+            // What is pressed with it, if anything, is the same.
+            assert std.bytes.starts_with(chord, "${s.tongue.texts().key_ctrl} ") == std.bytes.starts_with(theirs, "ctrl ")
             if i == 0u64 || i == KEYS_SPLIT { assert chord.len == 0u64 }
             assert letters(chord).to_f32() * ADVANCE < KEYS_CHORD
             assert letters(what).to_f32() * ADVANCE <= KEYS_COL - KEYS_CHORD - 12.0

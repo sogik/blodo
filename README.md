@@ -113,8 +113,10 @@ Where the speed comes from:
   its own.
 - **Undo** for copying, moving, renaming, and throwing away.
 - **Copy and paste to and from other programs**, such as Dolphin.
-- **Dark and light themes**, in English and Spanish. On Omarchy, the system theme takes the
-  colors of the desktop and follows them when they change.
+- **Ten languages**: English, Spanish, French, Portuguese, Italian, German, Japanese,
+  Simplified Chinese, Arabic, and Catalan. It starts in the one of the desktop.
+- **Dark and light themes**. On Omarchy, the system theme takes the colors of the desktop
+  and follows them when they change.
 - **Offline**: Blodo never connects to anything on its own.
 
 | Two panes | Quick Look | Bulk rename |
@@ -214,7 +216,8 @@ many there are. Names can be combined with filters:
 | `type:folder` | Folders only |
 | `type:file` | Everything but folders |
 
-They also work in Spanish, as in `tipo:carpeta`. With **Ctrl+F**, `trips ext:jpg` finds
+They also work in Spanish, French, Portuguese, Italian, German, and Catalan, as in `tipo:carpeta`,
+`type:dossier`, or `typ:ordner`. With **Ctrl+F**, `trips ext:jpg` finds
 `trips/beach.JPG` as well. To look for the filter itself, put a backslash before it:
 `\ext:pdf`.
 
@@ -262,7 +265,8 @@ a password are not supported.
 ### Settings
 
 **Ctrl+,** changes the theme, the language, where to start, whether one click opens, and
-hidden files. They are kept in `~/.config/explorer/settings.conf`.
+hidden files. They are kept in `~/.config/explorer/settings.conf`. Japanese, Chinese,
+and Arabic need a font of the system that has their letters, such as those of Noto.
 
 ## Building
 

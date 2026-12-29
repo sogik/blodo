@@ -840,6 +840,10 @@ pub fn Words.of(query: str) -> Words {
     w
 }
 
+/// They work in any language, whichever the window speaks.
+const FOLDERS_ONLY: [str; 7] = ["type:folder", "tipo:carpeta", "type:dossier", "tipo:pasta", "tipo:cartella", "typ:ordner", "tipus:carpeta"]
+const FILES_ONLY: [str; 7] = ["type:file", "tipo:archivo", "type:fichier", "tipo:arquivo", "tipo:file", "typ:datei", "tipus:fitxer"]
+
 /// Only complete filters are special. A backslash keeps a literal name searchable.
 priv fn Words.recognizes(token: [u8]) -> bool {
     let probe = Words {}
@@ -851,8 +855,8 @@ priv fn Words.filter_token(mut w: Words, token: [u8]) -> bool {
     let folded = std.bytes.Bytes.new()
     push_fold(mut folded, token)
     let part = folded.view_of()
-    if std.bytes.eq(part, b"type:folder") || std.bytes.eq(part, b"tipo:carpeta") { w.files = false; return true }
-    if std.bytes.eq(part, b"type:file") || std.bytes.eq(part, b"tipo:archivo") { w.folders = false; return true }
+    for word in FOLDERS_ONLY { if std.bytes.eq(part, word) { w.files = false; return true } }
+    for word in FILES_ONLY { if std.bytes.eq(part, word) { w.folders = false; return true } }
     let start = if std.bytes.starts_with(part, b"ext:") { 4u64 } else if std.bytes.starts_with(part, b"*.") { 2u64 } else { return false }
     if start == part.len { return false }
     let suffixes: Vec<std.bytes.Bytes> = []

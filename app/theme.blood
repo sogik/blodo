@@ -227,6 +227,13 @@ pub fn fit(text: str, room: u64) -> str {
     "${text[0u64..byte_of(text, room - tail - 2u64)]}…${text[from..text.len]}"
 }
 
+/// The title of a card `w` wide: `text` with `name` in it, and the name shorter when both do not fit.
+pub fn title_with(text: str, name: str, w: f32) -> str {
+    let room = (w / (ADVANCE * 18.0 / TEXT)).to_u64()
+    let own = letters(fill(text, [""]))
+    fill(text, [fit(name, if room > own { std.num.min(room - own, 30u64) } else { 0u64 })])
+}
+
 /// Where the letter starts that no longer fits whole in the first `n`.
 pub fn byte_of(text: str, n: u64) -> u64 {
     let i: u64 = 0u64

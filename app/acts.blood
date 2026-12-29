@@ -34,14 +34,14 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
             Item { act: .Open, label: a.t.open.clone(), keys: a.t.key_enter.clone(), on: true }
             Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "", on: true }
             Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
-            Item { act: .Unpack, label: a.t.unpack_there.clone(), keys: "ctrl e", on: true }
-            Item { act: .Reveal, label: a.t.reveal.clone(), keys: "ctrl ${a.t.key_enter}", on: a.pane.count == 1u64 }
-            Item { act: .Copy, label: a.t.copy.clone(), keys: "ctrl c", on: true, gap: true }
-            Item { act: .Cut, label: a.t.cut.clone(), keys: "ctrl x", on: true }
+            Item { act: .Unpack, label: a.t.unpack_there.clone(), keys: "${a.t.key_ctrl} e", on: true }
+            Item { act: .Reveal, label: a.t.reveal.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: a.pane.count == 1u64 }
+            Item { act: .Copy, label: a.t.copy.clone(), keys: "${a.t.key_ctrl} c", on: true, gap: true }
+            Item { act: .Cut, label: a.t.cut.clone(), keys: "${a.t.key_ctrl} x", on: true }
             a.over_item(true)
             a.over_item(false)
             Item { act: .Rename, label: if a.pane.count > 1u64 { a.t.rename_many.clone() } else { a.t.rename.clone() }, keys: "f2", on: true, gap: true }
-            Item { act: .Pack, label: a.t.pack.clone(), keys: "ctrl ${a.t.key_shift} e", on: true }
+            Item { act: .Pack, label: a.t.pack.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} e", on: true }
             Item { act: .CopyPath, label: a.t.copy_path.clone(), keys: "", on: true }
             a.like_item()
             Item { act: .Trash, label: a.t.throw.clone(), keys: a.t.key_delete.clone(), on: true, gap: true }
@@ -51,31 +51,31 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
         if !a.two() { out.retain({ it => !(it.act is .CopyOver | .MoveOver) }) }
         return out
     }
-    let paste = Item { act: .Paste, label: a.t.paste.clone(), keys: "ctrl v", on: true }
+    let paste = Item { act: .Paste, label: a.t.paste.clone(), keys: "${a.t.key_ctrl} v", on: true }
     if !some {
         return [
-            Item { act: .NewFolder, label: a.t.new_folder.clone(), keys: "ctrl ${a.t.key_shift} n", on: true }
+            Item { act: .NewFolder, label: a.t.new_folder.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} n", on: true }
             move paste
             Item { act: .Terminal, label: a.t.terminal.clone(), keys: "f4", on: true, gap: true }
             Item { act: .Connect, label: a.t.remote.connect.clone(), keys: "", on: true }
             Item { act: .CopyPath, label: a.t.copy_path.clone(), keys: "", on: true }
             a.like_item()
-            Item { act: .Settings, label: a.t.settings.clone(), keys: "ctrl ,", on: true, gap: true }
+            Item { act: .Settings, label: a.t.settings.clone(), keys: "${a.t.key_ctrl} ,", on: true, gap: true }
             Item { act: .Help, label: a.t.keys_title.clone(), keys: "f1", on: true }
         ]
     }
     let out: Vec<Item> = [
         Item { act: .Open, label: a.t.open.clone(), keys: a.t.key_enter.clone(), on: true }
-        Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "ctrl ${a.t.key_enter}", on: true }
+        Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: true }
         Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
-        Item { act: .Unpack, label: a.t.unpack_here.clone(), keys: "ctrl e", on: true }
-        Item { act: .Copy, label: a.t.copy.clone(), keys: "ctrl c", on: true, gap: true }
-        Item { act: .Cut, label: a.t.cut.clone(), keys: "ctrl x", on: true }
+        Item { act: .Unpack, label: a.t.unpack_here.clone(), keys: "${a.t.key_ctrl} e", on: true }
+        Item { act: .Copy, label: a.t.copy.clone(), keys: "${a.t.key_ctrl} c", on: true, gap: true }
+        Item { act: .Cut, label: a.t.cut.clone(), keys: "${a.t.key_ctrl} x", on: true }
         move paste
         a.over_item(true)
         a.over_item(false)
         Item { act: .Rename, label: if a.pane.count > 1u64 { a.t.rename_many.clone() } else { a.t.rename.clone() }, keys: "f2", on: true, gap: true }
-        Item { act: .Pack, label: a.t.pack.clone(), keys: "ctrl ${a.t.key_shift} e", on: true }
+        Item { act: .Pack, label: a.t.pack.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} e", on: true }
         Item { act: .CopyPath, label: a.t.copy_path.clone(), keys: "", on: true }
         a.like_item()
         Item { act: .Trash, label: a.t.throw.clone(), keys: a.t.key_delete.clone(), on: true, gap: true }
@@ -94,7 +94,7 @@ priv fn App.over_item(a: App, copy: bool) -> Item {
 /// The entry that makes folders favourites, or the opposite.
 priv fn App.like_item(a: App) -> Item {
     let paths = a.liked()
-    Item { act: .Like, label: if a.all_favourites(paths) { a.t.unlike.clone() } else { a.t.like.clone() }, keys: "ctrl d", on: paths.len() > 0u64 }
+    Item { act: .Like, label: if a.all_favourites(paths) { a.t.unlike.clone() } else { a.t.like.clone() }, keys: "${a.t.key_ctrl} d", on: paths.len() > 0u64 }
 }
 
 /// Opens the menu with its corner at `x`, `y` of the window, or as near as it fits.

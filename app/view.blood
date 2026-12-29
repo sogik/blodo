@@ -99,15 +99,23 @@ priv fn say(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, colo
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y + ((h - tall) / 2.0).floor(), w, tall), color, font })
 }
 
+/// How wide a text is drawn. Only one with letters of another font has to be measured.
+priv fn wide_of(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
+    let bytes: [u8] = text
+    // From here on there are no more letters of the Latin alphabet, and `…` and the like are of the font.
+    for b in bytes { if b >= 0xD6u8 && b < 0xE2u8 || b >= 0xE3u8 { return v.measure_text(text, font) } }
+    letters(text).to_f32() * font.size_pt * 0.6
+}
+
 /// A small text that ends at `right`.
 priv fn say_right(mut v: ui.View<Msg>, text: str, right: f32, y: f32, h: f32, color: ui.Color) {
-    let w = letters(text).to_f32() * ADVANCE_SMALL
+    let w = wide_of(mut v, text, font(SMALL))
     say(mut v, text, (right - w).round(), y, w + 4.0, h, color, font(SMALL))
 }
 
 /// A text with its middle in the middle of `x` and `x + w`.
 priv fn say_mid(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
-    let wide = letters(text).to_f32() * font.size_pt * 0.6
+    let wide = wide_of(mut v, text, font)
     say(mut v, text, (x + (w - wide) / 2.0).round(), y, wide + 8.0, h, color, font)
 }
 
@@ -198,7 +206,7 @@ priv fn other_buttons(path: std.path.OsPath, menu: bool, mut v: ui.View<Msg>) {
 // Shared by the chrome whose colors and labels follow the window settings.
 fn App.chrome_stamp(a: App) -> u64 {
     let p = a.palette() ?? Palette { paper: 0u32, text: 0u32, accent: 0u32 }
-    ui.Stamp.stamp((a.light(), a.tongue is .Spanish, a.size, (p.paper, p.text, p.accent)))
+    ui.Stamp.stamp((a.light(), a.chosen(.Language), a.size, (p.paper, p.text, p.accent)))
 }
 
 // The bar at the top
@@ -273,6 +281,8 @@ pub fn is_under(path: [u8], dir: [u8]) -> bool {
 
 /// A name on one line: a name may hold a line break, and would then draw over its neighbours.
 pub fn line_of(name: [u8]) -> str {
+    // Only what the window says itself can ask to be read from right to left, not a name.
+    if std.bytes.starts_with(name, "\u{200F}") { return line_of(name[3u64..name.len]) }
     for i in 0u64..name.len {
         if name[i] < 32u8 || name[i] == 127u8 {
             let clean = name.to_vec()
@@ -747,7 +757,7 @@ pub fn item_at(items: Vec<Item>, x: f32, y: f32) -> u64 {
     NONE
 }
 
-priv const CARD_W: f32 = 460.0
+pub const CARD_W: f32 = 460.0
 /// How tall a chip is.
 priv const CHIP: f32 = 30.0
 priv const CARD_H: f32 = 168.0
@@ -758,8 +768,8 @@ priv fn confirm(a: App, look: Look, paths: Vec<std.path.OsPath>, yes: bool, mut 
     let top = v.style(ui.Style { overlay: true })
     v.stack("confirm", ui.Box { h: .Fill, style: top }) { mut v =>
         card(a, look, ui.Rect.new(x, y, CARD_W, CARD_H), mut v)
-        let what = if paths.len() == 1u64 { fit(line_of(leaf(paths[0u64])), 28u64) } else { a.t.count_of(paths.len(), a.t.item) }
-        say(mut v, fill(a.t.erase_ask, [what]), x + 24.0, y + 20.0, CARD_W - 48.0, 28.0, look.text, font_bold(18.0))
+        let what = if paths.len() == 1u64 { line_of(leaf(paths[0u64])) } else { a.t.count_of(paths.len(), a.t.item) }
+        say(mut v, title_with(a.t.erase_ask, what, CARD_W - 48.0), x + 24.0, y + 20.0, CARD_W - 48.0, 28.0, look.text, font_bold(18.0))
         say(mut v, a.t.erase_warn, x + 24.0, y + 52.0, CARD_W - 48.0, 22.0, look.soft, font(SMALL))
         choice(look, a.t.cancel, x + CARD_W - 24.0 - 232.0, y + CARD_H - 52.0, 104.0, !yes, mut v)
         choice(look, a.t.erase_yes, x + CARD_W - 24.0 - 112.0, y + CARD_H - 52.0, 104.0, yes, mut v)
@@ -785,8 +795,9 @@ priv fn card(a: App, look: Look, at: ui.Rect, mut v: ui.View<Msg>) {
 }
 
 /// One of several, of which one is `on`.
-priv fn chip(look: Look, label: str, x: f32, y: f32, on: bool, mut v: ui.View<Msg>) {
-    let w = chip_w(label)
+priv fn chip(look: Look, label: str, x: f32, y: f32, on: bool, mut v: ui.View<Msg>) { chip_wide(look, label, x, y, chip_w(label), on, mut v) }
+
+priv fn chip_wide(look: Look, label: str, x: f32, y: f32, w: f32, on: bool, mut v: ui.View<Msg>) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, CHIP), fill: if on { look.wash } else { look.raised }, border_w: 1.0, border_color: if on { look.blood } else { look.edge }, radius: 2.0 })
     say_mid(mut v, label, x, y, w, CHIP - 1.0, if on { look.bright } else { look.soft }, if on { font_bold(TEXT) } else { font(TEXT) })
 }

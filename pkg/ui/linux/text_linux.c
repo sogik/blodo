@@ -741,8 +741,9 @@ static bool any_backward(const uint8_t *s, uint32_t len) {
 }
 
 // Shapes a run with letters of both kinds, by the rules of Unicode for a text that reads from left to
-// right. The marks that would turn letters around are not obeyed: they are only ever in the name of a
-// file to pass one ending off as another. False if there was no memory for it.
+// right, or from right to left if it starts with the mark for that (U+200F). The other marks that would
+// turn letters around are not obeyed: they are only ever in the name of a file to pass one ending off
+// as another. False if there was no memory for it.
 static bool shape_both_ways(UiShaper *sh, uint32_t *n, hb_font_t *own, FT_Face ft, UiChainOpen open, void *who, const uint8_t *s, uint32_t len) {
     typedef struct {
         FriBidiChar        c;
@@ -770,7 +771,7 @@ static bool shape_both_ways(UiShaper *sh, uint32_t *n, hb_font_t *own, FT_Face f
         if (FRIBIDI_IS_EXPLICIT(type[i]) || FRIBIDI_IS_ISOLATE(type[i])) type[i] = FRIBIDI_TYPE_BN;
     }
     fribidi_get_bracket_types(c, (FriBidiStrIndex)count, type, bracket);
-    FriBidiParType whole = FRIBIDI_PAR_LTR;
+    FriBidiParType whole = count > 0u && c[0] == 0x200Fu ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
     bool known = fribidi_get_par_embedding_levels_ex(type, bracket, (FriBidiStrIndex)count, &whole, level) != 0;
     for (uint32_t i = 0u; known && i < count; ) {
         uint32_t end = i;

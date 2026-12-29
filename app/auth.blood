@@ -658,7 +658,7 @@ priv fn auth_card(a: App, look: Look, c: AuthCard, mut v: ui.View<Msg>) {
         // keeps the one bound on the window from being reached.
         v.key(.Hotkey { id: START }, ui.Mods {}, .Start)
         card(a, look, ui.Rect.new(x, y, g.w, g.h), mut v)
-        let title = if c.question { fill(a.t.auth.verify, [fit(c.label, 30u64)]) } else { fill(a.t.auth.title, [fit(c.label, 30u64)]) }
+        let title = title_with(if c.question { a.t.auth.verify } else { a.t.auth.title }, c.label, g.inner)
         say(mut v, title, x + 24.0, y + 18.0, g.inner, 28.0, look.text, font_bold(18.0))
 
         if c.question {

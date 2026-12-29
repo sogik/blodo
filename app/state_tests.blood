@@ -1064,6 +1064,8 @@ test "what the filter found is marked where it is" {
 test "a name with a line break stays on its line" {
     assert line_of(b"uno\ndos") == "uno?dos"
     assert line_of(b"normal") == "normal"
+    // The mark that has a text read from the right is not for names.
+    assert line_of("\u{200F}\u{200F}normal") == "normal"
 }
 
 test "resizing keeps the list inside" {

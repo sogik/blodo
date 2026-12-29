@@ -321,3 +321,20 @@ test "incomplete filters stay literal and a link keeps its type as details arriv
     }
     assert Words.of("\u{301}").is_empty()
 }
+
+test "the filters of a type have their word in each language" {
+    for q in FOLDERS_ONLY { assert !Words.of(q).files && Words.of(q).folders }
+    for q in FILES_ONLY { assert Words.of(q).files && !Words.of(q).folders }
+    // The sheet of the keys only shows those that work.
+    for s in TONGUES {
+        let seen: u64 = 0u64
+        for line in s.tongue.keys() {
+            let (chord, _what) = key_entry(line)
+            if std.text.starts_with(chord, "typ") || std.text.starts_with(chord, "tip") {
+                assert Words.of(chord).filtered()
+                seen += 1u64
+            }
+        }
+        assert seen == 2u64
+    }
+}

@@ -1,12 +1,12 @@
 /// How sizes, dates and counts read in each language.
 namespace explorer
 
-priv const UNITS: [str; 7] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"]
+priv const UNITS: [str; 7] = ["", "k", "M", "G", "T", "P", "E"]
 priv const POWERS: [u64; 3] = [1u64, 10u64, 100u64]
 
 /// `bytes` with three digits and a decimal unit: "532 B", "1.24 MB", "18.5 GB".
 pub fn Texts.size_text(t: Texts, bytes: u64) -> str {
-    if bytes < 1_000u64 { return "$bytes B" }
+    if bytes < 1_000u64 { return "$bytes ${t.numbers.byte}" }
     let unit: u64 = 1u64
     let one: u64 = 1_000u64
     while unit < 6u64 && bytes / one >= 1_000u64 {
@@ -25,7 +25,7 @@ pub fn Texts.size_text(t: Texts, bytes: u64) -> str {
             unit += 1u64
         }
     }
-    "${decimal(digits, after, t.point)} ${UNITS[unit]}"
+    "${decimal(digits, after, t.numbers.point)} ${UNITS[unit]}${t.numbers.byte}"
 }
 
 /// `digits` with `point` before the last `after` of them.
@@ -50,7 +50,7 @@ pub fn took_text(ns: u64) -> str {
 }
 
 /// `n` in groups of three once it is long enough: "1,234", and in Spanish "1234" and "12.345".
-pub fn Texts.count_text(t: Texts, n: u64) -> str { if n < t.group_from { "$n" } else { grouped(n, t.group) } }
+pub fn Texts.count_text(t: Texts, n: u64) -> str { if n < t.numbers.group_from { "$n" } else { grouped(n, t.numbers.group) } }
 
 priv fn grouped(n: u64, mark: str) -> str {
     if n < 1_000u64 { return "$n" }
@@ -61,7 +61,7 @@ priv fn grouped(n: u64, mark: str) -> str {
 
 /// "1 folder", "12 folders".
 pub fn Texts.count_of(t: Texts, n: u64, what: Noun) -> str {
-    if n == 1u64 { "1 ${what.one}" } else { "${t.count_text(n)} ${what.many}" }
+    fill(t.numbers.count, [t.count_text(n), if n == 1u64 || n == 0u64 && t.numbers.zero_is_one { what.one.clone() } else { what.many.clone() }])
 }
 
 /// When the local clock changes, asked once so that drawing a date never calls the system.
@@ -118,10 +118,10 @@ pub fn Zone.at(z: Zone, secs: i64) -> i64 {
 
 /// Month `n`, from 1 on, as `months` says it.
 priv fn Texts.month(t: Texts, n: u64) -> str {
-    let raw: [u8] = t.months
+    let raw: [u8] = t.dates.months
     let from: u64 = 0u64
     for _k in 1u64..n { from = std.bytes.find_byte(raw, from, raw.len, ' ') + 1u64 }
-    t.months[from..std.bytes.find_byte(raw, from, raw.len, ' ')].clone()
+    t.dates.months[from..std.bytes.find_byte(raw, from, raw.len, ' ')].clone()
 }
 
 /// Years 0 and 9999, so that a broken date on disk never stops the list.
@@ -147,10 +147,10 @@ pub fn Texts.date_text(t: Texts, secs: i64, now: i64, z: Zone) -> str {
     let m = local_moment(secs, z)
     let n = local_moment(now, z)
     let clock = "${m.hour}:${two(m.minute)}"
-    if m.day == n.day { return "${t.today} $clock" }
-    if m.day == n.day - 1 { return "${t.yesterday} $clock" }
+    if m.day == n.day { return "${t.dates.today} $clock" }
+    if m.day == n.day - 1 { return "${t.dates.yesterday} $clock" }
     let month = t.month(m.date.month.to_u64())
-    let day = m.date.day.to_u64()
-    if m.date.year == n.date.year { return "$day $month $clock" }
-    "$day $month ${m.date.year}"
+    let day = "${m.date.day.to_u64()}"
+    if m.date.year == n.date.year { return "${fill(t.dates.this_year, [day, month])} $clock" }
+    fill(t.dates.other_year, [day, month, "${m.date.year}"])
 }

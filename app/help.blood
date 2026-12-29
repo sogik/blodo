@@ -1,7 +1,20 @@
 /// The sheet that says what each key does.
 namespace explorer
 
-pub fn Tongue.keys(t: Tongue) -> [str; 49] { match t { .English => ENGLISH_KEYS, .Spanish => SPANISH_KEYS } }
+pub fn Tongue.keys(t: Tongue) -> [str; 49] {
+    match t {
+        .English => ENGLISH_KEYS
+        .Spanish => SPANISH_KEYS
+        .French => FRENCH_KEYS
+        .Portuguese => PORTUGUESE_KEYS
+        .Italian => ITALIAN_KEYS
+        .German => GERMAN_KEYS
+        .Japanese => JAPANESE_KEYS
+        .Chinese => CHINESE_KEYS
+        .Arabic => ARABIC_KEYS
+        .Catalan => CATALAN_KEYS
+    }
+}
 
 /// The entry that starts the second column, when there is room for two.
 pub const KEYS_SPLIT: u64 = 24u64

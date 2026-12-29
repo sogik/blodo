@@ -448,15 +448,34 @@ test "each chip of the card is where it is drawn, in every language" {
         for i in 0u64..rows.len() {
             assert letters(KNOBS[i].label(t)).to_f32() * ADVANCE + 24.0 < CHIPS_X
             let mid = SHEET_TOP + i.to_f32() * SHEET_ROW + CHIP / 2.0
+            if KNOBS[i] is .Language { continue }
             for k in 0u64..rows[i].len() {
                 let left = CHIPS_X + chip_x(rows[i], k)
                 assert left + chip_w(rows[i][k]) <= CARD_W - 24.0
-                assert sheet_spot(rows, left + 1.0, mid) == .Chip { row: i, to: k }
-                assert sheet_spot(rows, left + chip_w(rows[i][k]) - 1.0, mid) == .Chip { row: i, to: k }
+                assert sheet_spot(rows, 0u64, left + 1.0, mid) == .Chip { row: i, to: k }
+                assert sheet_spot(rows, 0u64, left + chip_w(rows[i][k]) - 1.0, mid) == .Chip { row: i, to: k }
             }
-            assert sheet_spot(rows, 30.0, mid) == .Blank
+            assert sheet_spot(rows, 0u64, 30.0, mid) == .Blank
         }
-        assert sheet_spot(rows, CARD_W - 20.0, 20.0) == .Close
-        assert sheet_spot(rows, -1.0, 20.0) == .Outside && sheet_spot(rows, 20.0, sheet_h() + 1.0) == .Outside
+        assert sheet_spot(rows, 0u64, CARD_W - 20.0, 20.0) == .Close
+        assert sheet_spot(rows, 0u64, -1.0, 20.0) == .Outside && sheet_spot(rows, 0u64, 20.0, sheet_h() + 1.0) == .Outside
+    }
+}
+
+test "the arrows beside the language go round all of them" {
+    let rows = sheet_rows(ENGLISH)
+    let row: u64 = 1u64
+    assert KNOBS[row] is .Language
+    let mid = SHEET_TOP + row.to_f32() * SHEET_ROW + CHIP / 2.0
+    let n = TONGUES.len()
+    let name = CHIPS_X + NAME_X
+    let after = name + name_w() + 8.0
+    assert after + ARROW <= CARD_W - 24.0
+    for on in 0u64..n {
+        let back = (on + n - 1u64) % n
+        let next = (on + 1u64) % n
+        for x in [CHIPS_X, CHIPS_X + ARROW - 1.0] { assert sheet_spot(rows, on, x, mid) == .Chip { row, to: back } }
+        for x in [name, after - 9.0, after, after + ARROW - 1.0] { assert sheet_spot(rows, on, x, mid) == .Chip { row, to: next } }
+        for x in [CHIPS_X - 1.0, name - 1.0, after - 1.0, after + ARROW] { assert sheet_spot(rows, on, x, mid) == .Blank }
     }
 }

@@ -2,13 +2,23 @@
 namespace explorer
 
 pub const ENGLISH: Texts = Texts {
-    point: "."
-    group: ","
-    group_from: 1_000u64
-    months: "jan feb mar apr may jun jul aug sep oct nov dec"
-    today: "today"
-    yesterday: "yesterday"
+    numbers: NumberTexts {
+        byte: "B"
+        zero_is_one: false
+        point: "."
+        group: ","
+        group_from: 1_000u64
+        count: "{0} {1}"
+    }
+    dates: DateTexts {
+        months: "jan feb mar apr may jun jul aug sep oct nov dec"
+        today: "today"
+        yesterday: "yesterday"
+        this_year: "{0} {1}"
+        other_year: "{0} {1} {2}"
+    }
 
+    key_ctrl: "ctrl"
     key_enter: "enter"
     key_shift: "shift"
     key_space: "space"

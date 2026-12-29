@@ -464,14 +464,36 @@ pub fn sheet_h() -> f32 { SHEET_TOP + KNOBS.len().to_f32() * SHEET_ROW + 14.0 }
 @derive(Copy, Eq, Show)
 pub enum SheetSpot { Outside, Blank, Close, Chip { row: u64, to: u64 } }
 
-/// What is at `x`, `y` from the corner of the card, whose rows have these chips.
-pub fn sheet_spot(rows: Vec<Vec<str>>, x: f32, y: f32) -> SheetSpot {
+/// The languages do not fit side by side: the one there is goes between two arrows. It always takes
+/// the room of the longest, so that the arrows stay under the pointer.
+priv const ARROW: f32 = 30.0
+priv const NAME_X: f32 = ARROW + 8.0
+
+fn name_w() -> f32 {
+    let w: f32 = 0.0
+    for s in TONGUES { w = std.num.max(w, chip_w(s.name)) }
+    w
+}
+
+/// The language that pressing at `x` of its row leads to from number `on`, or `NONE`. Its name goes
+/// to the next one, as the arrow after it does.
+priv fn tongue_under(on: u64, x: f32) -> u64 {
+    let n = TONGUES.len()
+    let after = NAME_X + name_w() + 8.0
+    if x >= 0.0 && x < ARROW { return (on + n - 1u64) % n }
+    if x >= NAME_X && x < after - 8.0 || x >= after && x < after + ARROW { return (on + 1u64) % n }
+    NONE
+}
+
+/// What is at `x`, `y` from the corner of the card, whose rows have these chips, with the language
+/// number `on`.
+pub fn sheet_spot(rows: Vec<Vec<str>>, on: u64, x: f32, y: f32) -> SheetSpot {
     if x < 0.0 || y < 0.0 || x >= CARD_W || y >= sheet_h() { return .Outside }
     if x >= CARD_W - 50.0 && y < 50.0 { return .Close }
     for i in 0u64..rows.len() {
         let top = SHEET_TOP + i.to_f32() * SHEET_ROW
         if y < top || y >= top + CHIP { continue }
-        let to = chip_under(rows[i], x - CHIPS_X)
+        let to = if KNOBS[i] is .Language { tongue_under(on, x - CHIPS_X) } else { chip_under(rows[i], x - CHIPS_X) }
         if to != NONE { return .Chip { row: i, to } }
     }
     .Blank
@@ -485,6 +507,7 @@ priv fn sheet(a: App, look: Look, at: u64, mut v: ui.View<Msg>) {
     let x = ((a.size.w - CARD_W) / 2.0).round()
     let y = ((a.size.h - h) / 2.0).round()
     let rows = sheet_rows(a.t)
+    let tongue = a.chosen(.Language)
     v.stack("settings", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         card(a, look, ui.Rect.new(x, y, CARD_W, h), mut v)
         say(mut v, a.t.settings, x + 24.0, y + 18.0, CARD_W - 80.0, 28.0, look.text, font_bold(18.0))
@@ -494,11 +517,18 @@ priv fn sheet(a: App, look: Look, at: u64, mut v: ui.View<Msg>) {
             if i == at { block(mut v, x + 12.0, top + 8.0, 3.0, 14.0, look.blood) }
             say(mut v, KNOBS[i].label(a.t), x + 24.0, top, CHIPS_X - 24.0, CHIP - 1.0, if i == at { look.text } else { look.soft }, font(TEXT))
             let on = a.chosen(KNOBS[i])
+            if KNOBS[i] is .Language {
+                let w = name_w()
+                chip_wide(look, "‹", x + CHIPS_X, top, ARROW, false, mut v)
+                chip_wide(look, rows[i][on], x + CHIPS_X + NAME_X, top, w, true, mut v)
+                chip_wide(look, "›", x + CHIPS_X + NAME_X + w + 8.0, top, ARROW, false, mut v)
+                continue
+            }
             for k in 0u64..rows[i].len() { chip(look, rows[i][k], x + CHIPS_X + chip_x(rows[i], k), top, k == on, mut v) }
         }
     }
     v.on_input { move e => match e.kind {
-        .Down { .. } => match sheet_spot(rows, e.x - x, e.y - y) {
+        .Down { .. } => match sheet_spot(rows, tongue, e.x - x, e.y - y) {
             .Outside | .Close => .Send(.Cancel)
             .Chip { row, to } => .Send(.Set { row, to })
             .Blank => .Take

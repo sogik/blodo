@@ -4,17 +4,38 @@
 namespace explorer
 
 @derive(Copy, Eq, Show)
-pub enum Tongue { English, Spanish }
+pub enum Tongue { English, Spanish, French, Portuguese, Italian, German, Japanese, Chinese, Arabic, Catalan }
 
 pub struct Spoken { tongue: Tongue, code: str, name: str }
 
 /// Every language, with its code and what it calls itself.
-pub const TONGUES: [Spoken; 2] = [
+pub const TONGUES: [Spoken; 10] = [
     Spoken { tongue: .English, code: "en", name: "english" }
     Spoken { tongue: .Spanish, code: "es", name: "español" }
+    Spoken { tongue: .French, code: "fr", name: "français" }
+    Spoken { tongue: .Portuguese, code: "pt", name: "português" }
+    Spoken { tongue: .Italian, code: "it", name: "italiano" }
+    Spoken { tongue: .German, code: "de", name: "deutsch" }
+    Spoken { tongue: .Japanese, code: "ja", name: "日本語" }
+    Spoken { tongue: .Chinese, code: "zh", name: "简体中文" }
+    Spoken { tongue: .Arabic, code: "ar", name: "العربية" }
+    Spoken { tongue: .Catalan, code: "ca", name: "català" }
 ]
 
-pub fn Tongue.texts(t: Tongue) -> Texts { match t { .English => ENGLISH, .Spanish => SPANISH } }
+pub fn Tongue.texts(t: Tongue) -> Texts {
+    match t {
+        .English => ENGLISH
+        .Spanish => SPANISH
+        .French => FRENCH
+        .Portuguese => PORTUGUESE
+        .Italian => ITALIAN
+        .German => GERMAN
+        .Japanese => JAPANESE
+        .Chinese => CHINESE
+        .Arabic => ARABIC
+        .Catalan => CATALAN
+    }
+}
 
 /// The language a code is for, as in "es" or "es_ES.UTF-8".
 pub fn tongue_of(code: str) -> Option<Tongue> {
@@ -38,6 +59,35 @@ pub fn system_tongue() -> Tongue needs { std.sys.Env } {
 /// What one of something is called, and what several.
 @derive(std.Json)
 pub struct Noun { one: str, many: str }
+
+/// How numbers are written.
+@derive(std.Json)
+pub struct NumberTexts {
+    /// What a byte is called, which goes after the k of a thousand, the M of a million…
+    byte: str
+    /// Whether nothing of something is called as one of it: "0 fichier".
+    zero_is_one: bool
+    /// What goes before the decimals.
+    point: str
+    /// What goes between the thousands, in numbers from `group_from` on.
+    group: str
+    group_from: u64
+    /// 0: how many, 1: what of.
+    count: str
+}
+
+/// How the days are written.
+@derive(std.Json)
+pub struct DateTexts {
+    /// The twelve of them, in few letters.
+    months: str
+    today: str
+    yesterday: str
+    /// 0: the day, 1: the month.
+    this_year: str
+    /// The same, and 2: the year.
+    other_year: str
+}
 
 /// What undo says. Apart from the rest because Blood makes no JSON of a struct with many more fields
 /// than `Texts` has.
@@ -100,18 +150,12 @@ pub struct AuthTexts {
 pub struct Texts {
     // Numbers and dates
 
-    /// What goes before the decimals.
-    point: str
-    /// What goes between the thousands, in numbers from `group_from` on.
-    group: str
-    group_from: u64
-    /// The twelve of them, in few letters.
-    months: str
-    today: str
-    yesterday: str
+    numbers: NumberTexts
+    dates: DateTexts
 
     // Keys, as the menu calls them
 
+    key_ctrl: str
     key_enter: str
     key_shift: str
     key_space: str
