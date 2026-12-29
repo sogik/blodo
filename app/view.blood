@@ -185,6 +185,9 @@ priv fn other_buttons(path: std.path.OsPath, menu: bool, mut v: ui.View<Msg>) {
     } }
 }
 
+// Shared by the chrome whose colors and labels follow the window settings.
+fn App.chrome_stamp(a: App) -> u64 { ui.Stamp.stamp((a.light(), a.tongue is .Spanish, a.size)) }
+
 // The bar at the top
 
 priv fn bar(a: App, look: Look, mut v: ui.View<Msg>) {
@@ -289,7 +292,9 @@ pub fn crumbs_that_fit(list: Vec<Crumb>, room: f32) -> (bool, u64) {
 
 priv fn crumbs_row(a: App, look: Look, mut v: ui.View<Msg>) {
     let pill = v.style(ui.Style { bg: .Some(look.paper), border_w: 1.0, border: .Some(look.line), hover_border: .Some(look.edge), radius: 3.0, clip_children: true })
-    v.row("crumbs", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: pill }) { mut v =>
+    let rev = ui.Stamp.stamp((a.chrome_stamp(), a.pane.page.path.view_of(), a.home.view_of(), a.drives.len()))
+    for d in a.drives { rev = ui.stamp_mix(rev, ui.Stamp.stamp(d.path.view_of())) }
+    v.row_rev("crumbs", rev, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: pill }) { mut v =>
         let list = a.crumbs()
         let n = list.len()
         let taken = 12.0 + 3.0 * 38.0 + 8.0 + 8.0 + 12.0 + (if a.size.w < 760.0 { 150.0 } else { 230.0 }) + 12.0
@@ -321,7 +326,18 @@ priv fn crumbs_row(a: App, look: Look, mut v: ui.View<Msg>) {
 // The side: places, and the disks as vials
 
 priv fn side(a: App, look: Look, mut v: ui.View<Msg>) {
-    v.stack("side", ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    let rev = ui.Stamp.stamp((a.chrome_stamp(), a.pane.page.path.view_of(), a.home.view_of(), a.places.len()))
+    for p in a.places {
+        rev = ui.stamp_mix(rev, ui.Stamp.stamp((match p.what {
+            .Home => 0u8, .Desktop => 1u8, .Downloads => 2u8, .Documents => 3u8, .Pictures => 4u8,
+            .Music => 5u8, .Videos => 6u8, .Projects => 7u8, .Favourite => 8u8
+        }, p.path.view_of())))
+    }
+    for d in a.drives {
+        // The text changes when an outstanding request crosses the timeout, even without a reply.
+        rev = ui.stamp_mix(rev, ui.Stamp.stamp((d.path.view_of(), d.used, d.free, d.silent(a.now))))
+    }
+    v.col_rev("side", rev, ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         block(mut v, SIDE - 1.0, 0.0, 1.0, a.size.h, look.line)
         v.scroll("rows", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 10.0, right: 0.0, bottom: 8.0 } }) { mut v =>
             let hot = v.style(ui.Style { hover_bg: .Some(look.hover) })
@@ -578,37 +594,47 @@ priv fn void(look: Look, what: str, how: str, w: f32, h: f32, mut v: ui.View<Msg
 
 priv fn foot(a: App, look: Look, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(look.panel), clip_children: true })
-    v.row("foot", ui.Box { h: .Fixed { pt: FOOT }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: ground }) { mut v =>
-        let job = a.busy()
-        // A long copy fills the foot from the left.
-        if job is .Some(e) && e.total > 0u64 {
-            let part = std.num.min((e.done.to_f64() / e.total.to_f64()).to_f32(), 1.0)
-            block(mut v, 0.0, 0.0, a.size.w * part, FOOT, look.wash)
-            block(mut v, 0.0, 0.0, a.size.w * part, 2.0, look.blood)
-        } else { block(mut v, 0.0, 0.0, a.size.w, 1.0, look.line) }
-
-        let undo = false
-        let color = look.soft
-        // What just happened is told first, also while something else goes on.
-        let text = if a.pane.trip is .Some(t) && a.now >= a.pane.asked_at + SLOW_AFTER {
-                fill(if a.now < a.pane.asked_at + LATE_AFTER { a.t.reading } else { a.t.late }, [if t.path.is_empty() { a.t.the_bin.clone() } else { line_of(leaf(t.path)) }])
-            }
-            else if a.note is .Some(n) {
-                undo = n.undo
-                color = if n.bad { look.bright } else { look.text }
-                n.text.clone()
-            } else if job is .Some(e) { a.progress_text(e) } else { a.summary() }
-        v.stack("say", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, text, 0.0, 0.0, 4_000.0, FOOT - 1.0, color, font(SMALL)) }
-        if undo { small_button(look, "undo", a.t.undo, .Undo, mut v) }
-        if job is .Some(e) { small_button(look, "stop", a.t.stop, .StopJob { id: e.id }, mut v) }
-        if undo || job is .Some(_) { () } else if a.pane.hunt.on { small_button(look, "dig", a.t.this_folder, .Dig { on: false }, mut v) }
-        else if a.pane.query.value.len > 0u64 && !a.in_bin() { small_button(look, "dig", a.t.subfolders, .Dig { on: true }, mut v) }
-        quiet_button(look, "view", if a.settings.grid { a.t.as_list } else { a.t.as_grid }, .ShowAs { grid: !a.settings.grid }, mut v)
-        v.spacer("s1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
-        quiet_button(look, "help", a.t.keys_title, .Help, mut v)
-        v.spacer("s2", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
-        quiet_button(look, "settings", a.t.settings, .Settings, mut v)
+    let box = ui.Box { h: .Fixed { pt: FOOT }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: ground }
+    // Trips, notices, job progress and hunts have their own time- or input-dependent text.
+    if a.pane.trip is .Some(_) || a.note is .Some(_) || a.errands.len() > 0u64 || a.pane.hunt.on {
+        v.row("foot", box) { mut v => foot_contents(a, look, mut v) }
+        return
     }
+    let summary = ui.Stamp.stamp((a.pane.rows.len(), a.pane.whole, a.pane.count, a.pane.weight))
+    let rev = ui.Stamp.stamp((a.chrome_stamp(), summary, a.settings.grid, (a.pane.query.value.len > 0u64, a.in_bin())))
+    v.row_rev("foot", rev, box) { mut v => foot_contents(a, look, mut v) }
+}
+
+priv fn foot_contents(a: App, look: Look, mut v: ui.View<Msg>) {
+    let job = a.busy()
+    // A long copy fills the foot from the left.
+    if job is .Some(e) && e.total > 0u64 {
+        let part = std.num.min((e.done.to_f64() / e.total.to_f64()).to_f32(), 1.0)
+        block(mut v, 0.0, 0.0, a.size.w * part, FOOT, look.wash)
+        block(mut v, 0.0, 0.0, a.size.w * part, 2.0, look.blood)
+    } else { block(mut v, 0.0, 0.0, a.size.w, 1.0, look.line) }
+
+    let undo = false
+    let color = look.soft
+    // What just happened is told first, also while something else goes on.
+    let text = if a.pane.trip is .Some(t) && a.now >= a.pane.asked_at + SLOW_AFTER {
+            fill(if a.now < a.pane.asked_at + LATE_AFTER { a.t.reading } else { a.t.late }, [if t.path.is_empty() { a.t.the_bin.clone() } else { line_of(leaf(t.path)) }])
+        }
+        else if a.note is .Some(n) {
+            undo = n.undo
+            color = if n.bad { look.bright } else { look.text }
+            n.text.clone()
+        } else if job is .Some(e) { a.progress_text(e) } else { a.summary() }
+    v.stack("say", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, text, 0.0, 0.0, 4_000.0, FOOT - 1.0, color, font(SMALL)) }
+    if undo { small_button(look, "undo", a.t.undo, .Undo, mut v) }
+    if job is .Some(e) { small_button(look, "stop", a.t.stop, .StopJob { id: e.id }, mut v) }
+    if undo || job is .Some(_) { () } else if a.pane.hunt.on { small_button(look, "dig", a.t.this_folder, .Dig { on: false }, mut v) }
+    else if a.pane.query.value.len > 0u64 && !a.in_bin() { small_button(look, "dig", a.t.subfolders, .Dig { on: true }, mut v) }
+    quiet_button(look, "view", if a.settings.grid { a.t.as_list } else { a.t.as_grid }, .ShowAs { grid: !a.settings.grid }, mut v)
+    v.spacer("s1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+    quiet_button(look, "help", a.t.keys_title, .Help, mut v)
+    v.spacer("s2", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+    quiet_button(look, "settings", a.t.settings, .Settings, mut v)
 }
 
 /// A word of the foot that can be pressed.

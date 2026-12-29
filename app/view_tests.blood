@@ -1,0 +1,217 @@
+namespace explorer
+
+priv fn chrome_fixture(count: u64) -> App {
+    let a = App.new(path("/home/test"), path("/home/test/Trash"))
+    a.places = [
+        Place { what: .Home, path: path("/home/test") },
+        Place { what: .Desktop, path: path("/home/test/Desktop") },
+        Place { what: .Downloads, path: path("/home/test/Downloads") },
+        Place { what: .Documents, path: path("/home/test/Documents") },
+        Place { what: .Pictures, path: path("/home/test/Pictures") },
+        Place { what: .Favourite, path: path("/home/test/Work/current") },
+        Place { what: .Favourite, path: path("/mnt/archive/Work/current") },
+    ]
+    a.drives = [
+        Drive { path: path("/"), used: 80_000_000_000u64, free: 40_000_000_000u64 },
+        Drive { path: path("/mnt/archive"), used: 720_000_000_000u64, free: 280_000_000_000u64 },
+        Drive { path: path("/mnt/share"), used: 0u64, free: 0u64, far: true, asked: 1u64 },
+    ]
+    let dir = "/home/test/Work/current/2026/december/assets/source"
+    let l = Listing {}
+    for i in 0u64..count {
+        let name = "project-document-${100_000u64 + i}.txt"
+        l.push(name, 8u8)
+    }
+    for i in 0u64..count {
+        l.meta[i].known = true
+        l.meta[i].size = i * 1_024u64
+    }
+    a.go(path(dir))
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: Page { path: path(dir), roots: [path(dir)], list: move l, whole: true }, watch: -1 })
+    for name in ["/home/test/Documents", "/mnt/archive/Work/current", "/mnt/share/team", "/home/test/Downloads"] {
+        a.open_behind(path(name))
+    }
+    a.wants.clear()
+    a
+}
+
+/// Capture the text, geometry and colors actually encoded by the headless window.
+priv struct ChromeCapture {
+    window: ui.Window = ui.Window.headless(.Dark)
+    stamp: u64 = 0u64
+}
+
+impl ui.engine.Backend for ChromeCapture {
+    fn present(mut sh: ChromeCapture, decl: ui.engine.Decl, shown: ui.engine.Shown, out: ui.engine.Projected, kind: ui.engine.FrameKind) {
+        ui.engine.Backend.present(mut sh.window, decl, shown, out, kind)
+        let fb = sh.window.core.fb
+        let bytes = if fb.text.len() > 0u64 { fb.text.view_of() } else { decl.bytes.view_of() }
+        let stamp = ui.Stamp.stamp((fb.runs.len(), fb.quads.len()))
+        for r in fb.runs {
+            let from = r.byte_off.to_u64()
+            let xywh = std.simd.f32x4.to_array(r.rect)
+            let ink = r.rgba
+            stamp = ui.stamp_mix(stamp, ui.Stamp.stamp(bytes[from..from + r.byte_len.to_u64()]))
+            stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((xywh[0], xywh[1], xywh[2], xywh[3])))
+            stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((ink[0], ink[1], ink[2], ink[3])))
+        }
+        for q in fb.quads {
+            let xywh = std.simd.f32x4.to_array(q.rect)
+            let ink = std.simd.f16x4.to_array(q.fill)
+            stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((xywh[0], xywh[1], xywh[2], xywh[3])))
+            stamp = ui.stamp_mix(stamp, ui.Stamp.stamp((ink[0].to_f32(), ink[1].to_f32(), ink[2].to_f32(), ink[3].to_f32())))
+        }
+        sh.stamp = stamp
+    }
+
+    fn access(mut sh: ChromeCapture, a: ui.engine.Access) { () }
+    fn fullscreen(mut sh: ChromeCapture) { () }
+    fn projects_paint() -> bool { false }
+}
+
+/// Compare the first frame after a change with a fresh scene, then check replay of that frame.
+priv fn same_chrome(a: App, mut w: ui.Scene<Msg>, mut sh: ChromeCapture) {
+    let cold = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let expected = ChromeCapture {}
+    let _ = cold.step_outline_with(a, mut expected, ui.OutlineText {}, draw)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert sh.stamp == expected.stamp
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert sh.stamp == expected.stamp
+}
+
+test "chrome replay follows colors, language, paths, places and drives immediately" {
+    let a = chrome_fixture(40u64)
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    same_chrome(a, mut w, mut sh)
+    a.settings.theme = .System
+    a.day = true
+    same_chrome(a, mut w, mut sh)
+    a.speak(.Spanish)
+    same_chrome(a, mut w, mut sh)
+    a.drives[1u64].free = 500_000_000_000u64
+    same_chrome(a, mut w, mut sh)
+    a.now = a.drives[2u64].asked + SILENT_AFTER
+    same_chrome(a, mut w, mut sh)
+    a.places[5u64].what = .Projects
+    same_chrome(a, mut w, mut sh)
+    a.places[5u64].path = path("/home/test/Work")
+    same_chrome(a, mut w, mut sh)
+    let dir = "/mnt/archive/Work/current"
+    a.go(path(dir))
+    answer(mut a, dir, ["in-the-archive/"], 12)
+    same_chrome(a, mut w, mut sh)
+    a.drives[1u64].path = path("/mnt/archive/Work")
+    same_chrome(a, mut w, mut sh)
+}
+
+test "chrome replay follows selection, notices, tab switches, fields and viewport immediately" {
+    let a = chrome_fixture(40u64)
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    same_chrome(a, mut w, mut sh)
+    a.pick_only(1u64)
+    same_chrome(a, mut w, mut sh)
+    a.note = .Some(Note { text: "An error", bad: true, undo: false, until: NOTE_FOR })
+    same_chrome(a, mut w, mut sh)
+    a.note = .None
+    same_chrome(a, mut w, mut sh)
+    a.show_tab(1u64)
+    answer(mut a, a.pane.tabs[1u64].stop.path.to_str_lossy(), ["first", "second"], 13)
+    same_chrome(a, mut w, mut sh)
+    a.pick_only(0u64)
+    a.start_rename()
+    a.field.set("new name")
+    same_chrome(a, mut w, mut sh)
+    assert w.rect_of(name_id(false)) is .Some(_)
+    a.start_path()
+    same_chrome(a, mut w, mut sh)
+    assert w.rect_of(path_id()) is .Some(_)
+    a.mode = .Browse
+    a.pane.query.set("first")
+    a.refilter()
+    same_chrome(a, mut w, mut sh)
+    a.dig()
+    same_chrome(a, mut w, mut sh)
+    a.split()
+    same_chrome(a, mut w, mut sh)
+    let _ = a.cross()
+    same_chrome(a, mut w, mut sh)
+    let _ = a.resize(ui.Size { w: 940.0, h: 620.0 })
+    w.input(mut a, .Resize { width: a.size.w, height: a.size.h })
+    same_chrome(a, mut w, mut sh)
+    let _ = a.resize(ui.Size { w: 670.0, h: 620.0 })
+    w.input(mut a, .Resize { width: a.size.w, height: a.size.h })
+    same_chrome(a, mut w, mut sh)
+    assert w.rect_of(ui.key("root").child("all").child("mid").child("side")) is .None
+}
+
+test "chrome replay preserves tab hover, focus and pointer routing" {
+    let a = chrome_fixture(40u64)
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    same_chrome(a, mut w, mut sh)
+    let resting = sh.stamp
+    let tab = ui.key("root").child("all").child("mid").child("main").child("tabs").child("tab").index(1u64)
+    let .Some(at) = w.rect_of(tab) else {
+        assert false
+        return
+    }
+    let x = at.x + 12.0
+    let y = at.y + at.h / 2.0
+    w.input(mut a, .Move { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.hovered() == tab
+    assert sh.stamp != resting
+    let hovered = sh.stamp
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert sh.stamp == hovered
+    w.input(mut a, .Down { x, y })
+    assert a.pane.tab == 1u64
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.focused() == list_id(false)
+}
+
+test "chrome replay preserves the sidebar scroll position" {
+    let a = chrome_fixture(40u64)
+    let _ = a.resize(ui.Size { w: 1_180.0, h: 380.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    same_chrome(a, mut w, mut sh)
+    let top = sh.stamp
+    let rows = ui.key("root").child("all").child("mid").child("side").child("rows")
+    w.input(mut a, .Wheel { x: 80.0, y: 180.0, dy: 90.0, precise: true })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let pos = w.scroll_of(rows)
+    assert pos > 0.0
+    assert sh.stamp != top
+    let scrolled = sh.stamp
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.scroll_of(rows) == pos
+    assert sh.stamp == scrolled
+}
+
+test "chrome replay keeps warm frame heap use below the previous baseline" {
+    let a = chrome_fixture(12_000u64)
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ui.FakeShell {}
+    for i in 0u64..160u64 {
+        // Alternate scroll frames and redraws with the same offset.
+        a.pane.scroll = (i / 2u64).to_f64() * 12.0
+        w.invalidate()
+        let allocs = std.perf.heap_allocs()
+        let bytes = std.perf.heap_bytes()
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+        let used = std.perf.heap_allocs() - allocs
+        let size = std.perf.heap_bytes() - bytes
+        if i >= 48u64 {
+            assert used < 38u64
+            assert size < 2_848u64
+        }
+    }
+}

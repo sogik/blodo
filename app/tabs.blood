@@ -224,21 +224,33 @@ fn App.names_apart(a: App, paths: Vec<std.path.OsPath>) -> Vec<str> {
 priv fn tab_strip(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
     let n = p.tabs.len()
     let room = a.list_w() - NEXT_W
-    let (first, many, w) = tabs_that_fit(n, p.tab, room)
-    let names = a.tab_names(p)
-    v.row("tabs", ui.Box { h: .Fixed { pt: STRIP }, style: v.style(ui.Style { bg: .Some(look.panel), clip_children: true }) }) { mut v =>
+    let rev = ui.Stamp.stamp((a.chrome_stamp(), a.home.view_of(), room, (a.two(), right == a.right)))
+    let search = if p.finds() { ui.Stamp.stamp(p.query.value) } else { ui.Stamp.stamp("") }
+    rev = ui.stamp_mix(rev, ui.Stamp.stamp((n, p.tab, p.page.path.view_of(), search)))
+    for i in 0u64..n {
+        if i != p.tab {
+            let stop = p.tabs[i].stop
+            rev = ui.stamp_mix(rev, ui.Stamp.stamp((stop.path.view_of(), ui.Stamp.stamp(stop.query))))
+        }
+    }
+    v.row_rev("tabs", rev, ui.Box { h: .Fixed { pt: STRIP }, style: v.style(ui.Style { bg: .Some(look.panel), clip_children: true }) }) { mut v =>
+        let (first, many, w) = tabs_that_fit(n, p.tab, room)
+        let names = a.tab_names(p)
+        let active = v.style(ui.Style { bg: .Some(look.paper) })
+        let idle = v.style(ui.Style { hover_bg: .Some(look.raised) })
+        let close = v.style(ui.Style { radius: 2.0, hover_bg: .Some(look.line) })
         block(mut v, 0.0, STRIP - 1.0, a.size.w, 1.0, look.line)
         if many < n { arrow(look, "less", "‹", 24.0, first > 0u64, a.from(right, .ShowTab { ix: first.saturating_sub(1u64) }), mut v) }
         for i in first..first + many {
             let on = i == p.tab
-            let style = if on { v.style(ui.Style { bg: .Some(look.paper) }) } else { v.style(ui.Style { hover_bg: .Some(look.raised) }) }
+            let style = if on { active } else { idle }
             v.stack_at("tab", i, fixed(w, STRIP, style)) { mut v =>
                 if on { block(mut v, 0.0, 0.0, w, 2.0, look.stamp) }
                 block(mut v, w - 1.0, 0.0, 1.0, STRIP, look.line)
                 let (text, wide) = fit_label(mut v, names[i], (std.num.max(w - 14.0 - 34.0, 0.0) / ADVANCE).to_u64(), font(TEXT))
                 say(mut v, text, 14.0, 0.0, wide + 8.0, STRIP - 1.0, if on { look.text } else { look.soft }, font(TEXT))
                 v.col("end", ui.Box { pad: ui.Insets { left: w - 30.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    v.stack("shut", fixed(22.0, 22.0, v.style(ui.Style { radius: 2.0, hover_bg: .Some(look.line) }))) { mut v => say_mid(mut v, "×", 0.0, -1.0, 22.0, 22.0, if on { look.soft } else { look.dim }, font(17.0)) }
+                    v.stack("shut", fixed(22.0, 22.0, close)) { mut v => say_mid(mut v, "×", 0.0, -1.0, 22.0, 22.0, if on { look.soft } else { look.dim }, font(17.0)) }
                     v.on_click(a.from(right, .CloseTab { ix: i }))
                 }
             }
