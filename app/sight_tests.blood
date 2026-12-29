@@ -331,7 +331,7 @@ test "a long line takes several rows, cut between words" {
 
 /// Looks at `name`, which is in `root`.
 priv fn seen_at(root: str, name: str) -> Sight needs { Sys, std.os.Libc, std.sys.Process, std.tasks.Tasks } {
-    see(at(root, name), 0u64, (64u64, 64u64), [], false, { => true }) ?? .Coming
+    see(at(root, name), 0u64, (64u64, 64u64), [], false, false, { => true }) ?? .Coming
 }
 
 test "each thing is seen as what it is, whatever it is called" {
@@ -379,7 +379,7 @@ test "each thing is seen as what it is, whatever it is called" {
         for way in ["roto", "no hay", "nota.png/dentro"] { assert seen_at(root, way) is .Nothing { code: _ } }
         assert seen_at(root, "roto").sum() == "nothing (${std.os.ENOENT})"
         // What the system makes up says that it has no size, and it has something.
-        match see(std.path.OsPath.from_str("/proc/self/status"), 0u64, (64u64, 64u64), [], false, { => true }) {
+        match see(std.path.OsPath.from_str("/proc/self/status"), 0u64, (64u64, 64u64), [], false, false, { => true }) {
             .Some(.Script { text }) => { assert std.text.starts_with(text.text, "Name:") }
             _ => { assert false }
         }
@@ -395,7 +395,7 @@ test "nothing that could answer back is opened" {
         assert try { run_program([bytes_of("mkfifo"), bytes_of("$root/tubo")], 0, Progress {}, mut said, { _ => () })? } catch { Stopped {} => false, std.os.Errno { .. } => false }
         // Opening this pipe would wait for ever for somebody at the other end.
         assert seen_at(root, "tubo").sum() == "nothing (0)"
-        assert see(std.path.OsPath.from_str("/dev/zero"), 0u64, (64u64, 64u64), [], false, { => true }) is .Some(.Nothing { code: 0 })
+        assert see(std.path.OsPath.from_str("/dev/zero"), 0u64, (64u64, 64u64), [], false, false, { => true }) is .Some(.Nothing { code: 0 })
         // One with no permission says so, except to who may do anything.
         std.sys.Fs.write("$root/cerrado", b"secreto")?
         let _ = Sys.fchmodat(FROM_CWD, c_path(at(root, "cerrado").view_of()).view_of(), 0u32, 0)?
@@ -441,7 +441,7 @@ test "nothing comes back once nobody wants it" {
             let some = false
             for n in 0u64..12u64 {
                 let left: std.sync.Atomic<u64> = std.sync.Atomic.new(n)
-                let got = see(at(root, name), 0u64, (64u64, 64u64), [], false, { => if left.load(.Relaxed) == 0u64 { false } else {
+                let got = see(at(root, name), 0u64, (64u64, 64u64), [], false, false, { => if left.load(.Relaxed) == 0u64 { false } else {
                     let _ = left.fetch_sub(1u64, .Relaxed)
                     true
                 } })

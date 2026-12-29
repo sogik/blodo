@@ -219,6 +219,41 @@ fn still_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { w
     .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() })
 }
 
+/// A video or a song of which only a small picture matters, and how many seconds on to look at it.
+struct Film { path: std.path.OsPath, on: f64 = 0.0 }
+
+/// How it is read. What is whole by itself is the quickest to get, and it will do.
+priv fn Film.words(f: Film) -> Vec<std.bytes.Bytes> {
+    let out = words(["-protocol_whitelist", "file", "-threads", "1"], f.path)
+    if f.on > 0.0 { for w in words(["-skip_frame", "nokey", "-noaccurate_seek", "-ss", "${f.on}"], f.path) { out.push(w.clone()) } }
+    for w in words(["-i", ""], f.path) { out.push(w.clone()) }
+    out
+}
+
+/// Makes a picture fit in `room` as `fit_in` does, for points that may be wider than they are tall.
+/// Wherever it was, it counts as the first.
+priv fn made_to_fit(room: (u64, u64)) -> str {
+    let (w, h) = room
+    let less = "min(1,min($w/(iw*sar),$h/ih))"
+    "scale=w='max(1,round(iw*sar*$less))':h='max(1,round(ih*$less))',setpts=0"
+}
+
+/// The same for the grid, where there are many and only the picture matters. Starting one of these
+/// programs costs more than what it does with most videos, so nothing is asked about it first: it
+/// comes made to fit.
+fn stamp_of(film: Film, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
+    let places: Vec<f64> = if film.on > 0.0 { [film.on, 0.0] } else { [0.0] }
+    for on in places {
+        let argv = words(["ffmpeg", "-v", "error", "-nostdin", "-filter_threads", "1"], film.path)
+        for w in (Film { path: film.path.clone(), on }).words() { argv.push(w.clone()) }
+        for w in words(["-map", "0:v:0", "-vf", made_to_fit(room), "-frames:v", "1", "-f", "image2pipe", "-c:v", "qoi", "-"], film.path) { argv.push(w.clone()) }
+        let told = Order { argv: move argv, missing: NO_FFMPEG }.run(wanted)?
+        if picture_in(told.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: room.0, h: room.1 }) }
+        if on == 0.0 && told.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
+    }
+    .None
+}
+
 /// A photo of a kind that is not opened here. Nothing if it is not one.
 fn photo_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let whole = by_ffmpeg(path, [], [], wanted)?

@@ -1,0 +1,110 @@
+/// How far on to look at a video, from what the file itself says. To ask a program how long it lasts
+/// takes longer than to make the small picture that is wanted of it.
+namespace explorer
+
+/// The most parts of a file that are passed over before giving up.
+priv const PARTS_MOST: u64 = 64u64
+
+/// How many seconds on to look at a file of `size` bytes that begins with `first`. Many begin in black,
+/// so it is a tenth of the way. Of one that does not say how long it is, no more than that, whatever
+/// it has in it. Nothing if it lacks the part that tells about the rest, as one that has not come
+/// whole: hardly anything can be seen of it.
+fn far_on(file: std.os.Fd, first: [u8], size: u64) -> Option<f64> needs { std.os.Libc } {
+    let .Some(secs) = lasts(file, first) else { return .None }
+    .Some(if secs > 0.0 && secs < 1_000_000.0 { secs / 10.0 } else { std.f64.min(size.to_f64() / 12_500_000.0, 300.0) })
+}
+
+/// For how many seconds it goes on, or 0 if it does not say.
+priv fn lasts(file: std.os.Fd, first: [u8]) -> Option<f64> needs { std.os.Libc } {
+    if std.bytes.starts_with(first, b"\x1A\x45\xDF\xA3") { return .Some(lasts_mkv(file)) }
+    if first.len < 52u64 { return .Some(0.0) }
+    if std.bytes.starts_with(first, b"RIFF") && std.bytes.starts_with(first[24u64..28u64], b"avih") {
+        // How many millionths of a second each picture stays, and how many there are.
+        return .Some(std.bytes.load_u32_le(first, 32u64).to_f64() * std.bytes.load_u32_le(first, 48u64).to_f64() / 1_000_000.0)
+    }
+    for kind in [b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"] {
+        if std.bytes.starts_with(first[4u64..8u64], kind) { return lasts_mp4(file) }
+    }
+    .Some(0.0)
+}
+
+/// An mp4, and those like it, are boxes one after another. Each says how large it is and, in four
+/// letters, what it is. The length is in the one that tells about the rest, which may be the last.
+priv fn lasts_mp4(file: std.os.Fd) -> Option<f64> needs { std.os.Libc } {
+    let at: u64 = 0u64
+    for _i in 0u64..PARTS_MOST {
+        let some = some_at(file, at, 40u64)
+        let b = some.view_of()
+        if b.len < 40u64 { return .None }
+        let kind = b[4u64..8u64]
+        if std.bytes.starts_with(kind, b"mvhd") {
+            // How many ticks there are in a second, and how many it lasts. Some have room for longer ones.
+            let (ticks, all) = if b[8u64] == 1u8 { (std.bytes.load_u32_be(b, 28u64), std.bytes.load_u64_be(b, 32u64)) } else { (std.bytes.load_u32_be(b, 20u64), std.bytes.load_u32_be(b, 24u64).to_u64()) }
+            return .Some(if ticks == 0u32 { 0.0 } else { all.to_f64() / ticks.to_f64() })
+        }
+        let size = std.bytes.load_u32_be(b, 0u64).to_u64()
+        let begins: u64 = 8u64
+        if size == 1u64 {
+            size = std.bytes.load_u64_be(b, 8u64)
+            begins = 16u64
+        }
+        if size < begins { return .None }
+        at = at.saturating_add(if std.bytes.starts_with(kind, b"moov") { begins } else { size })
+    }
+    .None
+}
+
+/// In an mkv or a webm each thing is a number that says what it is, another that says how much it takes
+/// and what it has in it, which can be more of them.
+priv fn lasts_mkv(file: std.os.Fd) -> f64 needs { std.os.Libc } {
+    let at: u64 = 0u64
+    // How many nanoseconds a tick lasts.
+    let tick = 1_000_000.0
+    for _i in 0u64..PARTS_MOST {
+        let some = some_at(file, at, 24u64)
+        let b = some.view_of()
+        let (what, a) = number_from(b, 0u64)
+        let (much, n) = number_from(b, a)
+        if a == 0u64 || n == 0u64 { return 0.0 }
+        let from = a + n
+        let size = much & ((1u64 << (7u64 * n)) - 1u64)
+        let inside = b[from..std.num.min(from + size, b.len)]
+        match what {
+            // All of it, and what tells about it.
+            0x1853_8067u64 | 0x1549_A966u64 => { size = 0u64 }
+            0x2A_D7B1u64 => {
+                let sum: u64 = 0u64
+                for i in 0u64..std.num.min(inside.len, 7u64) { sum = (sum << 8u64) | inside[i].to_u64() }
+                tick = sum.to_f64()
+            }
+            0x4489u64 => {
+                let ticks = if inside.len == 8u64 { std.f64.from_bits(std.bytes.load_u64_be(inside, 0u64)) } else if inside.len == 4u64 { std.f32.from_bits(std.bytes.load_u32_be(inside, 0u64)).to_f64() } else { 0.0 }
+                return ticks * tick / 1_000_000_000.0
+            }
+            // From here on there are only pictures and sound.
+            0x1F43_B675u64 => { return 0.0 }
+            _ => ()
+        }
+        at = at.saturating_add(from + size)
+    }
+    0.0
+}
+
+/// The number that begins at `at`, and how many bytes it takes: one, and as many more as zeros it
+/// begins with. None if it is cut.
+priv fn number_from(b: [u8], at: u64) -> (u64, u64) {
+    if at >= b.len || b[at] == 0u8 { return (0u64, 0u64) }
+    let n = b[at].leading_zeros().to_u64() + 1u64
+    if at + n > b.len { return (0u64, 0u64) }
+    let sum: u64 = 0u64
+    for i in at..at + n { sum = (sum << 8u64) | b[i].to_u64() }
+    (sum, n)
+}
+
+/// What a file has from `at` on, `most` bytes or as many as there are.
+priv fn some_at(file: std.os.Fd, at: u64, most: u64) -> std.bytes.Bytes needs { std.os.Libc } {
+    let out = std.bytes.Bytes.zeroed(most)
+    let n = try { file.pread(mut out.slice_mut(0u64, most), at)? } catch { _ => 0u64 }
+    out.truncate(n)
+    out
+}

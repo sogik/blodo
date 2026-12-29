@@ -163,7 +163,7 @@ test "a program is heard as far as it is worth" {
 }
 
 priv fn leafed(doc: std.path.OsPath, page: u64, room: (u64, u64)) -> Sight needs { Sys, std.os.Libc, std.sys.Process, std.tasks.Tasks } {
-    see(doc, page, room, [], false, { => true }) ?? .Coming
+    see(doc, page, room, [], false, false, { => true }) ?? .Coming
 }
 
 test "a document shows a page of the size of the room, and as it is read" {
@@ -234,6 +234,45 @@ test "videos, covers and photos of other kinds are seen through ffmpeg" {
         let .Some(p) = photo_in(at(root, "tapa.png"), 128u64, 32u64, .Some(6u8), (64u64, 64u64), { => true })? else { assert false; return }
         assert (p.w, p.h, p.image.w, p.image.h) == (32u64, 128u64, 16u32, 64u32)
         assert colour_at(p, 8u64, 32u64) == "r"
+    }
+}
+
+priv fn film_in(root: str, name: str, on: f64) -> Film { Film { path: at(root, name), on } }
+
+test "a small picture of a video, whatever its shape and wherever it is looked at" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        // Red for a second and blue for the rest, with one picture whole by itself each second.
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=320x160:rate=5:duration=1", "-f", "lavfi", "-i", "color=blue:size=320x160:rate=5:duration=19", "-filter_complex", "concat", "-g", "5", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"])
+        if !made { return }
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=72x56:rate=5:duration=1", "-vf", "setsar=16/11", "-c:v", "mpeg4", "$root/ancho.mkv"])
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=blue:size=60x180:rate=5:duration=1", "-c:v", "mpeg2video", "$root/alto.mpg"])
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=440:duration=1", "-c:a", "flac", "$root/sin.flac"])
+        // From the start, further on, and past its end.
+        let looks: Vec<(f64, str)> = [(0.0, "r"), (2.5, "b"), (200.0, "b")]
+        for (on, colour) in looks {
+            let .Some(p) = stamp_of(film_in(root, "v.mp4", on), (64u64, 64u64), { => true })? else { assert false; return }
+            assert (p.image.w, p.image.h) == (64u32, 32u32)
+            assert colour_at(p, 32u64, 16u64) == colour
+        }
+        // Points that are wider than tall, further on than its only whole picture.
+        let .Some(wide) = stamp_of(film_in(root, "ancho.mkv", 0.5), (64u64, 64u64), { => true })? else { assert false; return }
+        assert (wide.image.w, wide.image.h) == (64u32, 34u32) && colour_at(wide, 10u64, 10u64) == "r"
+        // This kind has nothing past its end, so it is the first.
+        let .Some(tall) = stamp_of(film_in(root, "alto.mpg", 200.0), (64u64, 64u64), { => true })? else { assert false; return }
+        assert (tall.image.w, tall.image.h) == (21u32, 64u32) && colour_at(tall, 10u64, 32u64) == "b"
+        assert stamp_of(film_in(root, "sin.flac", 0.0), (64u64, 64u64), { => true })? is .None
+        // Never made larger than it is.
+        let .Some(whole) = stamp_of(film_in(root, "v.mp4", 0.0), (900u64, 900u64), { => true })? else { assert false; return }
+        assert (whole.image.w, whole.image.h) == (320u32, 160u32)
+        // Seen in the grid, it is a tenth of the way on, however little it takes.
+        match see(at(root, "v.mp4"), 0u64, (64u64, 64u64), [], false, true, { => true }) {
+            .Some(.Picture { pic }) => { assert colour_at(pic, 32u64, 16u64) == "b" }
+            _ => { assert false }
+        }
     }
 }
 

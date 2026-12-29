@@ -346,7 +346,7 @@ fn Line.answer(l: Line, move ask: Ask, far: bool) needs { Sys, Wake, std.os.Libc
         .View { quest, path, page, room } => {
             // In this order, so that `look_away` never misses one that has just begun.
             let _ = l.looking.fetch_add(1u64, .SeqCst)
-            let got = see(path, page, room, l.net_list(), far, { => l.glance.load(.SeqCst) <= quest })
+            let got = see(path, page, room, l.net_list(), far, false, { => l.glance.load(.SeqCst) <= quest })
             let _ = l.looking.fetch_sub(1u64, .SeqCst)
             if move got is .Some(sight) { l.say(.Viewed { quest, sight: move sight }) }
         }

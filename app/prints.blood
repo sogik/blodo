@@ -226,7 +226,7 @@ pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys
             let nets = l.net_list()
             // The way there may go through a link to a server.
             let got: Option<Sight> = if far_net(m.path, nets) is .Some(_) { .Some(.Nothing { code: 0 }) }
-                else { see(m.path, 0u64, m.room, nets, false, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
+                else { see(m.path, 0u64, m.room, nets, false, true, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
             let _ = l.looking.fetch_sub(1u64, .SeqCst)
             let done = got is .Some(_)
             if move got is .Some(sight) {

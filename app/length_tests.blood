@@ -1,0 +1,101 @@
+namespace explorer
+
+/// How many tenths of a second on it is looked at, if `size` is what it says to take.
+priv fn on_in(root: str, name: str, size: u64) -> Option<u64> needs { std.os.Libc } {
+    let home = try { std.os.DirFd.open_dir_bytes(std.path.OsPath.from_str(root).view_of())? } catch { _ => return .None }
+    defer std.os.DirFd.close_quiet(move home)
+    let file = try { home.open_at_bytes(name, std.os.O_RDONLY | std.os.O_CLOEXEC, 0u32)? } catch { _ => return .None }
+    defer std.os.close_quiet(move file)
+    let head = some_at(file, 0u64, 4_096u64)
+    let .Some(on) = far_on(file, head.view_of(), size) else { return .None }
+    .Some((on * 10.0).round().to_u64())
+}
+
+test "a video says itself how long it lasts" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        // The pictures first, with their size in the long way, and then what tells about them: 20,000
+        // ticks of a thousandth.
+        let mp4 = bytes_of(b"\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x01mdat\0\0\0\0\0\0\0\x200123456789abcdef\0\0\0\x74moov\0\0\0\x6Cmvhd\0\0\0\0\0\0\0\0\0\0\0\0")
+        let told = mp4.len()
+        mp4.push_u32_be(1_000u32)
+        mp4.push_u32_be(20_000u32)
+        for _i in 0u64..20u64 { mp4.push_u32_be(0u32) }
+        std.sys.Fs.write("$root/fin.mp4", mp4.view_of().to_vec())?
+        assert on_in(root, "fin.mp4", 90u64) == .Some(20u64)
+        // One that has not come whole lacks it.
+        std.sys.Fs.write("$root/corto.mp4", mp4.view_of()[0u64..56u64].to_vec())?
+        assert on_in(root, "corto.mp4", 90u64) is .None
+        // One that is being sent does not know how long it will be. It goes by what it takes.
+        mp4.put_u32_be(told + 4u64, 0u32)
+        std.sys.Fs.write("$root/vivo.mp4", mp4.view_of().to_vec())?
+        assert on_in(root, "vivo.mp4", 50_000_000u64) == .Some(40u64)
+        assert on_in(root, "vivo.mp4", 90_000_000_000u64) == .Some(3_000u64)
+        // Sizes that go nowhere, or further than there is.
+        for size in [0u32, 7u32, 0xFFFF_FFFFu32] {
+            mp4.put_u32_be(16u64, size)
+            std.sys.Fs.write("$root/malo.mp4", mp4.view_of().to_vec())?
+            assert on_in(root, "malo.mp4", 90u64) is .None
+        }
+        mp4.put_u32_be(16u64, 1u32)
+        mp4.put_u32_be(24u64, 0xFFFF_FFFFu32)
+        std.sys.Fs.write("$root/malo.mp4", mp4.view_of().to_vec())?
+        assert on_in(root, "malo.mp4", 90u64) is .None
+
+        // One of those that have room for longer ones.
+        let wide = bytes_of(b"\0\0\0\x08wide\0\0\0\x84moov\0\0\0\x78mvhd\x01\0\0\0")
+        wide.push_u64_be(1u64)
+        wide.push_u64_be(1u64)
+        wide.push_u32_be(600u32)
+        wide.push_u64_be(30_000u64)
+        for _i in 0u64..20u64 { wide.push_u32_be(0u32) }
+        std.sys.Fs.write("$root/largo.mov", wide.view_of().to_vec())?
+        assert on_in(root, "largo.mov", 90u64) == .Some(50u64)
+
+        // Without a size for all of it, as when it is made while it is seen: ticks of a millisecond, and
+        // the length in a short number and in a long one.
+        let begins = b"\x1A\x45\xDF\xA3\x84\0\0\0\0\x18\x53\x80\x67\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x11\x4D\x9B\x74\x82\0\0"
+        let rests: Vec<(std.bytes.Bytes, u64)> = [
+            (bytes_of(b"\x15\x49\xA9\x66\x8E\x2A\xD7\xB1\x83\x0F\x42\x40\x44\x89\x84\x46\xEA\x60\0"), 30u64),
+            (bytes_of(b"\x15\x49\xA9\x66\x92\x2A\xD7\xB1\x83\x0F\x42\x40\x44\x89\x88\x40\xDD\x4C\0\0\0\0\0"), 30u64),
+            // Without one, with one that is not a number, and cut.
+            (bytes_of(b"\x15\x49\xA9\x66\x80\x1F\x43\xB6\x75\xFF"), 4u64),
+            (bytes_of(b"\x15\x49\xA9\x66\x87\x44\x89\x84\x7F\xC0\0\0"), 4u64),
+            (bytes_of(b"\x15\x49\xA9\x66\x87\x44\x89"), 4u64),
+        ]
+        for (rest, on) in rests {
+            let mkv = bytes_of(begins)
+            mkv.push_bytes(rest.view_of())
+            std.sys.Fs.write("$root/uno.mkv", mkv.view_of().to_vec())?
+            assert on_in(root, "uno.mkv", 5_000_000u64) == .Some(on)
+        }
+
+        // 250 pictures of a twenty-fifth of a second.
+        let avi = bytes_of(b"RIFF\0\0\0\0AVI LIST\0\0\0\0hdrlavih\0\0\0\0")
+        for n in [40_000u32, 0u32, 0u32, 0u32, 250u32] { avi.push_u32_le(n) }
+        std.sys.Fs.write("$root/uno.avi", avi.view_of().to_vec())?
+        assert on_in(root, "uno.avi", 90u64) == .Some(10u64)
+        // Of the rest nothing is known.
+        std.sys.Fs.write("$root/uno.mpg", Vec.filled<u8>(100u64, 0u8))?
+        std.sys.Fs.write("$root/nada.mp4", b"")?
+        assert on_in(root, "uno.mpg", 25_000_000u64) == .Some(20u64) && on_in(root, "nada.mp4", 0u64) == .Some(0u64)
+    }
+}
+
+test "how long a video lasts is what those who make them say" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        if !has_program("ffmpeg") { return }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=2:duration=20", "-c:v", "mpeg4", "$root/fin.mp4"]) { return }
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-i", "$root/fin.mp4", "-c", "copy", "-movflags", "+faststart", "$root/antes.mp4"])
+        assert on_in(root, "fin.mp4", 90u64) == .Some(20u64) && on_in(root, "antes.mp4", 90u64) == .Some(20u64)
+        for name in ["uno.mov", "uno.m4v", "uno.mkv", "uno.avi"] {
+            assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=2:duration=20", "-c:v", "mpeg4", "$root/$name"])
+            assert on_in(root, name, 90u64) == .Some(20u64)
+        }
+    }
+}

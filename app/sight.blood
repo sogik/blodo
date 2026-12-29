@@ -67,17 +67,18 @@ priv const HEAD_MOST: u64 = 4_096u64
 priv const POINTS_MOST: u64 = 67_108_864u64
 
 /// Looks at `path`, at its page `page` if it is a document, for a room of so many points. Nothing
-/// comes back once `wanted` says no.
-fn see(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<std.bytes.Bytes>, far: bool, wanted: || -> bool from { wanted }) -> Option<Sight>
+/// comes back once `wanted` says no. A `small` one is for the grid: what else there is to know of it does
+/// not matter.
+fn see(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<std.bytes.Bytes>, far: bool, small: bool, wanted: || -> bool from { wanted }) -> Option<Sight>
     needs { Sys, std.os.Libc, std.sys.Process, std.tasks.Tasks }
 {
-    try { look_into(path, page, room, nets, far, wanted)? } catch {
+    try { look_into(path, page, room, nets, far, small, wanted)? } catch {
         std.os.Errno { code } => .Some(.Nothing { code })
         Stopped {} => .None
     }
 }
 
-priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<std.bytes.Bytes>, far: bool, wanted: || -> bool from { wanted }) -> Option<Sight>
+priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<std.bytes.Bytes>, far: bool, small: bool, wanted: || -> bool from { wanted }) -> Option<Sight>
     needs { Sys, std.os.Libc, std.sys.Process, std.tasks.Tasks } fails { std.os.Errno, Stopped }
 {
     if !wanted() { return .None }
@@ -127,7 +128,7 @@ priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<
     // Whatever its name says, a text is a text.
     if !drawing && text_in(first, stx.size > HEAD_MOST) is .None {
         let icon = file_icon(name, 0u8)
-        let shot: Option<Picture> = if icon == ICON_PHOTO { photo_of(path, room, wanted)? } else if icon == ICON_VIDEO || icon == ICON_SONG { still_of(path, room, wanted)? } else { .None }
+        let shot: Option<Picture> = if icon == ICON_PHOTO { photo_of(path, room, wanted)? } else if icon != ICON_VIDEO && icon != ICON_SONG { .None } else if small { stamp_of(Film { path: path.clone(), on: if icon == ICON_SONG { 0.0 } else { far_on(file, first, stx.size) ?? 0.0 } }, room, wanted)? } else { still_of(path, room, wanted)? }
         if shot is .Some(p) { return .Some(.Picture { pic: move p }) }
     }
     // What the system makes up as it is read says that it has no size.
