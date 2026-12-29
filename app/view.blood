@@ -640,7 +640,8 @@ pub fn App.summary(a: App) -> str {
     let shown = a.pane.rows.len()
     let here = if a.pane.hunt.on { a.hunt_text() } else if a.pane.query.value.len > 0u64 { fill(a.t.some_of, [a.t.count_text(shown), a.t.count_of(a.pane.whole, a.t.item)]) } else { a.t.count_of(shown, a.t.item) }
     if a.pane.count == 0u64 { return here }
-    let size = if a.pane.weight > 0u64 { ", ${a.t.size_text(a.pane.weight)}" } else { "" }
+    // Half a sum would be taken for all of it.
+    let size = if a.pane.unsized > 0u64 && !a.pane.page.whole { "…" } else if a.pane.weight > 0u64 { ", ${a.t.size_text(a.pane.weight)}" } else { "" }
     "$here   ${a.t.count_of(a.pane.count, a.t.picked)}$size"
 }
 

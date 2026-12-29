@@ -392,6 +392,7 @@ priv fn App.stay(mut a: App) {
     a.pane.partial = false
     // Its answer is for a question nobody asks any more.
     a.pane.turn += 1u64
+    a.pane.page.forget_asked()
     a.settle()
 }
 

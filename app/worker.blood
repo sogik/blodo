@@ -3,7 +3,11 @@
 namespace explorer
 
 pub enum Ask {
-    Folder { turn: u64, path: std.path.OsPath }
+    /// Unless `all` of it is wanted, a large one may come with the details of its first rows alone.
+    Folder { turn: u64, path: std.path.OsPath, all: bool }
+    /// The details of some entries of a folder that came without them: those of `names`, whose numbers
+    /// in it are `at`, of the page `stamp`.
+    Few { turn: u64, path: std.path.OsPath, at: Vec<u32>, names: Listing, stamp: u64 }
     /// Everything thrown away, from the trash of every disk.
     Bin { turn: u64, own: std.path.OsPath }
     /// A folder the user may open next, after question `turn`.
@@ -32,6 +36,12 @@ pub enum Said {
     /// for the entries `at`, and `Folder` closes the answer.
     Names { turn: u64, page: Page }
     Details { turn: u64, at: Vec<u32>, meta: Vec<Meta> }
+    /// Answers `Few`. The numbers are those of the page `stamp`, which is the one that was asked
+    /// about, and not those of another that came in between.
+    Few { turn: u64, at: Vec<u32>, meta: Vec<Meta>, stamp: u64 }
+    /// The folder at that path is not the one that was read, so what is in it now says nothing of the
+    /// entries that were asked about. It is read again.
+    Moved { turn: u64, stamp: u64, at: Vec<u32> }
     /// Every question about a folder ends with one of these three.
     Folder { turn: u64, page: Page, watch: i32 }
     Failed { turn: u64, path: std.path.OsPath, code: i32, watch: i32 }
@@ -77,7 +87,21 @@ pub struct Page {
     took: u64 = 0u64
     /// It has every detail.
     whole: bool = false
+    /// Which entries have been asked about, in a folder whose details only come when they are asked
+    /// for. In any other there is none.
+    asked: Vec<bool> = []
+    /// Which page it is: an answer about one is not taken for another.
+    stamp: u64 = 0u64
 }
+
+/// Whether the details that it lacks have to be asked for.
+fn Page.loose(p: Page) -> bool { p.asked.len() > 0u64 }
+
+/// No answer will come to what has been asked about it.
+fn Page.forget_asked(mut p: Page) { p.asked = Vec.filled<bool>(p.asked.len(), false) }
+
+/// Whether nobody knows the size of a file. Nobody looks at that of a folder.
+fn Page.unsized(p: Page, i: u64) -> bool { !p.list.meta[i].known && !p.list.is_dir(i) }
 
 pub fn Page.entry(p: Page, i: u64) -> std.path.OsPath { p.roots[p.list.meta[i].root.to_u64()].join(p.list.name(i)) }
 
@@ -141,6 +165,8 @@ pub struct Line {
     /// How long one entry may take, in nanoseconds, before the disk counts as slow. Asking for
     /// what is in memory takes less than one thousand.
     pace: u64 = 4_000u64
+    /// How many entries a folder has for its details to wait until they are to be seen.
+    loose: u64 = LOOSE_MIN
     /// The window to wake, or 0.
     host: std.sync.Atomic<u64>
     woken: std.sync.Atomic<bool>
@@ -303,7 +329,7 @@ priv fn attend(l: Line, asks: std.sync.Channel<Ask>) needs { Sys, Wake, std.os.L
         let ask = try { asks.recv()? } catch { _ => return }
         let nets = l.net_list()
         let net: Option<u64> = match ask {
-            .Folder { path, .. } | .Ahead { path, .. } | .Open { path } | .Terminal { path } | .View { path, .. } => far_net(path, nets)
+            .Folder { path, .. } | .Few { path, .. } | .Ahead { path, .. } | .Open { path } | .Terminal { path } | .View { path, .. } => far_net(path, nets)
             .Bin { own, .. } => far_net(own, nets)
             .Colours | .Keep => far_net(l.config, nets)
             _ => .None
@@ -318,7 +344,8 @@ priv fn attend(l: Line, asks: std.sync.Channel<Ask>) needs { Sys, Wake, std.os.L
 /// `far` when what is asked for is a server's.
 fn Line.answer(l: Line, move ask: Ask, far: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
     match move ask {
-        .Folder { turn, path } => read_folder(l, turn, path, far)
+        .Folder { turn, path, all } => read_folder(l, turn, path, all, far)
+        .Few { turn, path, at, names, stamp } => read_few(l, turn, stamp, path, at, move names, far)
         .Bin { turn, own } => read_bin(l, turn, own, far)
         .Ahead { turn, path } => read_ahead(l, turn, path)
         .Drives => {
@@ -369,11 +396,19 @@ fn Line.answer(l: Line, move ask: Ask, far: bool) needs { Sys, Wake, std.os.Libc
     }
 }
 
-/// What to keep in mind about the entries of `dir`.
-fn Line.guard(l: Line, dir: std.os.DirFd, far: bool) -> Guard needs { Sys } {
-    if far { return Guard { far } }
+/// What to keep in mind about the entries of `dir`, and which folder it is.
+fn Line.guard(l: Line, dir: std.os.DirFd, far: bool) -> Guard needs { Sys, std.os.Libc } {
+    // Its own mark: a folder keeps it when it is moved, and another one that takes its place has not.
+    let held = Guard {}
+    let stx = std.os.zero_statx()
+    let has = try { dir.borrow_dir().statx_self(std.os.STATX_INO, mut stx)?; true } catch { _ => false }
+    if has {
+        held.ino = stx.ino
+        held.disk = stx.dev_major.to_u64() << 32u64 | stx.dev_minor.to_u64()
+    }
+    if far { return Guard { far, ino: held.ino, disk: held.disk } }
     let nets = l.net_list()
-    if nets.len() == 0u64 { Guard {} } else { Guard { nets, here: whereabouts(dir) } }
+    if nets.len() == 0u64 { held } else { Guard { nets, here: whereabouts(dir), ino: held.ino, disk: held.disk } }
 }
 
 /// Asks each server what the links of a folder that lead to it are.
@@ -406,7 +441,7 @@ priv const AHEAD_FOR: u64 = 400u64 * MS
 priv const STEP: u64 = 16_384u64
 priv const STEP_ALONE: u64 = 256u64
 
-priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, far: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
+priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
     if l.turn.past(turn) {
         l.say(.Dropped { watch: -1 })
         return
@@ -421,14 +456,55 @@ priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, far: bool) needs 
         defer std.os.DirFd.close_quiet(move dir)
         let list = read_names(dir, { => !l.turn.past(turn) })?
         list.guard = l.guard(dir, far)
-        if read_details(l, turn, began, mut list, dir, path, std.u64.MAX) {
+        let loose = !all && read_first(l, turn, mut list, dir)
+        if loose || read_details(l, turn, began, mut list, dir, path, std.u64.MAX) {
             let links: Option<Listing> = if list.guard.nets.len() > 0u64 && list.far_links().len() > 0u64 { .Some(list.clone()) } else { .None }
-            l.say(.Folder { turn, page: page_of_one(path, move list, began), watch })
+            let page = page_of_one(path, move list, began)
+            if loose {
+                page.whole = false
+                page.asked = Vec.filled<bool>(page.list.len(), false)
+            }
+            l.say(.Folder { turn, page: move page, watch })
             if links is .Some(names) { l.ask_links(turn, path, names) }
         } else { l.say(.Dropped { watch }) }
         0
     } catch { e => e.code }
     if code != 0 { l.say(.Failed { turn, path: path.clone(), code, watch }) }
+}
+
+/// Sorts a large folder and gets the details of its first rows, if the rest can wait until somebody
+/// goes there: they are most of the work, and hardly anybody goes through all of it. False if they are
+/// needed to put it in order, or if the disk is slow, which then goes on reading by itself.
+priv fn read_first(l: Line, turn: u64, mut list: Listing, dir: std.os.DirFd) -> bool needs { Sys, std.os.Libc, std.tasks.Tasks } {
+    if list.len() < l.loose || list.blind || list.guard.far || list.guard.ino == 0u64 || l.turn.past(turn) { return false }
+    list.stat_links(dir, std.perf.now_ns() + LINKS_FOR)
+    for m in list.meta { if (m.flags & IS_LINK) != 0u8 && !m.known { return false } }
+    list.sort_par()
+    if !list.look_first(dir, l.pace) { return false }
+    list.spot = []
+    true
+}
+
+/// Says the details of some entries of a folder, once they are all known.
+priv fn read_few(l: Line, turn: u64, stamp: u64, path: std.path.OsPath, at: Vec<u32>, move names: Listing, far: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
+    if l.turn.past(turn) { return }
+    let n = names.len()
+    // Only a folder that is the one that was read can say what its entries are.
+    let mine = try {
+        let dir = std.os.DirFd.open_dir_bytes(path.view_of())?
+        defer std.os.DirFd.close_quiet(move dir)
+        let held = l.guard(dir, far)
+        let same = names.guard.ino != 0u64 && held.ino == names.guard.ino && held.disk == names.guard.disk
+        if same {
+            names.guard = held
+            let every = Vec.from_fn<u32>(n, { i => i.to_u32() })
+            // When memory has them, this thread alone is the fastest.
+            names.put(every[0u64..n], names.look_at(dir, every[0u64..n], false, std.perf.now_ns() + (n + 64u64) * l.pace))
+            if !all_known(names.meta) { names.put(every[0u64..n], names.look_at(dir, every[0u64..n], !turns(dir), std.u64.MAX)) }
+        }
+        same
+    } catch { _ => false }
+    if !mine { l.say(.Moved { turn, stamp, at: at.clone() }) } else { l.say(.Few { turn, at: at.clone(), meta: names.meta.clone(), stamp }) }
 }
 
 priv fn page_of_one(path: std.path.OsPath, move list: Listing, began: u64) -> Page {
@@ -472,7 +548,7 @@ priv fn read_details(l: Line, turn: u64, began: u64, mut list: Listing, dir: std
         }
         if !l.read_slowly(turn, mut list, dir, left, !path.is_empty(), until) { return false }
     }
-    if !told || !list.order_holds() { list.sort_par() }
+    if !list.order_holds() { list.sort_par() }
     list.spot = []
     true
 }
@@ -521,7 +597,7 @@ priv fn Line.tell_names(l: Line, turn: u64, began: u64, mut list: Listing, dir: 
     needs { Sys, Wake, std.os.Libc, std.tasks.Tasks }
 {
     list.stat_links(dir, std.perf.now_ns() + LINKS_FOR)
-    list.sort_par()
+    if !list.order_holds() { list.sort_par() }
     let page = page_of_one(path, list.clone(), began)
     page.list.spot = []
     page.whole = false

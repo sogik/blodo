@@ -33,7 +33,7 @@ test "a reader answers with the folder, sorted, and with a watch on it" {
             }
             let watched = -1
             l.turn.set(1u64)
-            l.ask(.Folder { turn: 1u64, path: std.path.OsPath.from_str(root) })
+            l.ask(.Folder { turn: 1u64, path: std.path.OsPath.from_str(root), all: true })
             match move hear(l) {
                 .Folder { turn, page, watch } => {
                     assert turn == 1u64
@@ -56,7 +56,7 @@ test "a reader answers with the folder, sorted, and with a watch on it" {
             std.sys.Fs.write("$root/tarde", b"x")?
             assert l.changed().len() == 0u64
 
-            l.ask(.Folder { turn: 1u64, path: at(root, "no existe") })
+            l.ask(.Folder { turn: 1u64, path: at(root, "no existe"), all: true })
             match move hear(l) {
                 .Failed { code, .. } => { assert code == std.os.ENOENT }
                 _ => { assert false }
@@ -79,7 +79,7 @@ test "a reader answers with the folder, sorted, and with a watch on it" {
 
             // A folder nobody wants any more is not read, but the question still gets its answer.
             l.turn.set(9u64)
-            l.ask(.Folder { turn: 2u64, path: std.path.OsPath.from_str(root) })
+            l.ask(.Folder { turn: 2u64, path: std.path.OsPath.from_str(root), all: true })
             assert hear(l) is .Dropped { watch: -1 }
             l.ask(.Drives)
             assert hear(l) is .Drives { .. }
@@ -107,7 +107,7 @@ test "a slow disk: the names, then the rows on screen, then everything" {
             }
             l.turn.set(3u64)
             l.first(3u64, [30u32, 31u32])
-            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root) })
+            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root), all: true })
             match move hear(l) {
                 .Names { turn, page } => {
                     assert turn == 3u64
@@ -146,6 +146,81 @@ test "a slow disk: the names, then the rows on screen, then everything" {
     }
 }
 
+test "a large folder comes with the details of its first rows, and the rest when they are asked for" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        for i in 0u64..60u64 { std.sys.Fs.write("$root/n$i", b"0123456789")? }
+        std.sys.Fs.create_dir("$root/z")?
+        std.sys.Fs.symlink("z", "$root/enlace")?
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.loose = 60u64
+        // However busy this is, nothing here counts as slow.
+        l.pace = 1_000_000_000u64
+        scope {
+            let one = fork { reader(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            l.turn.set(3u64)
+            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root), all: false })
+            match move hear(l) {
+                .Folder { page, .. } => {
+                    assert !page.whole && page.loose() && page.asked.len() == 62u64
+                    // A link to a folder is with the folders, and nothing is missing in the first rows.
+                    assert page.list.dirs == 2u64 && page.list.missing_count() == 14u64
+                    for k in 0u64..48u64 { assert page.list.meta[page.list.by_name[k].to_u64()].known }
+                    let names = Listing {}
+                    names.guard = page.list.guard.clone()
+                    for name in ["n58", ".no", "n59"] { names.push(name, 0u8) }
+                    l.ask(.Few { turn: 3u64, path: page.path.clone(), at: [9u32, 8u32, 7u32], names: move names, stamp: 0u64 })
+                }
+                _ => { assert false }
+            }
+            match move hear(l) {
+                .Few { turn, at, meta, .. } => {
+                    assert turn == 3u64 && at == [9u32, 8u32, 7u32]
+                    assert meta[0u64].known && meta[0u64].size == 10u64 && meta[2u64].size == 10u64
+                    assert meta[1u64].flags == (IS_GONE | IS_HIDDEN)
+                }
+                _ => { assert false }
+            }
+            // With everything when it is needed, when it is not so large, and when the disk is slow.
+            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root), all: true })
+            assert if move hear(l) is .Folder { page, .. } { page.whole && !page.loose() && page.list.missing_count() == 0u64 } else { false }
+        }
+        assert l.said.len() == 0u64
+    }
+}
+
+test "a large folder in a slow disk is read until the end" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        for i in 0u64..60u64 { std.sys.Fs.write("$root/n$i", b"0123456789")? }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.loose = 60u64
+        l.pace = 0u64
+        scope {
+            let one = fork { reader(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            l.turn.set(3u64)
+            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root), all: false })
+            assert if move hear(l) is .Names { page, .. } { !page.whole && !page.loose() } else { false }
+            assert if move hear(l) is .Folder { page, .. } { page.whole && page.list.missing_count() == 0u64 } else { false }
+        }
+        assert l.said.len() == 0u64
+    }
+}
+
 test "a question of one pane does not stop that of the other" {
     provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.new()?
@@ -167,7 +242,7 @@ test "a question of one pane does not stop that of the other" {
             l.turn.set(far)
             l.first(3u64, [30u32, 31u32])
             l.first(far, [5u32])
-            for turn in [3u64, far] { l.ask(.Folder { turn, path: std.path.OsPath.from_str(root) }) }
+            for turn in [3u64, far] { l.ask(.Folder { turn, path: std.path.OsPath.from_str(root), all: true }) }
             // Each gets everything, and its own rows before the rest.
             for (turn, rows) in [(3u64, 2u64), (far, 1u64)] {
                 assert if move hear(l) is .Names { turn: t, .. } { t == turn } else { false }
@@ -176,9 +251,9 @@ test "a question of one pane does not stop that of the other" {
             }
             // It goes on to another folder: only what it had asked is left.
             l.turn.set(far + 1u64)
-            l.ask(.Folder { turn: far, path: std.path.OsPath.from_str(root) })
+            l.ask(.Folder { turn: far, path: std.path.OsPath.from_str(root), all: true })
             assert hear(l) is .Dropped { watch: -1 }
-            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root) })
+            l.ask(.Folder { turn: 3u64, path: std.path.OsPath.from_str(root), all: true })
             assert if move hear(l) is .Names { turn: t, .. } { t == 3u64 } else { false }
             assert if move hear(l) is .Folder { turn: t, .. } { t == 3u64 } else { false }
         }
@@ -268,5 +343,54 @@ test "whoever is looking has a moment to stop, and no more" {
         began = std.perf.now_ns()
         l.look_away()
         assert took(began) >= 100u64 && took(began) < 1_000u64
+    }
+}
+
+test "a reader does not mix the details of a folder that took the place of the one it read" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let shown = "$root/mostrado"
+        std.sys.Fs.create_dir(shown)?
+        for i in 0u64..60u64 { std.sys.Fs.write("$shown/n$i", b"x")? }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        // Every one of them waits for its own question.
+        l.loose = 60u64
+        l.pace = 1_000_000_000u64
+        scope {
+            let hand = fork { reader(l) }
+            defer {
+                l.hang_up()
+                hand.join_ok()
+            }
+            l.turn.set(1u64)
+            l.ask(.Folder { turn: 1u64, path: std.path.OsPath.from_str(shown), all: false })
+            let .Folder { page, .. } = hear(l) else {
+                assert false
+                return
+            }
+            let .Some(entry) = page.list.find(b"n59") else {
+                assert false
+                return
+            }
+            assert page.loose() && !page.list.meta[entry].known
+            // The folder seen is taken away and another one is put in its place, and it is read
+            // again before the question about it is answered.
+            std.sys.Fs.rename(shown, "$root/original")?
+            std.sys.Fs.create_dir(shown)?
+            std.sys.Fs.write("$shown/n59", b"sustituto")?
+            let names = Listing {}
+            names.push(b"n59", 8u8)
+            names.guard = page.list.guard.clone()
+            l.ask(.Few { turn: 1u64, path: page.path.clone(), at: [entry.to_u32()], names: move names, stamp: 0u64 })
+            match move hear(l) {
+                // Either it says it cannot vouch for them, or it says nothing of them.
+                .Moved { turn, .. } => { assert turn == 1u64 }
+                .Few { meta, .. } => { assert meta[0u64].size != 9u64 }
+                _ => { assert false }
+            }
+        }
     }
 }

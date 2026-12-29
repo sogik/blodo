@@ -155,8 +155,10 @@ pub struct Pane {
     /// Whether each entry is selected. Only what is in a row can be.
     picked: Vec<bool> = []
     count: u64 = 0u64
-    /// What the selected files take together.
+    /// What the selected files take together, and how many of them are not in it, as their size is not
+    /// known.
     weight: u64 = 0u64
+    unsized: u64 = 0u64
     /// Entries cut and waiting to be pasted somewhere else.
     faded: Vec<bool> = []
     cursor: u64 = NONE
@@ -181,6 +183,9 @@ pub struct Pane {
     /// Watches that saw a change before the folder they are on was shown.
     early: Vec<i32> = []
     reread_at: u64 = 0u64
+    /// Before this, what the disk would not say is not asked for again: a folder that cannot be
+    /// read would otherwise be asked for at every step.
+    retry_at: u64 = 0u64
     /// The list on screen lacks details, and they are on their way.
     partial: bool = false
     /// The entries whose details were last asked for before the rest.
@@ -226,6 +231,8 @@ pub struct App {
     weighing: bool = false
 
     pane: Pane
+    /// The last number given to a page, so an answer says which one it is about.
+    marks: u64 = 0u64
     /// The one beside it, when there are two. `pane` is the one with the focus, and `right` says
     /// whether it is the one on the right.
     other: Option<Pane> = .None
@@ -369,6 +376,7 @@ pub fn App.pick_none(mut a: App) {
     for i in 0u64..a.pane.picked.len() { a.pane.picked[i] = false }
     a.pane.count = 0u64
     a.pane.weight = 0u64
+    a.pane.unsized = 0u64
 }
 
 pub fn App.pick_only(mut a: App, row: u64) {
@@ -380,6 +388,7 @@ pub fn App.pick_only(mut a: App, row: u64) {
         a.pane.picked[e] = true
         a.pane.count = 1u64
         a.pane.weight = a.pane.page.weight(e)
+        a.pane.unsized = if a.pane.page.unsized(e) { 1u64 } else { 0u64 }
     }
 }
 
@@ -419,10 +428,12 @@ pub fn App.pick_all(mut a: App) {
 fn App.tally(mut a: App) {
     a.pane.count = 0u64
     a.pane.weight = 0u64
+    a.pane.unsized = 0u64
     for i in 0u64..a.pane.picked.len() {
         if a.pane.picked[i] {
             a.pane.count += 1u64
             a.pane.weight = a.pane.weight.saturating_add(a.pane.page.weight(i))
+            if a.pane.page.unsized(i) { a.pane.unsized += 1u64 }
         }
     }
 }
@@ -464,8 +475,14 @@ pub fn App.pick_paths(a: App) -> Vec<std.path.OsPath> {
 pub fn App.lay_out(mut a: App) {
     let had = a.entry_at(a.pane.cursor)
     let mark = a.entry_at(a.pane.anchor)
+    let sort = a.settings.sort
+    if a.pane.page.loose() && sort.by_details() {
+        // It is in the order of the names until everything has come.
+        sort = Sort {}
+        a.want_all()
+    }
     // What a search found is all to be shown, in the order it came.
-    a.pane.rows = if a.finds() { view_order(a.pane.page.list, a.settings.sort, true, "") } else { view_order(a.pane.page.list, a.settings.sort, a.settings.hidden, a.pane.query.value) }
+    a.pane.rows = if a.finds() { view_order(a.pane.page.list, sort, true, "") } else { view_order(a.pane.page.list, sort, a.settings.hidden, a.pane.query.value) }
     a.pane.whole = if a.finds() || a.pane.query.value.len == 0u64 { a.pane.rows.len() } else { in_view(a.pane.page.list, a.settings.hidden) }
     a.pane.cursor = a.row_of(had)
     a.pane.anchor = a.row_of(mark)
@@ -506,15 +523,27 @@ pub fn App.tell(mut a: App, text: str, bad: bool) {
     a.note = .Some(Note { text: text.clone(), bad, undo: false, until: a.now + NOTE_FOR })
 }
 
-priv fn App.ask_for(mut a: App, path: std.path.OsPath) {
+/// Asks for the folder `path`, whole if `whole`: everything on screen has its details already, and
+/// they would be lost if it came back with the first rows alone.
+priv fn App.ask_for(mut a: App, path: std.path.OsPath, whole: bool) {
     a.pane.turn += 1u64
     a.pane.waiting = true
     a.pane.partial = false
     a.pane.first.clear()
+    // Any question about the page on screen carries the turn before this one, so its answer will
+    // never be taken. Forgetting what was asked lets it be asked again if this read fails.
+    a.pane.page.forget_asked()
     a.pane.asked_at = a.now
     a.pane.reread_at = 0u64
+    a.pane.retry_at = 0u64
     a.pane.early.clear()
-    a.wants.push(.Ask { what: if path.is_empty() { .Bin { turn: a.pane.turn, own: a.bin.clone() } } else { .Folder { turn: a.pane.turn, path: path.clone() } } })
+    let all = whole || a.settings.sort.by_details() || a.pane.trip is .None && !a.pane.page.loose()
+    a.wants.push(.Ask { what: if path.is_empty() { .Bin { turn: a.pane.turn, own: a.bin.clone() } } else { .Folder { turn: a.pane.turn, path: path.clone(), all } } })
+}
+
+/// Asks for every detail of the folder on screen, unless they are on their way.
+priv fn App.want_all(mut a: App) {
+    if !a.pane.waiting && a.now >= a.pane.retry_at { a.ask_for(a.pane.page.path.clone(), true) }
 }
 
 /// Sets off for a folder. If it was seen lately it shows now, and is read again behind.
@@ -532,7 +561,7 @@ pub fn App.travel(mut a: App, move trip: Trip) {
         // What to select may be newer than what is remembered.
         if name.len() > 0u64 && a.pane.count == 0u64 && !a.pane.hunt.on { a.pane.expect.push(move name) }
     }
-    a.ask_for(path)
+    a.ask_for(path, false)
 }
 
 pub fn App.go(mut a: App, path: std.path.OsPath) {
@@ -574,7 +603,7 @@ pub fn App.can_go_up(a: App) -> bool { a.pane.page.path.len() > 1u64 }
 /// Reads the folder on screen again.
 fn App.read_again(mut a: App) {
     // A folder on its way matters more.
-    if a.pane.trip is .None { a.ask_for(a.pane.page.path.clone()) }
+    if a.pane.trip is .None { a.ask_for(a.pane.page.path.clone(), false) }
 }
 
 /// The same, and its subfolders too while a search goes through them.
@@ -612,6 +641,10 @@ priv fn App.remember(mut a: App, move page: Page) {
 /// Shows a folder that was read. The first answer of a trip moves the history. A later one is
 /// the same folder again, so what the user has there stays.
 fn App.arrive(mut a: App, move page: Page) {
+    // What was asked of the page before says nothing of this one.
+    a.marks += 1u64
+    page.stamp = a.marks
+    a.pane.retry_at = 0u64
     if a.pane.trip.take() is .Some(t) { a.enter(t, move page) } else if a.finds() { a.pane.hunt.under = .Some(move page) } else { a.renew(move page) }
 }
 
@@ -691,6 +724,7 @@ fn App.start_over(mut a: App) {
     a.pane.picked = Vec.filled<bool>(a.pane.page.list.len(), false)
     a.pane.count = 0u64
     a.pane.weight = 0u64
+    a.pane.unsized = 0u64
     a.fade()
 }
 
@@ -796,7 +830,7 @@ priv fn App.meet(mut a: App) {
 /// Takes an answer from the threads. True if the window has to be drawn again.
 pub fn App.hear(mut a: App, move s: Said) -> bool {
     let number: u64 = match s {
-        .Names { turn, .. } | .Details { turn, .. } | .Folder { turn, .. } | .Failed { turn, .. } | .MoreBin { turn, .. } | .Linked { turn, .. } => turn
+        .Names { turn, .. } | .Details { turn, .. } | .Few { turn, .. } | .Moved { turn, .. } | .Folder { turn, .. } | .Failed { turn, .. } | .MoreBin { turn, .. } | .Linked { turn, .. } => turn
         .Found { quest, .. } | .Looked { quest, .. } => quest
         _ => a.pane.turn
     }
@@ -828,6 +862,48 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             if a.pane.count > 0u64 { a.tally() }
             true
         }
+        .Few { turn, stamp, at, meta } => {
+            if turn != a.pane.turn { return false }
+            if a.pane.hunt.under is .Some(page) && page.loose() {
+                if stamp != page.stamp { return false }
+                a.put_under(at, meta)
+                return false
+            }
+            // It may have come again with everything, or as another list.
+            if !a.pane.page.loose() || stamp != a.pane.page.stamp { return false }
+            a.pane.page.list.put(at[0u64..at.len()], meta)
+            if a.pane.count > 0u64 { a.tally() }
+            // What the disk would not say is asked for again, but not at every step.
+            let lacked = false
+            for k in 0u64..at.len() {
+                let i = at[k].to_u64()
+                // The numbers are of the list it was asked about, which may not be the one here.
+                if i >= a.pane.page.list.len() || i >= a.pane.page.asked.len() { continue }
+                if !a.pane.page.list.meta[i].known { a.pane.page.asked[i] = false; lacked = true }
+            }
+            if lacked { a.pane.retry_at = a.now + SETTLE }
+            // Nothing else will come to take out the ones that are not there any more.
+            for m in meta { if (m.flags & IS_GONE) != 0u8 { a.lay_out(); break } }
+            true
+        }
+        // The folder at that path is not the one that was read: what it says of its entries would
+        // be of another one, so it is read again.
+        .Moved { turn, stamp, at } => {
+            if turn != a.pane.turn { return false }
+            let want = if a.pane.hunt.under is .Some(page) { page.stamp } else { a.pane.page.stamp }
+            if stamp != want { return false }
+            // A folder already on its way is read again as it is; one waiting to retry keeps its pause.
+            if !a.pane.waiting && a.now >= a.pane.retry_at { a.read_again() } else {
+                if a.pane.hunt.under is .None {
+                    for i in at {
+                        let k = i.to_u64()
+                        if k < a.pane.page.asked.len() { a.pane.page.asked[k] = false }
+                    }
+                }
+                a.pane.retry_at = std.num.max(a.pane.retry_at, a.now + SETTLE)
+            }
+            true
+        }
         .Folder { turn, page, watch } => {
             if turn != a.pane.turn {
                 a.retire(watch)
@@ -852,6 +928,8 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             if turn != a.pane.turn { return false }
             a.pane.waiting = false
             a.pane.partial = false
+            // Asking again at once would be a read of the whole folder at every step.
+            a.pane.retry_at = a.now + std.num.max(SETTLE, a.pane.page.took * 4u64)
             a.settle()
             a.turned_away(path, code)
             true
@@ -908,11 +986,8 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
         }
         .Linked { turn, at, meta } => {
             if turn != a.pane.turn { return false }
-            if a.pane.hunt.under.take() is .Some(page) {
-                let own = move page
-                own.list.put(at[0u64..at.len()], meta)
-                own.list.sort()
-                a.pane.hunt.under = .Some(move own)
+            if a.pane.hunt.under is .Some(_) {
+                a.put_under(at, meta)
                 return false
             }
             a.pane.page.list.put(at[0u64..at.len()], meta)
@@ -950,6 +1025,15 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             true
         }
     }
+}
+
+/// Puts the details of some entries in the folder that is under what a search found in it.
+priv fn App.put_under(mut a: App, at: Vec<u32>, meta: Vec<Meta>) {
+    let .Some(page) = a.pane.hunt.under.take() else { return }
+    let own = move page
+    own.list.put(at[0u64..at.len()], meta)
+    if !own.list.order_holds() { own.list.sort() }
+    a.pane.hunt.under = .Some(move own)
 }
 
 /// A watch nobody needs. It is only let go once the newest question of each pane is answered: the
@@ -1114,6 +1198,7 @@ pub fn App.tick(mut a: App, dt: u64) -> bool {
             // What is being read now may have passed that point already, so it is read again after.
             if a.pane.waiting { a.pane.reread_at = a.now + SETTLE } else { a.read_again() }
         }
+        if a.pane.retry_at != 0u64 && a.now >= a.pane.retry_at { a.pane.retry_at = 0u64 }
         if a.pane.over != NONE && a.now >= a.pane.over_since + REST {
             a.pane.over_since = std.u64.MAX - REST
             a.peek(a.entry_at(a.pane.over), false)
@@ -1130,23 +1215,87 @@ priv fn nearer(at: f64, goal: f64, dt: u64) -> f64 {
     if (goal - next).abs() < 0.6 { goal } else { next }
 }
 
-/// The entries on screen that lack details.
-priv fn App.unknown_here(a: App) -> Vec<u32> {
-    let at: Vec<u32> = []
+/// The most selected files that are asked about on their own to know what they take. With more, all
+/// there is in the folder is asked for.
+priv const FEW_MOST: u64 = 2_000u64
+
+/// Asks for the details that a loose folder lacks: those of the rows on screen, those of what is
+/// selected, and those of the rows nearby, which are the next to be seen. True if there are rows on
+/// screen that wait for them.
+priv fn App.look_loose(mut a: App) -> bool {
+    // The answers would come with the number of the folder that is on its way.
+    if a.pane.trip is .Some(_) { return false }
+    let n = a.pane.rows.len()
     let (from, to) = a.in_sight()
-    for r in from..to { if !a.pane.page.list.meta[a.pane.rows[r].to_u64()].known { at.push(a.pane.rows[r]) } }
+    let waits = false
+    for r in from..to { if a.pane.page.lacks(a.pane.rows[r]) { waits = true } }
+    // What the disk would not say is asked for again, but not at every step.
+    if a.now < a.pane.retry_at { return waits }
+    a.pane.retry_at = 0u64
+    // So many lack their details that asking for all of them at once is less work than one by one.
+    if a.pane.unsized > FEW_MOST { a.want_all(); return waits }
+    let here: Vec<u32> = []
+    for r in from..to { a.pane.page.note_lack(a.pane.rows[r], mut here) }
+    let rest: Vec<u32> = []
+    if a.pane.unsized > 0u64 {
+        for i in 0u64..a.pane.picked.len() { if a.pane.picked[i] { a.pane.page.note_lack(i.to_u32(), mut rest) } }
+    }
+    // They are asked for before they are needed, and several screens at a time.
+    let span = to - from
+    let near = false
+    for r in from.saturating_sub(span / 2u64)..std.num.min(to + span / 2u64, n) { if a.pane.page.lacks(a.pane.rows[r]) { near = true } }
+    if near { for r in from.saturating_sub(span * 2u64)..std.num.min(to + span * 2u64, n) { a.pane.page.note_lack(a.pane.rows[r], mut rest) } }
+    waits = here.len() > 0u64
+    for at in [move here, move rest] { if at.len() > 0u64 { a.ask_few(at) } }
+    waits
+}
+
+priv fn App.ask_few(mut a: App, at: Vec<u32>) {
+    let names = Listing {}
+    // It goes with the folder it was read from, so a folder that took its place cannot answer.
+    names.guard = a.pane.page.list.guard.clone()
+    for i in at {
+        names.push(a.pane.page.list.name(i.to_u64()), 0u8)
+        names.meta[names.len() - 1u64] = a.pane.page.list.meta[i.to_u64()]
+    }
+    a.wants.push(.Ask { what: .Few { turn: a.pane.turn, path: a.pane.page.path.clone(), at: at.clone(), names: move names, stamp: a.pane.page.stamp } })
+}
+
+/// Whether nothing is known of an entry and nobody has asked.
+priv fn Page.lacks(p: Page, i: u32) -> bool { !p.list.meta[i.to_u64()].known && !p.asked[i.to_u64()] }
+
+/// Adds such an entry to those that are going to be asked for.
+priv fn Page.note_lack(mut p: Page, i: u32, mut at: Vec<u32>) {
+    if !p.lacks(i) { return }
+    p.asked[i.to_u64()] = true
+    at.push(i)
+}
+
+/// The entries of a pane that are on screen and lack details.
+priv fn App.unknown_in(a: App, p: Pane) -> Vec<u32> {
+    let at: Vec<u32> = []
+    let (from, to) = a.sight_of(p)
+    for r in from..to { if !p.page.list.meta[p.rows[r].to_u64()].known { at.push(p.rows[r]) } }
     at
 }
 
-fn App.missing_here(a: App) -> u64 { a.unknown_here().len() }
+fn App.missing_here(a: App) -> u64 { a.unknown_in(a.pane).len() }
 
-/// Asks for the details of the rows on screen before the rest, while they are on their way.
-pub fn App.look_first(mut a: App) { a.in_both({ mut a => a.look_first_here() }) }
+/// Whether a row on screen lacks them, on either side.
+fn App.bare(a: App) -> bool { a.missing_here() > 0u64 || a.other is .Some(p) && a.unknown_in(p).len() > 0u64 }
+
+/// Asks for the details of the rows on screen before the rest, while they are on their way. True if
+/// some of them will come at once.
+pub fn App.look_first(mut a: App) -> bool {
+    let waits = false
+    a.in_both({ mut a => if a.pane.page.loose() { if a.look_loose() { waits = true } } else { a.look_first_here() } })
+    waits
+}
 
 priv fn App.look_first_here(mut a: App) {
     let found = a.finds() && a.pane.hunt.answered && !a.pane.page.whole
     if !a.pane.partial && !found { return }
-    let at = a.unknown_here()
+    let at = a.unknown_in(a.pane)
     if at.len() == 0u64 || at == a.pane.first { return }
     a.pane.first = at.clone()
     a.wants.push(if found { .Look { quest: a.pane.quest, at: move at } } else { .First { turn: a.pane.turn, at: move at } })
@@ -1158,6 +1307,8 @@ pub fn App.moving(a: App) -> bool { a.pane.scroll != a.pane.goal || a.lens.reel 
 /// When something is to be done in it.
 priv fn Pane.next(p: Pane) -> u64 {
     let at = if p.reread_at != 0u64 { p.reread_at } else { std.u64.MAX }
+    // What the disk would not say is asked for again at `retry_at`, so the window has to be awake then.
+    if p.retry_at != 0u64 { at = std.num.min(at, p.retry_at) }
     if p.over != NONE && p.over_since < std.u64.MAX - REST { std.num.min(at, p.over_since + REST) } else { at }
 }
 

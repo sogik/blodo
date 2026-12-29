@@ -66,6 +66,7 @@ priv fn App.surface(mut a: App) {
         // The folder comes back in place of what was found: a name being written is not for it.
         a.drop_writing()
         a.pane.page = move page
+        a.pane.page.forget_asked()
         a.start_over()
         a.pane.cursor = NONE
         a.pane.anchor = NONE
@@ -76,7 +77,7 @@ priv fn App.surface(mut a: App) {
         a.reveal(a.pane.cursor)
         a.clamp()
         // It may have been left before its details came.
-        if !a.pane.page.whole && !a.pane.waiting { a.read_again() }
+        if !a.pane.page.whole && !a.pane.page.loose() && !a.pane.waiting { a.read_again() }
     } else { a.lay_out() }
 }
 

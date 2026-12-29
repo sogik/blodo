@@ -22,8 +22,9 @@ impl ui.App<Msg> for App {
 /// Fontconfig, which the window uses for letters our own fonts lack. Any thread may load it.
 priv shareable extern service Fonts { fn load() -> i32 = "FcInit" }
 
-/// How long a new folder may hold the next frame. Nearly all arrive sooner, and then there is no
-/// frame in between with the old one.
+/// How long a new folder may hold the next frame, and the details of the rows that have just come on
+/// screen. Nearly all arrive sooner, and then there is no frame in between with the old one, or
+/// without them.
 priv const HOLD: u64 = 5u64 * MS
 
 /// The most the clipboard may say about files: some 40,000 of them.
@@ -129,7 +130,21 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
             }
         }
     }
-    a.look_first()
+    if a.look_first() {
+        let _ = carry_out(l, sh, mut a)
+        let from = std.perf.now_ns()
+        while a.bare() {
+            let spent = std.perf.now_ns() - from
+            if spent >= HOLD { break }
+            match move l.said.recv_timeout(HOLD - spent) {
+                .Ok(s) => {
+                    if a.hear(move s) { dirty = true }
+                    let _ = carry_out(l, sh, mut a)
+                }
+                .Err(_) => break
+            }
+        }
+    }
     if a.look_closer() { dirty = true }
     a.want_prints()
     let _ = carry_out(l, sh, mut a)
@@ -177,7 +192,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
             st.filled = true
         }
         if !a.pane.partial {
-            std.sys.Stdio.eprintln("$since to have them all")
+            if !a.pane.page.loose() { std.sys.Stdio.eprintln("$since to have them all") }
             st.began = 0u64
         }
     } else if st.trace && a.pane.trip is .None && st.told != a.pane.page.path {

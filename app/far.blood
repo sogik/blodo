@@ -41,6 +41,11 @@ pub struct Guard {
     nets: Vec<std.bytes.Bytes> = []
     /// The folder, with every link on the way to it followed.
     here: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Which folder it was: its number in the disk, and which disk. A question about its entries is
+    /// only answered from the same one, so a folder that took its place at the same path cannot
+    /// answer with what is in it.
+    ino: u64 = 0u64
+    disk: u64 = 0u64
 }
 
 /// Where a path leads: which of the servers, and whether it is the very top of it.
@@ -136,7 +141,7 @@ priv const POSTMEN: u64 = 6u64
 /// The number of the question about a folder that `ask` is or belongs to, or 0.
 fn turn_of(ask: Ask) -> u64 {
     match ask {
-        .Folder { turn, .. } | .Bin { turn, .. } | .Links { turn, .. } | .DiskBin { turn, .. } => turn
+        .Folder { turn, .. } | .Few { turn, .. } | .Bin { turn, .. } | .Links { turn, .. } | .DiskBin { turn, .. } => turn
         _ => 0u64
     }
 }

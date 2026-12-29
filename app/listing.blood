@@ -25,6 +25,10 @@ priv const S_IFLNK: u32 = 0xA000u32
 priv const DENTS_CHUNK: u64 = 262_144u64
 /// Fewer entries than this are read faster by one thread than by waking several.
 pub const STAT_PARALLEL_MIN: u64 = 3_000u64
+/// From this many on, the details of a folder can wait until they are to be seen.
+pub const LOOSE_MIN: u64 = 10_000u64
+/// How many rows are taken to be on screen before it is known.
+priv const ROWS_FIRST: u64 = 48u64
 priv const STAT_CHUNK: u64 = 512u64
 
 /// What `statx` says about an entry. `known` is false until it has been asked.
@@ -50,6 +54,8 @@ pub struct Listing {
     by_name: Vec<u32> = []
     dirs: u64 = 0u64
     guard: Guard = Guard {}
+    /// The disk did not say of every entry whether it is a folder.
+    blind: bool = false
 }
 
 pub fn Listing.len(l: Listing) -> u64 { l.start.len() }
@@ -112,6 +118,7 @@ pub fn read_names(dir: std.os.DirFd, keep_going: || -> bool from { keep_going })
     while cur.next(dir, mut buf, DENTS_CHUNK)? is .Some(e) {
         out.push(buf.view_range(e.name_off, e.name_off + e.name_len), e.dtype)
         out.spot.push(e.ino.to_u32())
+        if e.dtype == 0u8 { out.blind = true }
         if (out.len() & 0xFFFu64) == 0u64 && !keep_going() { break }
     }
     out
@@ -276,11 +283,18 @@ pub fn Listing.look_at(l: Listing, dir: std.os.DirFd, at: [u32], wide: bool, unt
 }
 
 /// Asks for the details of the few that fit on a screen, while they come as fast as memory gives them.
-pub fn Listing.look_first(mut l: Listing, dir: std.os.DirFd, pace: u64) needs { Sys, std.os.Libc, std.tasks.Tasks } {
-    let part = l.by_name[0u64..std.num.min(l.len(), 48u64)].to_vec()
+/// False if some of them do not.
+pub fn Listing.look_first(mut l: Listing, dir: std.os.DirFd, pace: u64) -> bool needs { Sys, std.os.Libc, std.tasks.Tasks } {
+    let part = l.by_name[0u64..std.num.min(l.len(), ROWS_FIRST)].to_vec()
     let n = part.len()
     let meta = l.look_at(dir, part[0u64..n], false, std.perf.now_ns() + pace * 128u64)
     l.put(part[0u64..n], meta)
+    all_known(meta)
+}
+
+fn all_known(meta: Vec<Meta>) -> bool {
+    for m in meta { if !m.known { return false } }
+    true
 }
 
 /// Takes in what `look_at` found for the entries `at`.
@@ -750,6 +764,9 @@ pub fn in_view(l: Listing, hidden: bool) -> u64 {
     for m in l.meta { if (m.flags & IS_GONE) == 0u8 && (hidden || (m.flags & IS_HIDDEN) == 0u8) { n += 1u64 } }
     n
 }
+
+/// Whether it takes the details of every entry.
+fn Sort.by_details(s: Sort) -> bool { s.by is .Size || s.by is .Time }
 
 /// Reorders one group, already in name order. The sort is stable, so ties stay in name order.
 priv fn arrange(mut part: [u32], l: Listing, sort: Sort) {

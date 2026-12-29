@@ -54,6 +54,7 @@ priv fn wishes(mut a: App) -> str {
         out.push(match w {
             .Ask { what } => match what {
                 .Folder { path: p, .. } => "lee ${p.to_str_lossy()}"
+                .Few { at, .. } => "detalles de ${at.len()}"
                 .Bin { .. } => "lee la papelera"
                 .Ahead { path: p, .. } => "adelanta ${p.to_str_lossy()}"
                 .Drives => "discos"
@@ -250,6 +251,180 @@ priv fn names_of_page(dir: str, names: Vec<str>) -> Page {
     for i in 0u64..p.list.len() { p.list.meta[i] = Meta { flags: p.list.meta[i].flags } }
     p.whole = false
     p
+}
+
+/// A folder with so many files of a byte, "n0" and on, which came with the details of its first rows.
+priv fn loose_page(dir: str, n: u64) -> Page {
+    let p = names_of_page(dir, Vec.from_fn<str>(n, { i => "n$i" }))
+    for k in 0u64..std.num.min(n, 48u64) { p.list.meta[p.list.by_name[k].to_u64()] = Meta { size: 1u64, known: true } }
+    p.asked = Vec.filled<bool>(n, false)
+    p
+}
+
+/// The window with one of them on screen.
+priv fn opened_loose(n: u64) -> App {
+    let a = opened(["a"])
+    a.go(path("/casa/grande"))
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: loose_page("/casa/grande", n), watch: 2 })
+    a.wants.clear()
+    a
+}
+
+/// What was asked of the folder: `all` for everything there is in it, and otherwise the entries.
+priv fn asked_of(mut a: App) -> str {
+    let out = ""
+    for w in std.mem.replace(mut a.wants, []) {
+        if out.len > 0u64 { out.push(", ") }
+        match w {
+            .Ask { what: .Folder { all, .. } } => out.push(if all { "todo" } else { "lo primero" })
+            .Ask { what: .Few { at, names, turn, .. } } => {
+                assert turn == a.pane.turn && at.len() == names.len()
+                for k in 0u64..at.len() { assert std.bytes.eq(names.name(k), a.pane.page.list.name(at[k].to_u64())) }
+                out.push("${at[0u64]} a ${at[at.len() - 1u64]}")
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+/// The same as `asked_of`, and answers with files of a byte.
+priv fn given(mut a: App) -> str {
+    let wants = a.wants.clone()
+    let out = asked_of(mut a)
+    for w in wants {
+        if w is .Ask { what: .Few { turn, at, stamp, .. } } { let _ = a.hear(.Few { turn, at: at.clone(), meta: Vec.filled<Meta>(at.len(), Meta { size: 1u64, known: true }), stamp }) }
+    }
+    out
+}
+
+test "a large folder gets its details as its rows show" {
+    let a = opened(["a"])
+    a.go(path("/casa/grande"))
+    assert asked_of(mut a) == "lo primero"
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: loose_page("/casa/grande", 3_000u64), watch: 2 })
+    a.wants.clear()
+    assert !a.bare() && !a.look_first() && a.wants.is_empty()
+    // The next rows are asked for before they are seen, several screens of them, and only once.
+    a.pane.scroll = 500.0
+    let (from, to) = a.in_sight()
+    assert to < 48u64 && !a.look_first()
+    assert given(mut a) == "48 a ${to + (to - from) * 2u64 - 1u64}"
+    assert !a.look_first() && a.wants.is_empty()
+    // After a leap those on screen go first, by themselves, and are worth waiting for.
+    a.pane.scroll = 30_000.0
+    let (from, to) = a.in_sight()
+    assert a.look_first() && a.bare()
+    assert given(mut a) == "$from a ${to - 1u64}, ${from - (to - from) * 2u64} a ${to + (to - from) * 2u64 - 1u64}"
+    assert !a.bare() && !a.look_first() && a.wants.is_empty()
+    // One that is not there any more leaves the list.
+    let n = a.pane.rows.len()
+    let _ = a.hear(.Few { turn: a.pane.turn, at: [2_000u32], meta: [Meta { flags: IS_GONE, known: true }], stamp: a.pane.page.stamp })
+    assert a.pane.rows.len() == n - 1u64
+}
+
+test "what is selected in a large folder says what it takes" {
+    let a = opened_loose(3_000u64)
+    let _ = a.look_first()
+    let _ = given(mut a)
+    // The last one, which is not on screen yet: a leap to it does not read everything.
+    a.pick_only(2_999u64)
+    assert a.pane.unsized == 1u64 && std.text.ends_with(a.summary(), "   1 elegido…")
+    assert !a.look_first()
+    assert given(mut a) == "2999 a 2999" && a.pane.unsized == 0u64 && std.text.ends_with(a.summary(), "   1 elegido, 1 B")
+    a.pick_only(1_000u64)
+    a.pick_to(1_500u64)
+    let _ = a.look_first()
+    assert given(mut a) == "1000 a 1500" && a.pane.weight == 501u64
+    // With that many it is better to have everything, which is asked for once.
+    a.pick_all()
+    let _ = a.look_first()
+    assert asked_of(mut a) == "todo" && std.text.ends_with(a.summary(), "elegidos…")
+    let _ = a.look_first()
+    assert asked_of(mut a) == ""
+    let all = loose_page("/casa/grande", 3_000u64)
+    for i in 0u64..3_000u64 { all.list.meta[i] = Meta { size: 1u64, known: true } }
+    all.whole = true
+    all.asked = []
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: move all, watch: 2 })
+    assert a.pane.count == 3_000u64 && a.pane.weight == 3_000u64
+    let _ = a.look_first()
+    assert a.wants.is_empty()
+}
+
+test "a large folder by size waits until everything is known" {
+    let a = opened_loose(3_000u64)
+    a.sort_by(.Size)
+    assert a.entry_at(0u64) == 0u64
+    assert asked_of(mut a) == "todo"
+    let all = loose_page("/casa/grande", 3_000u64)
+    for i in 0u64..3_000u64 { all.list.meta[i] = Meta { size: i, known: true } }
+    all.whole = true
+    all.asked = []
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: move all, watch: 2 })
+    assert a.entry_at(0u64) == 2_999u64
+    // The next ones come with everything from the start. One that is read again keeps coming as it
+    // was: a large folder is not read whole to be read again.
+    a.go(path("/casa/otra"))
+    assert asked_of(mut a) == "todo"
+    let b = opened_loose(3_000u64)
+    b.reread()
+    assert asked_of(mut b) == "lo primero"
+}
+
+test "details that were on their way are asked for again" {
+    let a = opened_loose(3_000u64)
+    a.pane.scroll = 30_000.0
+    let (from, _) = a.in_sight()
+    let e = a.entry_at(from)
+    let old = a.pane.turn
+    assert a.look_first()
+    let _ = asked_of(mut a)
+    // Another folder is on its way: the answers for this one would be taken for its own.
+    a.go(path("/mnt/nas"))
+    let _ = asked_of(mut a)
+    assert !a.look_first() && a.wants.is_empty()
+    let _ = a.hear(.Few { turn: old, at: [e.to_u32()], meta: [Meta { size: 7u64, known: true }], stamp: a.pane.page.stamp })
+    assert !a.pane.page.list.meta[e].known
+    a.now += SLOW_AFTER
+    a.cancel()
+    assert a.look_first()
+    let _ = given(mut a)
+    assert a.pane.page.list.meta[e].known
+}
+
+test "a large folder that has changed does not get the details of the new one" {
+    let a = opened_loose(3_000u64)
+    a.reread()
+    assert asked_of(mut a) == "lo primero"
+    // The disk is slow, so its names come first, and there is one more: the numbers are for those.
+    let _ = a.hear(.Names { turn: a.pane.turn, page: names_of_page("/casa/grande", Vec.from_fn<str>(3_001u64, { i => "m$i" })) })
+    assert a.pane.page.list.len() == 3_000u64
+    assert !a.hear(.Details { turn: a.pane.turn, at: [60u32, 3_000u32], meta: Vec.filled<Meta>(2u64, Meta { size: 9u64, known: true }) })
+    assert !a.pane.page.list.meta[60u64].known
+    // Meanwhile the rows of the one on screen get theirs.
+    a.pane.scroll = 30_000.0
+    assert a.look_first()
+    let _ = given(mut a)
+    assert !a.bare()
+}
+
+test "a search in a large folder does not lose the details that come meanwhile" {
+    let a = opened_loose(3_000u64)
+    let _ = a.look_first()
+    let turn = a.pane.turn
+    let stamp = a.pane.page.stamp
+    a.wants.clear()
+    a.key(.Char { ch: 102u32 }, ui.Mods { cmd: true })
+    a.type_in("n")
+    let _ = found_now(mut a, ["n1", "b/n2"], true)
+    assert a.finds() && !a.hear(.Few { turn, at: [60u32], meta: [Meta { size: 9u64, known: true }], stamp })
+    assert !a.pane.page.loose() && a.pane.page.list.len() == 2u64
+    a.wants.clear()
+    a.stop_hunt(false)
+    assert a.pane.page.loose() && a.pane.page.list.len() == 3_000u64 && a.pane.page.list.meta[60u64].size == 9u64
+    // Coming back is not a reason to read all of it.
+    assert asked_of(mut a) == ""
 }
 
 test "the rows on screen get their details first" {
@@ -978,4 +1153,167 @@ test "going to a place takes the name that was typed" {
     a.wants.clear()
     a.take(.Up)
     assert wishes(mut a) == "renombra /casa/alfa a gamma, lee /"
+}
+
+// What a large folder does with the details that only come when they are asked for, once one of
+// those answers is taken by the fix for #33.
+
+test "a detail the reader could not say is asked for again, after a pause" {
+    let a = opened_loose(3000u64)
+    a.pick_only(a.row_of(2999u64))
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+    // The disk would not say, so the row keeps its "…" and goes back to being unanswered.
+    let _ = a.hear(.Few { turn: a.pane.turn, at: [2999u32], meta: [Meta {}], stamp: a.pane.page.stamp })
+    assert std.text.ends_with(a.summary(), "elegido…")
+    assert a.pane.page.asked[2999u64] == false
+    // The loop knows to wake up for the retry, and goes back to sleep once it is done.
+    assert a.due() == SETTLE
+    // Not at once, which would be a question per step while the disk keeps refusing.
+    let _ = a.look_first()
+    assert asked_of(mut a) == ""
+    a.now += SETTLE
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+    assert a.due() == std.u64.MAX
+}
+
+test "a whole read that failed is not set off again at every step" {
+    let a = opened_loose(3000u64)
+    a.pick_all()
+    let _ = a.look_first()
+    assert asked_of(mut a) == "todo"
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: a.pane.page.path.clone(), code: 13, watch: -1 })
+    let _ = a.look_first()
+    assert asked_of(mut a) == ""
+    // It comes back by itself, once the folder is worth asking again.
+    a.now = a.pane.retry_at
+    let _ = a.look_first()
+    assert asked_of(mut a) == "todo"
+}
+
+test "no row is asked for twice, though many are selected" {
+    let a = opened_loose(1_500u64)
+    a.pane.scroll = 15_000.0
+    a.pick_all()
+    assert a.look_first()
+    let seen = std.buf.filled<bool>(1_500u64, false)
+    let rounds = 0u64
+    for w in a.wants {
+        if w is .Ask { what: .Few { at, .. } } {
+            rounds += 1u64
+            for i in at {
+                assert !seen[i.to_u64()]
+                seen[i.to_u64()] = true
+            }
+        }
+    }
+    assert rounds > 0u64
+}
+
+test "an answer about the page before is not taken for the one that came" {
+    let a = opened_loose(3_000u64)
+    a.pane.scroll = 30_000.0
+    assert a.look_first()
+    let before = a.pane.page.stamp
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: loose_page("/casa/grande", 2_999u64), watch: 2 })
+    // Numbers of the page that is gone: one the new one does not have, and one it does.
+    let _ = a.hear(.Few { turn: a.pane.turn, at: [3_000u32, 2_998u32], meta: Vec.filled<Meta>(2u64, Meta { size: 9u64, known: true }), stamp: before })
+    assert a.pane.page.list.len() == 2_999u64
+    assert !a.pane.page.list.meta[2_998u64].known
+}
+
+test "a folder told to have changed while it was read is read again as it was" {
+    let a = opened_loose(3000u64)
+    a.changed([2])
+    a.now = a.pane.reread_at
+    let _ = a.tick(0u64)
+    assert asked_of(mut a) == "lo primero"
+}
+
+test "a folder that is no longer the one that was read is read again" {
+    let a = opened_loose(3000u64)
+    let _ = a.hear(.Moved { turn: a.pane.turn, stamp: a.pane.page.stamp, at: [] })
+    assert asked_of(mut a) == "lo primero"
+    // A second notice while the read is already on its way does not cancel it.
+    let turn = a.pane.turn
+    let _ = a.hear(.Moved { turn: a.pane.turn, stamp: a.pane.page.stamp, at: [] })
+    assert a.pane.turn == turn && asked_of(mut a) == ""
+}
+
+test "a failed reread lets what was asked before be asked again" {
+    let a = opened_loose(3_000u64)
+    a.pick_only(a.row_of(2_999u64))
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+    let old = a.pane.turn
+    a.reread()
+    assert asked_of(mut a) == "lo primero"
+    // The answer of the turn before is dropped, and the reread itself fails.
+    assert !a.hear(.Few { turn: old, at: [2_999u32], meta: [Meta { size: 7u64, known: true }], stamp: a.pane.page.stamp })
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: a.pane.page.path.clone(), code: 13, watch: -1 })
+    assert a.pane.page.asked[2_999u64] == false
+    a.now = a.pane.retry_at
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+}
+
+test "a moved notice and a failed reread neither freeze rows nor skip the pause" {
+    // Order A: .Moved arrives while waiting, then .Failed.
+    let a = opened_loose(3_000u64)
+    a.reread()
+    assert asked_of(mut a) == "lo primero"
+    a.pick_only(a.row_of(2_999u64))
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+    let _ = a.hear(.Moved { turn: a.pane.turn, stamp: a.pane.page.stamp, at: [2_999u32] })
+    assert asked_of(mut a) == ""
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: a.pane.page.path.clone(), code: 13, watch: -1 })
+    assert a.pane.page.asked[2_999u64] == false
+    a.now = a.pane.retry_at
+    let _ = a.look_first()
+    assert asked_of(mut a) == "2999 a 2999"
+
+    // Order B: .Failed arrives first, then .Moved during the retry pause.
+    let b = opened_loose(3_000u64)
+    b.reread()
+    assert asked_of(mut b) == "lo primero"
+    b.pick_only(b.row_of(2_999u64))
+    let _ = b.look_first()
+    assert asked_of(mut b) == "2999 a 2999"
+    let _ = b.hear(.Failed { turn: b.pane.turn, path: b.pane.page.path.clone(), code: 13, watch: -1 })
+    let turn = b.pane.turn
+    let _ = b.hear(.Moved { turn: b.pane.turn, stamp: b.pane.page.stamp, at: [2_999u32] })
+    assert b.pane.turn == turn && asked_of(mut b) == ""
+    b.now = b.pane.retry_at
+    let _ = b.look_first()
+    assert asked_of(mut b) == "2999 a 2999"
+
+    // Order C: .Failed alone does not duplicate an in-flight .Few of the same turn,
+    // and a deferred .Moved for one row only releases that row, not another still in flight.
+    let c = opened_loose(3_000u64)
+    c.reread()
+    assert asked_of(mut c) == "lo primero"
+    c.pick_only(c.row_of(2_998u64))
+    let _ = c.look_first()
+    assert asked_of(mut c) == "2998 a 2998"
+    c.pick_only(c.row_of(2_999u64))
+    let _ = c.look_first()
+    assert asked_of(mut c) == "2999 a 2999"
+    let _ = c.hear(.Moved { turn: c.pane.turn, stamp: c.pane.page.stamp, at: [2_998u32] })
+    let _ = c.hear(.Failed { turn: c.pane.turn, path: c.pane.page.path.clone(), code: 13, watch: -1 })
+    assert !c.pane.page.asked[2_998u64] && c.pane.page.asked[2_999u64]
+    c.now = c.pane.retry_at
+    let _ = c.look_first()
+    assert asked_of(mut c) == ""
+    assert c.hear(.Few { turn: c.pane.turn, at: [2_999u32], meta: [Meta { size: 7u64, known: true }], stamp: c.pane.page.stamp })
+    assert c.pane.page.list.meta[2_999u64].size == 7u64
+}
+
+test "an answer with a number the list does not have is left alone" {
+    let a = opened_loose(3_000u64)
+    a.reread()
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: loose_page("/casa/grande", 3_000u64), watch: 2 })
+    let _ = a.hear(.Few { turn: a.pane.turn, at: [3_000u32], meta: [Meta { size: 9u64, known: true }], stamp: a.pane.page.stamp })
+    assert a.pane.page.list.len() == 3_000u64
 }
