@@ -119,7 +119,7 @@ format and compression method, extracting other archive types (such as `.7z`, `.
 Tested on Linux x86-64 with glibc, KDE Plasma on Wayland, and a Vulkan-capable GPU.
 Uses Linux syscalls including `statx`, `openat2`, and `renameat2`.
 
-1. Install Blood **0.0.25**, Clang with C23 support (plus `llvm-profdata` for PGO), and
+1. Install Blood **0.0.26**, Clang with C23 support (plus `llvm-profdata` for PGO), and
    development libraries for Wayland, xkbcommon, XCB with RandR, FreeType, HarfBuzz,
    Fontconfig, FriBidi, `libdeflate`, `zlib` (or `zlib-ng`), `libzstd`, and `liblzma`.
 2. Build [wgpu-native](https://github.com/gfx-rs/wgpu-native) **29.0.1.1** into

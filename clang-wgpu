@@ -1,5 +1,11 @@
 #!/bin/sh
-prefix="$HOME/.local/wgpu-native"
+# Blood probes Clang's default configuration with -v and an optional target.
+if [ "$1" = "-v" ]; then
+    case "$#:${2-}" in
+        1:|2:--target=*) exec clang "$@" ;;
+    esac
+fi
+prefix="${EXPLORER_WGPU:-$HOME/.local/wgpu-native}"
 is_compile=0
 for arg in "$@"; do
     case "$arg" in

@@ -1,12 +1,12 @@
 # Vendored Blood Code and Assets in Explorer
 
-Upstream reference: [anomalyco/blood, tag v0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25).
+Upstream reference: [anomalyco/blood, tag v0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26).
 The [Anomaly MIT license](LICENSE) accompanies the vendored copies, and the workspace pins
 that compiler version.
 
 ## Windowing and ABI (`pkg/ui`, `pkg/abi`)
 
-`pkg/ui` and `pkg/abi` are vendored locally from Blood 0.0.25 because the Linux window C
+`pkg/ui` and `pkg/abi` are vendored locally from Blood 0.0.26 because the Linux window C
 sources share headers across subdirectories. Upstream test suites and unused packages
 (`android`, `app`, `desktop`, `examples`, `inbox`, `terminal`, `web`) were omitted, and
 test targets plus `verify` dependencies were stripped from the manifests.
@@ -17,12 +17,15 @@ test targets plus `verify` dependencies were stripped from the manifests.
 
 | Files in `pkg/ui` | Local change |
 |---|---|
-| `linux/wayland_linux.c`, `linux/x11_linux.c`, `ui_host_abi.h` | Back/forward mouse side buttons (middle and right click are now upstream in Blood 0.0.24). |
+| `linux/wayland_linux.c`, `linux/x11_linux.c`, `ui_host_abi.h` | Back and forward mouse side buttons on Wayland and X11. |
 | `slab/field.blood` | Text field selection uses the caret color. |
-| `linux/wgpu_linux.c` | Vulkan-only initialization, deferred creation of unused pipelines at startup, lazy system font resolution, fallback font rendering, and room for 1024 images at once instead of 256, for the grid's thumbnails on large screens. |
+| `linux/wgpu_linux.c` | Vulkan-only initialization, deferred creation of unused pipelines at startup, and room for 1024 images at once for grid thumbnails. |
 | `linux/desktop_linux.h`, `linux/shell_linux.h`, `linux/wayland_linux.c`, `linux/wayland_stubs.c` | Window icon, KDE titlebar colors (including live theme switching), and Wayland file clipboard supporting URI lists, GNOME format, and KDE cut markers. |
-| `linux/chain_linux.h`, `linux/text_linux.c`, `linux/ui_linux.h`, `package.blood` | On-demand Fontconfig initialization for fallback fonts, HarfBuzz shaping for measurement and drawing, FriBidi RTL ordering for Arabic/Hebrew, and ignoring explicit bidi override/isolate controls in filenames. |
+| `linux/chain_linux.h`, `linux/text_linux.c`, `linux/wgpu_linux.c`, `linux/ui_linux.h`, `package.blood` | On-demand Fontconfig initialization for fallback fonts, HarfBuzz shaping for measurement and drawing, FriBidi RTL ordering for Arabic/Hebrew, and ignoring explicit bidi override/isolate controls in filenames. |
 | `README.md` | How to build wgpu-native with small GPU allocations (`tools/wgpu.sh`). |
+
+The text patch uses Blood 0.0.26’s Fontconfig lookup and line metrics. The file clipboard
+uses its Wayland data-source queue alongside the native text clipboard.
 
 When upgrading Blood, replace the vendored `pkg/ui` and `pkg/abi` sources from the new tag,
 reapply the local patches above, and run `blood pkg update` to refresh `package.lock`.

@@ -129,42 +129,67 @@ static void files_drop(void) {
 
 // Files that go with the text of the next clipboard write.
 void blood_linux_stage_files(const uint8_t *list, uint64_t list_len, const uint8_t *gnome, uint64_t gnome_len) {
+    pthread_mutex_lock(&g_wl_clip_mu);
     files_drop();
-    if (!list || !gnome || list_len == 0u || gnome_len == 0u) return;
-    g_files.list = malloc((size_t)list_len);
-    g_files.gnome = malloc((size_t)gnome_len);
-    if (!g_files.list || !g_files.gnome) { files_drop(); return; }
-    memcpy(g_files.list, list, (size_t)list_len);
-    memcpy(g_files.gnome, gnome, (size_t)gnome_len);
-    g_files.list_len = (size_t)list_len;
-    g_files.gnome_len = (size_t)gnome_len;
+    if (list && gnome && list_len > 0u && gnome_len > 0u) {
+        g_files.list = malloc((size_t)list_len);
+        g_files.gnome = malloc((size_t)gnome_len);
+        if (g_files.list && g_files.gnome) {
+            memcpy(g_files.list, list, (size_t)list_len);
+            memcpy(g_files.gnome, gnome, (size_t)gnome_len);
+            g_files.list_len = (size_t)list_len;
+            g_files.gnome_len = (size_t)gnome_len;
+        } else {
+            files_drop();
+        }
+    }
+    pthread_mutex_unlock(&g_wl_clip_mu);
 }
 
 // 0 once something else is on the clipboard.
-uint32_t blood_linux_files_held(void) { return g_files.list ? 1u : 0u; }
+uint32_t blood_linux_files_held(void) {
+    pthread_mutex_lock(&g_wl_clip_mu);
+    bool held = g_files.list != NULL;
+    pthread_mutex_unlock(&g_wl_clip_mu);
+    return held ? 1u : 0u;
+}
 
+// The caller holds g_wl_clip_mu.
 static void files_offer(struct wl_data_source *src) {
     if (!g_files.list || g_files.src) return;
     g_files.src = src;
     wl_data_source_offer(src, FILES_LIST);
     wl_data_source_offer(src, FILES_GNOME);
-    if (g_files.gnome[0] == 'c' && g_files.gnome[1] == 'u') wl_data_source_offer(src, FILES_KDE_CUT);
+    if (g_files.gnome_len >= 4u && memcmp(g_files.gnome, "cut\n", 4u) == 0) wl_data_source_offer(src, FILES_KDE_CUT);
 }
 
 static void files_forget(struct wl_data_source *src) {
     if (src && g_files.src == src) files_drop();
 }
 
-static void wl_clip_write_fd(int fd, const uint8_t *data, size_t nbytes);
-
-// True if `mime` is one of ours, and then it is written.
-static bool files_send(struct wl_data_source *src, const char *mime, int fd) {
-    if (!g_files.list || g_files.src != src) return false;
-    if (strcmp(mime, FILES_LIST) == 0) wl_clip_write_fd(fd, g_files.list, g_files.list_len);
-    else if (strcmp(mime, FILES_GNOME) == 0) wl_clip_write_fd(fd, g_files.gnome, g_files.gnome_len);
-    else if (strcmp(mime, FILES_KDE_CUT) == 0) wl_clip_write_fd(fd, (const uint8_t *)"1", 1u);
-    else return false;
-    return true;
+// Snapshot under g_wl_clip_mu so sending can release the lock before writing to the pipe.
+static uint8_t *files_snapshot(struct wl_data_source *src, const char *mime, size_t *len) {
+    if (!g_files.list || g_files.src != src) return NULL;
+    const uint8_t *data;
+    size_t size;
+    if (strcmp(mime, FILES_LIST) == 0) {
+        data = g_files.list;
+        size = g_files.list_len;
+    } else if (strcmp(mime, FILES_GNOME) == 0) {
+        data = g_files.gnome;
+        size = g_files.gnome_len;
+    } else if (strcmp(mime, FILES_KDE_CUT) == 0) {
+        data = (const uint8_t *)"1";
+        size = 1u;
+    } else {
+        return NULL;
+    }
+    uint8_t *copy = malloc(size);
+    if (copy) {
+        memcpy(copy, data, size);
+        *len = size;
+    }
+    return copy;
 }
 
 static uint8_t files_bit(const char *mime) {

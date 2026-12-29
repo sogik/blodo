@@ -17,7 +17,9 @@ scripts clean up after themselves; shell scripts leave fixtures for inspection a
 ## Real-window tests (headless KWin Wayland)
 
 `nest.sh` launches an isolated off-screen KWin desktop with a virtual keyboard and mouse.
-Nothing reaches your real desktop session.
+Nothing reaches your real desktop session. Put `kwin_wayland` in `PATH` and install
+Pillow and PyGObject for the Python interpreter running the tests. `nest_swap.py` also
+requires Dolphin.
 
 ```sh
 T=40 tools/tests/nest.sh tools/tests/nest_use.py

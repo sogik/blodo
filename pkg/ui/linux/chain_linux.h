@@ -27,6 +27,7 @@ typedef struct {
     uint32_t cluster;
     float    adv, dx, dy;
     uint32_t face;
+    bool     blank;
 } UiShaped;
 
 // What shaping needs and keeps from one run to the next. All zeros is empty.
@@ -39,6 +40,7 @@ typedef struct {
 // A face of the chain at the size of the run. `shrink` is what its lengths are multiplied by.
 typedef struct {
     hb_font_t *hb;
+    FT_Face    ft;
     float      shrink;
 } UiChainFont;
 
@@ -50,7 +52,7 @@ void               ui_shaper_release(UiShaper *sh);
 // Shapes `len` bytes with `own` and, where it falls short, with the faces `open` gives. Answers how
 // many of `sh->glyphs` there are, in the order they are drawn from left to right: the whole reads
 // that way, and Arabic or Hebrew inside it the other.
-uint32_t           ui_shape_run(UiShaper *sh, hb_font_t *own, UiChainOpen open, void *who, const uint8_t *s, uint32_t len);
+uint32_t           ui_shape_run(UiShaper *sh, hb_font_t *own, FT_Face ft, UiChainOpen open, void *who, const uint8_t *s, uint32_t len);
 // The file at `at`, which stays the same once a glyph has named it.
 const UiChainFile *ui_chain_file(uint32_t at);
 // Sets the size in quarters of a pixel. A face of bitmaps, as those of colour emoji are, takes its
