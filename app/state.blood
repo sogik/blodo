@@ -45,6 +45,8 @@ pub enum Want {
     Look { quest: u64, at: Vec<u32> }
     /// Small pictures of these files, and of no other.
     Print { models: Vec<Model> }
+    /// Plays the film `id` of a file, and stops it when `id` is 0.
+    Play { id: u64, path: std.path.OsPath, w: u64, h: u64 }
     /// Whoever asked before question `quest` is not searching any more.
     Rest { quest: u64 }
     /// What is on the clipboard, for `App.pasted`.

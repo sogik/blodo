@@ -432,3 +432,80 @@ test "a folder large enough to give memory back is read whole, ahead and on scre
         }
     }
 }
+
+test "only the newest film is played, and one that cannot play says so" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        for colour in ["red", "blue"] {
+            if !must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=$colour:size=64x32:rate=10:duration=0.5", "-c:v", "mpeg4", "-q:v", "2", "$root/$colour.mp4"]) { return }
+        }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { player(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            // The first is left while it waits to begin.
+            l.film.store(1u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 1u64, path: at(root, "red.mp4"), w: 16u64, h: 8u64 })
+            std.sys.Clock.sleep(std.time.millis(20))
+            l.film.store(2u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 2u64, path: at(root, "blue.mp4"), w: 16u64, h: 8u64 })
+            let until = std.perf.now_ns() + 5_000u64 * MS
+            let count: u64 = 0u64
+            while count < 3u64 && std.perf.now_ns() < until {
+                if l.frame.with({ mut f => std.mem.replace(mut f, .None) }) is .Some(fr) {
+                    assert fr.id == 2u64
+                    assert colour_at(Picture { image: fr.image.clone(), w: 0u64, h: 0u64 }, 8u64, 4u64) == "b"
+                    count += 1u64
+                }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert count == 3u64
+            // One that was stopped is not over by itself, and one that cannot play is.
+            assert l.film_over.load(.Acquire) == 0u64
+            l.film.store(3u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 3u64, path: at(root, "no hay.mp4"), w: 16u64, h: 8u64 })
+            until = std.perf.now_ns() + 5_000u64 * MS
+            while l.film_over.load(.Acquire) != 3u64 && std.perf.now_ns() < until { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert l.film_over.load(.Acquire) == 3u64
+        }
+    }
+}
+
+test "a film stops as soon as nobody wants it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        if !must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=10:duration=0.4", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=10:duration=0.4", "-filter_complex", "concat", "-g", "4", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"]) { return }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { player(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            let then = std.perf.now_ns() + 3_000u64 * MS
+            l.film.store(1u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 1u64, path: at(root, "v.mp4"), w: 16u64, h: 8u64 })
+            while std.perf.now_ns() < then && l.frame.with({ mut f => f is .None }) { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert !(l.frame.with({ mut f => f is .None }))
+            let began = std.perf.now_ns()
+            l.look_away()
+            assert std.perf.now_ns() - began < 400u64 * MS
+            assert l.looking.load(.Relaxed) == 0u64
+            // Nothing else comes once it has stopped.
+            let _ = l.frame.with({ mut f => std.mem.replace(mut f, .None) })
+            std.sys.Clock.sleep(std.time.millis(150))
+            assert l.frame.with({ mut f => f is .None })
+        }
+    }
+}

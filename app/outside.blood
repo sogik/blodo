@@ -9,7 +9,7 @@ priv const NO_FFMPEG: i32 = -13
 
 /// How long a program may take, in nanoseconds, and how often to look meanwhile at whether anybody
 /// still waits for it.
-priv const PATIENCE: u64 = 10_000_000_000u64
+const PATIENCE: u64 = 10_000_000_000u64
 priv const GLANCE_EVERY: u64 = 20_000_000u64
 /// A list of names shows as far as it got in this time.
 priv const NAMES_PATIENCE: u64 = 400_000_000u64
@@ -209,14 +209,52 @@ fn still_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { w
     // the quickest to get, and one of them will do.
     if !c.cover {
         let quick = by_ffmpeg(path, ["-threads", "1", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", "${c.secs / 10.0}"], fit, wanted)?
-        if picture_in(quick.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() }) }
+        if picture_in(quick.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), moves: !c.cover }) }
     }
     let any = by_ffmpeg(path, [], fit, wanted)?
     let .Some(im) = picture_in(any.text.view_of()) else {
         if any.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
         return .None
     }
-    .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64() })
+    .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), moves: !c.cover })
+}
+
+/// Plays a video until nobody wants it any more: without sound, over and over, and as fast as it
+/// goes by itself. Each frame comes whole, as it is made. Some files cannot begin again, and their
+/// program goes on without a word: with no frame in `patience` it is over.
+fn play(path: std.path.OsPath, size: (u64, u64), patience: u64, wanted: || -> bool from { wanted }, show: |move image.Image| -> () from { show })
+    needs { std.sys.Process }
+{
+    if !wanted() { return }
+    let (w, h) = (std.num.max(size.0, 1u64), std.num.max(size.1, 1u64))
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let argv: Vec<std.bytes.Bytes> = []
+    let coming: [str] = ["-re", "-stream_loop", "-1", "-threads", "2", "-i", ""]
+    let going: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "fps=fps='min(source_fps,30)',scale=$w:$h", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    for part in [words(FFMPEG, path), words(coming, path), words(going, path)] {
+        for word in part { argv.push(word.clone()) }
+    }
+    let env = try { std.sys.EnvMap.from([("LC_ALL", "C.UTF-8")])? } catch { _ => return }
+    let c = try { std.sys.spawn_stdout_raw(std.sys.RawCommand { argv: move argv, cwd: "", env: .Some(move env) }, opts)? } catch { _ => return }
+    let frame = w * h * 4u64
+    let buf = std.bytes.Bytes.with_capacity(frame * 2u64 + 65_536u64)
+    let last = std.perf.now_ns()
+    let more = true
+    while more && std.perf.now_ns() < last + patience {
+        if !wanted() {
+            (move c).abort()
+            return
+        }
+        // A quiet video says nothing for a while, which is not its end.
+        more = try { c.read_within(mut buf, GLANCE_EVERY)? > 0u64 } catch { e => e.kind is .TimedOut }
+        while buf.len() >= frame {
+            let pixels = buf.view_range(0u64, frame).to_vec()
+            show(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+            buf.consume(frame)
+            last = std.perf.now_ns()
+        }
+    }
+    (move c).abort()
 }
 
 /// A video or a song of which only a small picture matters, and how many seconds on to look at it.

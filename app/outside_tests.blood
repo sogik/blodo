@@ -379,3 +379,84 @@ test "archives of other kinds say what is in them, and a text alone shows its st
         assert seen_at(root, "pagina.zip").sum() == "1 lines"
     }
 }
+
+/// The colour a point of a frame has, as one letter.
+priv fn frame_colour(im: image.Image, x: u64, y: u64) -> str {
+    colour_at(Picture { image: im.clone(), w: 0u64, h: 0u64 }, x, y)
+}
+
+/// Whether any program still runs with `mark` among its words.
+priv fn runs_with(mark: str) -> bool needs { std.os.Libc, std.sys.Fs, Sys, std.tasks.Tasks } {
+    let dir = try { std.os.DirFd.open_dir("/proc")? } catch { _ => return false }
+    defer std.os.DirFd.close_quiet(move dir)
+    let list = try { read_names(dir, { => true })? } catch { _ => return false }
+    for i in 0u64..list.len() {
+        let words = try { std.sys.Fs.read_regular_bounded("/proc/${shown_name(list.name(i))}/cmdline", 65_536u64)? } catch { _ => continue }
+        let b = words.view_of()
+        if std.bytes.find(b, 0u64, b.len, mark) < b.len { return true }
+    }
+    false
+}
+
+test "a video plays by itself, over and over, and stops when nobody wants it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") || !has_program("ffprobe") { return }
+        // Red and then blue, short enough to go round twice in a breath.
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=20:duration=0.2", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=20:duration=0.2", "-filter_complex", "concat", "-g", "4", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"])
+        if !made { return }
+        let seen = std.sync.Mutex.new<Vec<image.Image>>([])
+        let many = std.sync.Atomic.new(0u64)
+        let until = std.perf.now_ns() + 2_500u64 * MS
+        let first = std.sync.Atomic.new(0u64)
+        play(at(root, "v.mp4"), (64u64, 32u64), PATIENCE, { => std.perf.now_ns() < until && many.load(.Relaxed) < 14u64 }, { move im =>
+            if first.load(.Relaxed) == 0u64 { first.store(std.perf.now_ns(), .Relaxed) }
+            seen.with({ mut v => v.push(move im) })
+            let _ = many.fetch_add(1u64, .Relaxed)
+        })
+        // At its own pace: these take 650 ms, and next to nothing if they came as fast as they are made.
+        assert std.perf.now_ns() - first.load(.Relaxed) >= 350u64 * MS
+        let frames = std.sync.Mutex.into_inner(move seen)
+        assert frames.len() >= 10u64
+        let seq = ""
+        for im in frames {
+            assert (im.w.to_u64(), im.h.to_u64()) == (64u64, 32u64)
+            seq.push(frame_colour(im, 32u64, 16u64))
+        }
+        assert std.text.starts_with(seq, "r")
+        // It went past its end and began again.
+        assert std.text.contains(seq, "br")
+        // It stops soon after nobody wants it.
+        let began = std.perf.now_ns()
+        let played = std.sync.Atomic.new(0u64)
+        play(at(root, "v.mp4"), (64u64, 32u64), PATIENCE, { => std.perf.now_ns() - began < 300u64 * MS }, { move _im => let _ = played.fetch_add(1u64, .Relaxed) })
+        assert std.perf.now_ns() - began < 1_000u64 * MS
+        // Nobody plays it any more.
+        assert !runs_with(root)
+        // A video moves; a song cover and a photo stay still.
+        match seen_at(root, "v.mp4") { .Picture { pic } => assert pic.moves, _ => assert false }
+        let png = image.png_encode(plain(128u32, 32u32, [200u8, 2u8, 3u8, 255u8]))?
+        std.sys.Fs.write("$root/tapa.png", png)?
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=440:duration=1", "-i", "$root/tapa.png", "-map", "0", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic", "-c:a", "flac", "$root/con.flac"])
+        match seen_at(root, "con.flac") { .Picture { pic } => assert !pic.moves, _ => assert false }
+        match seen_at(root, "tapa.png") { .Picture { pic } => assert !pic.moves, _ => assert false }
+        // One that goes on without a word is over. This one has a frame every ten seconds.
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=1/10:duration=40", "-c:v", "mpeg4", "$root/lento.mkv"])
+        let quiet = std.perf.now_ns()
+        play(at(root, "lento.mkv"), (64u64, 32u64), 600u64 * MS, { => std.perf.now_ns() - quiet < 5_000u64 * MS }, { move _im => () })
+        assert std.perf.now_ns() - quiet < 4_000u64 * MS
+        assert !runs_with(root)
+        // What nobody wants from the start does not even begin.
+        let began_late = std.sync.Atomic.new(0u64)
+        play(at(root, "v.mp4"), (64u64, 32u64), PATIENCE, { => false }, { move _im => let _ = began_late.fetch_add(1u64, .Relaxed) })
+        assert began_late.load(.Relaxed) == 0u64
+        // Something that is not a video gives no frames at all.
+        std.sys.Fs.write("$root/lista.mp4", b"esto es un texto\n")?
+        let none = std.sync.Atomic.new(0u64)
+        let there = std.perf.now_ns()
+        play(at(root, "lista.mp4"), (64u64, 32u64), PATIENCE, { => std.perf.now_ns() - there < 500u64 * MS }, { move _im => let _ = none.fetch_add(1u64, .Relaxed) })
+        assert none.load(.Relaxed) == 0u64
+    }
+}

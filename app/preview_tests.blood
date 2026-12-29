@@ -1,7 +1,11 @@
 namespace explorer
 
 /// What the loop does each turn.
-priv fn turn_over(mut a: App) -> bool { a.look_closer() }
+priv fn turn_over(mut a: App) -> bool {
+    let dirty = a.look_closer()
+    a.play_film()
+    dirty
+}
 
 /// The window with the card open on the first of these, and what it says of it not here yet.
 priv fn looking(names: Vec<str>) -> App {
@@ -22,6 +26,12 @@ priv fn long_text(n: u64) -> Sight {
 priv fn picture_for(a: App, w: u64, h: u64) -> Sight {
     let (to_w, to_h) = fit_in(w, h, a.room())
     .Picture { pic: Picture { image: image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: Vec.filled<u8>(to_w * to_h * 4u64, 7u8) }, w, h } }
+}
+
+/// A video of `w` by `h`, made for the room there is now, which plays.
+priv fn film_for(a: App, w: u64, h: u64) -> Sight {
+    let (to_w, to_h) = fit_in(w, h, a.room())
+    .Picture { pic: Picture { image: image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: Vec.filled<u8>(to_w * to_h * 4u64, 7u8) }, w, h, moves: true } }
 }
 
 /// The readers answer the newest question about `name`.
@@ -538,4 +548,114 @@ test "the card says which page it is, or how long it lasts" {
     b.key(.Down, PLAIN_KEYS)
     let _ = turn_over(mut b)
     assert std.text.starts_with(b.about(1u64), "1:02:45 ")
+}
+
+test "a video plays once, and goes on while the window is another size" {
+    let a = looking(["a.mp4", "b.png", "c.flac"])
+    let _ = show(mut a, "a.mp4", film_for(a, 1_920u64, 1_080u64))
+    let first = a.lens.film
+    assert first != 0u64
+    assert std.text.contains(wishes(mut a), "reproduce /casa/a.mp4")
+    // Nothing is asked for again while it goes on.
+    let _ = turn_over(mut a)
+    assert wishes(mut a) == ""
+    // Another size makes the still again, but the same film keeps playing.
+    let _ = a.resize(ui.Size { w: 900.0, h: 600.0 })
+    let _ = turn_over(mut a)
+    assert wishes(mut a) == "mira /casa/a.mp4"
+    let _ = show(mut a, "a.mp4", film_for(a, 1_920u64, 1_080u64))
+    assert a.lens.film == first
+    assert !std.text.contains(wishes(mut a), "reproduc")
+    // A still does not play, and the one that did stops at once.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let gone = wishes(mut a)
+    assert std.text.contains(gone, "para") && !std.text.contains(gone, "reproduc")
+    let _ = show(mut a, "b.png", picture_for(a, 20u64, 10u64))
+    assert a.lens.film == 0u64 && !std.text.contains(wishes(mut a), "reproduc")
+    // Nor does the cover of a song.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = wishes(mut a)
+    let _ = show(mut a, "c.flac", picture_for(a, 128u64, 32u64))
+    assert a.lens.film == 0u64 && !std.text.contains(wishes(mut a), "reproduc")
+}
+
+test "each film plays under a number of its own" {
+    let a = looking(["a.mp4", "b.mp4"])
+    let _ = show(mut a, "a.mp4", film_for(a, 640u64, 360u64))
+    let one = a.lens.film
+    assert one != 0u64
+    let _ = wishes(mut a)
+    // Another video is another film.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = wishes(mut a)
+    let _ = show(mut a, "b.mp4", film_for(a, 640u64, 360u64))
+    let two = a.lens.film
+    assert two > one
+    assert std.text.contains(wishes(mut a), "reproduce /casa/b.mp4")
+    // Closing the card stops it.
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    assert a.lens.film == 0u64
+    assert wishes(mut a) == "para"
+    // Opening it again never takes the number of a film that was played before.
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = wishes(mut a)
+    let _ = show(mut a, "b.mp4", film_for(a, 640u64, 360u64))
+    assert a.lens.film > two
+}
+
+test "a video that becomes another one plays again once its new shape is known" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_for(a, 640u64, 360u64))
+    let first = a.lens.film
+    let _ = wishes(mut a)
+    a.pane.page.list.meta[0u64].mtime += 5
+    a.pane.page.list.meta[0u64].size += 100u64
+    let _ = turn_over(mut a)
+    assert a.lens.film == first
+    assert !std.text.contains(wishes(mut a), "reproduc")
+    let _ = show(mut a, "a.mp4", film_for(a, 360u64, 640u64))
+    assert a.lens.film > first
+    let sizes = ""
+    for want in a.wants { if want is .Play { w, h, .. } { sizes.push(if h > w { "tall" } else { "wide" }) } }
+    assert sizes == "tall"
+}
+
+test "a video stops when the card goes to another one whose still is being made again" {
+    let a = looking(["a.mp4", "b.mp4"])
+    let _ = show(mut a, "a.mp4", film_for(a, 1_920u64, 1_080u64))
+    // The one beside it is looked at ahead, and then the window is another size.
+    let _ = show(mut a, "b.mp4", film_for(a, 1_920u64, 1_080u64))
+    let first = a.lens.film
+    assert first != 0u64
+    a.lens.rolled = true
+    let _ = a.resize(ui.Size { w: 900.0, h: 600.0 })
+    let _ = wishes(mut a)
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let i = a.lens.face()
+    assert a.lens.seen[i].path == a.lens.at && a.lens.seen[i].coming
+    assert a.lens.film == 0u64 && !a.lens.rolled
+    assert std.text.contains(wishes(mut a), "para")
+    let _ = show(mut a, "b.mp4", film_for(a, 1_920u64, 1_080u64))
+    assert a.lens.film > first
+}
+
+test "a video goes on while its details are read again" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_for(a, 640u64, 360u64))
+    let first = a.lens.film
+    let _ = wishes(mut a)
+    // A large folder that is read again has the names before the details.
+    let had = a.pane.page.list.meta[0u64]
+    assert first != 0u64 && had.known
+    for m in [Meta {}, had] {
+        a.pane.page.list.meta[0u64] = m
+        let _ = turn_over(mut a)
+        assert a.lens.film == first && wishes(mut a) == ""
+    }
 }

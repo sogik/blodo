@@ -84,6 +84,7 @@ fn take_shots() -> u8
         let four = fork { viewer(l) }
         let five = fork { printer(l) }
         let six = fork { finder(l, 1u64) }
+        let seven = fork { player(l) }
         defer {
             l.hang_up()
             one.join_ok()
@@ -92,6 +93,7 @@ fn take_shots() -> u8
             four.join_ok()
             five.join_ok()
             six.join_ok()
+            seven.join_ok()
         }
         let sh = ui.Window.open(a.size.w, a.size.h, "Blodo", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
         if !sh.is_open() || !load_fonts(mut sh, assets() ?? std.path.OsPath.from_str("assets")) {

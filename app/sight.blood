@@ -27,6 +27,8 @@ pub struct Picture {
     pages: u64 = 0u64
     /// How long a video or a song lasts, in seconds.
     secs: u64 = 0u64
+    /// It is a video, so it can play instead of staying still. A cover or a photo cannot.
+    moves: bool = false
 }
 
 /// A text as it shows.

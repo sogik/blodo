@@ -114,8 +114,8 @@ Where the speed comes from:
 
 - **Tabs and two panes**, each with its own history, filter, and search.
 - **Search as you type** in the folder, and in its subfolders with **Ctrl+F**.
-- **Quick Look** with **Space**: photographs, drawings, PDFs, videos, song covers, code,
-  text, and what is inside a folder or an archive.
+- **Quick Look** with **Space**: photographs, drawings, PDFs, videos that play without sound,
+  song covers, code, text, and what is inside a folder or an archive.
 - **Grid view** with thumbnails. Hold **Ctrl** and scroll to resize them.
 - **Connect to SMB, SFTP, NFS, WebDAV, and FTP servers** from the path bar.
 - **Bulk rename** with a live preview.

@@ -35,6 +35,15 @@ pub struct Lens {
     /// The number of the answer in the card, and of the one whose picture is on the `canvas`.
     shown: u64 = 0u64
     hung: u64 = 0u64
+    /// The film it plays now, 0 for none, and how many have been asked for. The counter never goes
+    /// back, so a film of the former file is never taken for this one.
+    film: u64 = 0u64
+    films: u64 = 0u64
+    /// What the film it plays is: its path, and the details it had.
+    film_path: std.path.OsPath = std.path.OsPath.new()
+    film_meta: Meta = Meta {}
+    /// A frame of it is in the canvas, so a still that is made again does not take its place.
+    rolled: bool = false
     canvas: ui.ImageId = ui.ImageId.none()
     /// How many dots of the screen there are in each point of the window.
     density: f32 = 1.0
@@ -180,7 +189,7 @@ pub fn App.look_closer(mut a: App) -> bool {
     if e == NONE {
         // Whoever is reading for the card can stop.
         if a.lens.since <= a.lens.quest {
-            a.lens = Lens { quest: a.lens.quest, since: a.lens.quest + 1u64, answers: a.lens.answers, hung: a.lens.hung, canvas: a.lens.canvas, density: a.lens.density }
+            a.lens = Lens { quest: a.lens.quest, since: a.lens.quest + 1u64, answers: a.lens.answers, hung: a.lens.hung, canvas: a.lens.canvas, density: a.lens.density, film: a.lens.film, films: a.lens.films }
         }
         if !(a.mode is .Preview) { return false }
         // What it was about is gone.
@@ -213,6 +222,60 @@ pub fn App.look_closer(mut a: App) -> bool {
     a.lay_card()
     a.look_around()
     dirty
+}
+
+/// Plays the video in the card, or stops the one that is no longer wanted. The same file goes on
+/// playing while the window is another size.
+fn App.play_film(mut a: App) {
+    let e = a.viewed()
+    let i = a.lens.face()
+    let film: Option<(std.path.OsPath, u64, u64, Meta)> = .None
+    if i != NONE && e != NONE && a.lens.seen[i].path == a.lens.at && (a.pane.page.list.meta[e].flags & IS_FAR) == 0u8 && !a.pane.page.list.guard.far {
+        match a.lens.seen[i].sight {
+            .Picture { pic } => if pic.moves {
+                let (w, h) = frame_size(pic)
+                film = .Some((a.lens.at.clone(), w, h, a.pane.page.list.meta[e]))
+            }
+            _ => ()
+        }
+    }
+    match film {
+        .Some((path, w, h, m)) => {
+            if a.lens.film != 0u64 && a.lens.film_path == path {
+                // The details may come after the name, also when the folder is read again.
+                if !a.lens.film_meta.known { a.lens.film_meta = m }
+                if !m.known || m.mtime == a.lens.film_meta.mtime && m.size == a.lens.film_meta.size { return }
+            }
+            // The file is another one now, and its shape is not known until its still comes.
+            // Until then the film of the same file goes on, and that of any other does not.
+            if a.lens.seen[i].coming {
+                if a.lens.film_path != path { a.stop_film() }
+                return
+            }
+            a.lens.films += 1u64
+            a.lens.film = a.lens.films
+            a.lens.film_path = path.clone()
+            a.lens.film_meta = m
+            a.lens.rolled = false
+            a.wants.push(.Play { id: a.lens.film, path, w, h })
+        }
+        .None => a.stop_film()
+    }
+}
+
+/// Stops the film that plays, if there is one.
+priv fn App.stop_film(mut a: App) {
+    if a.lens.film == 0u64 { return }
+    a.lens.film = 0u64
+    a.lens.rolled = false
+    a.wants.push(.Play { id: 0u64, path: std.path.OsPath.new(), w: 0u64, h: 0u64 })
+}
+
+/// The size at which frames of a film are made: those of its picture, smaller if they have to be,
+/// and never larger.
+fn frame_size(pic: Picture) -> (u64, u64) {
+    let (w, h) = fit_in(std.num.max(pic.image.w.to_u64(), 1u64), std.num.max(pic.image.h.to_u64(), 1u64), (1_280u64, 1_280u64))
+    (std.num.max(w, 1u64), std.num.max(h, 1u64))
 }
 
 /// Asks for a look at a page of an entry, unless what there is of it is still good. `now` is for the

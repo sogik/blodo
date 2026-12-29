@@ -147,9 +147,10 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     }
     if a.look_closer() { dirty = true }
     a.want_prints()
+    a.play_film()
     let _ = carry_out(l, sh, mut a)
-    hang(mut sh, mut a)
     hang_prints(mut sh, mut a)
+    if hang(l, mut sh, mut a) { dirty = true }
     if !(a.focus is .Keep) { let _ = sh.post_event(ui.engine.EV_HOTKEY, 0u32, START.to_i32(), 0) }
     if dirty { w.invalidate() }
 
@@ -202,16 +203,47 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     !a.quit
 }
 
-/// Keeps in the graphics card the picture that shows, and no other.
-priv fn hang(mut sh: ui.Window, mut a: App) needs { ui.WindowHost } {
+/// What `hung` says while a frame of a film is in the canvas. No answer has this number, so whatever
+/// comes next takes its place, and nothing at all lets go of it.
+priv const FILM_HUNG: u64 = std.u64.MAX
+
+/// Keeps in the graphics card the picture that shows, and no other. A frame of the film that plays
+/// takes the place of its still. True if the canvas changed.
+priv fn hang(l: Line, mut sh: ui.Window, mut a: App) -> bool needs { ui.WindowHost } {
+    let changed = false
+    // Looked at before the frame is taken, so that no frame comes after its film is over.
+    let over = l.film_over.load(.Acquire)
+    // Taken even when nothing plays: the last one of a film may come after it was stopped.
+    let got = l.frame.with({ mut f => std.mem.replace(mut f, .None) })
+    if a.lens.film != 0u64 {
+        if got is .Some(fr) && fr.id == a.lens.film {
+            let id = sh.replace_image(a.lens.canvas, fr.image.pixels, fr.image.w.to_u64(), fr.image.h.to_u64())
+            if !id.is_none() {
+                a.lens.canvas = id
+                a.lens.hung = FILM_HUNG
+                a.lens.rolled = true
+                changed = true
+            }
+        }
+        // One that ended by itself goes back to its still, instead of staying where it broke.
+        if a.lens.rolled && over == a.lens.film {
+            a.lens.rolled = false
+            changed = true
+        }
+        // While it plays, a still made again for another size would only flash.
+        if a.lens.rolled { return changed }
+    }
     let i = a.lens.face()
     let made = if i != NONE && a.lens.seen[i].sight is .Picture { .. } { a.lens.shown } else { 0u64 }
-    if made == a.lens.hung { return }
+    if made == a.lens.hung { return changed }
+    // The last frame of a film stays until the next thing comes, instead of going back to its still.
+    if a.lens.hung == FILM_HUNG && made != 0u64 && a.lens.seen[i].path != a.lens.at { return changed }
     a.lens.hung = made
     let id = ui.ImageId.none()
     if made != 0u64 && a.lens.seen[i].sight is .Picture { pic } { id = sh.replace_image(a.lens.canvas, pic.image.pixels, pic.image.w.to_u64(), pic.image.h.to_u64()) }
     if id.is_none() { sh.release_image(a.lens.canvas) }
     a.lens.canvas = id
+    changed
 }
 
 priv fn Stage.sum_up(mut st: Stage) needs { std.sys.Stdio } {
@@ -276,6 +308,10 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
                 .Look { quest, at } => l.tell_finder(asker(quest), .Look { quest, at })
                 .Rest { quest } => l.tell_finder(asker(quest), .Rest)
                 .Print { models } => l.want(models)
+                .Play { id, path, w, h } => {
+                    l.film.store(id, .Release)
+                    if id != 0u64 { let _ = l.films.send(FilmAsk { id, path: move path, w, h }) }
+                }
                 .Keep { change } => l.keep(change)
                 .Connect { id, uri } => {
                     l.connect_id.store(id, .Release)
@@ -409,6 +445,7 @@ pub fn main() -> u8 {
             let twelve = fork { printer(l) }
             let thirteen = fork { finder(l, 1u64) }
             let fourteen = fork { connector(l) }
+            let fifteen = fork { player(l) }
             // The window needs the list of the system's fonts, which takes a while to load.
             let five = fork { let _ = Fonts.load() }
 
@@ -471,6 +508,7 @@ pub fn main() -> u8 {
             twelve.join_ok()
             thirteen.join_ok()
             fourteen.join_ok()
+            fifteen.join_ok()
         }
         Line.release(move l)
     }
