@@ -232,6 +232,11 @@ typedef void (*UiLinuxPostPass)(void *ctx, void *device, void *encoder, void *ta
 bool ui_gpu_post_next(UiGpu *g, UiLinuxPostPass fn, void *ctx);
 uint64_t blood_linux_post_next(uint64_t host, UiLinuxPostPass fn, void *ctx);
 
+// Starts making the renderer the first window will use, on a thread of its own, before that window
+// exists: the driver, the device and the pipelines need nothing of it. Harmless to call twice.
+void     ui_gpu_prewarm(void);
+// Joins and frees any warm-up that this opening thread did not use.
+void     ui_gpu_prewarm_discard(void);
 UiGpu   *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_pt, float scale);
 // The most pixels a side this GPU makes an image or a window; UI_MAX_IMAGE_DIM before there is one.
 uint32_t ui_gpu_max_dim(const UiGpu *g);

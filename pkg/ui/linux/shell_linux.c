@@ -1018,6 +1018,8 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     ui_shell_core_init(&s->core, !start_hidden);
     atomic_init(&s->dead, false);
     if (pthread_mutex_init(&s->mu, NULL) != 0) { free(s); return 0; }
+    // Overlap renderer initialization with the display connection.
+    ui_gpu_prewarm();
     s->mu_init = true;
     if (pipe(s->wake_fds) == 0) {
         for (int i = 0; i < 2; i++) {
@@ -1075,6 +1077,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
         ok = (wl && wl[0] && open_wayland(s)) || (x && x[0] && open_x11(s));
         if (!ok) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");
     }
+    ui_gpu_prewarm_discard();
     if (!ok) {
         destroy_shell(s, false);
         return 0uLL;
