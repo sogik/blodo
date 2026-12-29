@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 426" width="880" height="426" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<title>Blodo against five other fast file managers</title>
+<desc>Start: Blodo 84 ms, Flea 142 ms, Maia 132 ms, Strata 239 ms, OpenXplorer 321 ms, Folio 334 ms; Start in a folder with 100,000 files: Blodo 93 ms, Flea 131 ms, Maia 228 ms, Strata 418 ms, OpenXplorer 609 ms, Folio 663 ms; Processor time: Blodo 0.09 s, Flea 0.21 s, Maia 0.67 s, Strata 0.49 s, OpenXplorer 1.90 s, Folio 0.77 s; Memory: Blodo 37 MB, Flea 53 MB, Maia 64 MB, Strata 189 MB, OpenXplorer 272 MB, Folio 251 MB</desc>
+<rect width="100%" height="100%" rx="14" fill="#18171E"/>
+<text x="28.0" y="41" fill="#FFFFFF" font-size="14" font-weight="600">Start</text>
+<text x="28.0" y="58" fill="#A9A7B3" font-size="11.5">until the names are on screen</text>
+<text x="28.0" y="86.5" fill="#FFFFFF" font-size="12" font-weight="600">Blodo</text>
+<path fill="#ED304E" d="M120.0 77.5h54.6a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-54.6z"/>
+<text x="185.6" y="86.5" fill="#FFFFFF" font-size="12" font-weight="600">84 ms</text>
+<text x="28.0" y="107.5" fill="#A9A7B3" font-size="12">Flea</text>
+<path fill="#77747F" d="M120.0 98.5h95.9a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-95.9z"/>
+<text x="226.9" y="107.5" fill="#A9A7B3" font-size="12">142 ms</text>
+<text x="28.0" y="128.5" fill="#A9A7B3" font-size="12">Maia</text>
+<path fill="#77747F" d="M120.0 119.5h88.4a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-88.4z"/>
+<text x="219.4" y="128.5" fill="#A9A7B3" font-size="12">132 ms</text>
+<text x="28.0" y="149.5" fill="#A9A7B3" font-size="12">Strata</text>
+<path fill="#77747F" d="M120.0 140.5h163.4a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-163.4z"/>
+<text x="294.4" y="149.5" fill="#A9A7B3" font-size="12">239 ms</text>
+<text x="28.0" y="170.5" fill="#A9A7B3" font-size="12">OpenXplorer</text>
+<path fill="#77747F" d="M120.0 161.5h221.3a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-221.3z"/>
+<text x="352.3" y="170.5" fill="#A9A7B3" font-size="12">321 ms</text>
+<text x="28.0" y="191.5" fill="#A9A7B3" font-size="12">Folio</text>
+<path fill="#77747F" d="M120.0 182.5h230.0a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-230.0z"/>
+<text x="361.0" y="191.5" fill="#A9A7B3" font-size="12">334 ms</text>
+<path stroke="#35333F" d="M119.5 72v126"/>
+<text x="460.0" y="41" fill="#FFFFFF" font-size="14" font-weight="600">Start in a folder with 100,000 files</text>
+<text x="460.0" y="58" fill="#A9A7B3" font-size="11.5">until the names are on screen</text>
+<text x="460.0" y="86.5" fill="#FFFFFF" font-size="12" font-weight="600">Blodo</text>
+<path fill="#ED304E" d="M552.0 77.5h28.9a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-28.9z"/>
+<text x="591.9" y="86.5" fill="#FFFFFF" font-size="12" font-weight="600">93 ms</text>
+<text x="460.0" y="107.5" fill="#A9A7B3" font-size="12">Flea</text>
+<path fill="#77747F" d="M552.0 98.5h42.1a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-42.1z"/>
+<text x="605.1" y="107.5" fill="#A9A7B3" font-size="12">131 ms</text>
+<text x="460.0" y="128.5" fill="#A9A7B3" font-size="12">Maia</text>
+<path fill="#77747F" d="M552.0 119.5h76.6a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-76.6z"/>
+<text x="639.6" y="128.5" fill="#A9A7B3" font-size="12">228 ms</text>
+<text x="460.0" y="149.5" fill="#A9A7B3" font-size="12">Strata</text>
+<path fill="#77747F" d="M552.0 140.5h143.7a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-143.7z"/>
+<text x="706.7" y="149.5" fill="#A9A7B3" font-size="12">418 ms</text>
+<text x="460.0" y="170.5" fill="#A9A7B3" font-size="12">OpenXplorer</text>
+<path fill="#77747F" d="M552.0 161.5h211.1a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-211.1z"/>
+<text x="774.1" y="170.5" fill="#A9A7B3" font-size="12">609 ms</text>
+<text x="460.0" y="191.5" fill="#A9A7B3" font-size="12">Folio</text>
+<path fill="#77747F" d="M552.0 182.5h230.0a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-230.0z"/>
+<text x="793.0" y="191.5" fill="#A9A7B3" font-size="12">663 ms</text>
+<path stroke="#35333F" d="M551.5 72v126"/>
+<text x="28.0" y="241" fill="#FFFFFF" font-size="14" font-weight="600">Processor time</text>
+<text x="28.0" y="258" fill="#A9A7B3" font-size="11.5">to open those 100,000</text>
+<text x="28.0" y="286.5" fill="#FFFFFF" font-size="12" font-weight="600">Blodo</text>
+<path fill="#ED304E" d="M120.0 277.5h7.1a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-7.1z"/>
+<text x="138.1" y="286.5" fill="#FFFFFF" font-size="12" font-weight="600">0.09 s</text>
+<text x="28.0" y="307.5" fill="#A9A7B3" font-size="12">Flea</text>
+<path fill="#77747F" d="M120.0 298.5h21.3a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-21.3z"/>
+<text x="152.3" y="307.5" fill="#A9A7B3" font-size="12">0.21 s</text>
+<text x="28.0" y="328.5" fill="#A9A7B3" font-size="12">Maia</text>
+<path fill="#77747F" d="M120.0 319.5h78.7a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-78.7z"/>
+<text x="209.7" y="328.5" fill="#A9A7B3" font-size="12">0.67 s</text>
+<text x="28.0" y="349.5" fill="#A9A7B3" font-size="12">Strata</text>
+<path fill="#77747F" d="M120.0 340.5h55.9a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-55.9z"/>
+<text x="186.9" y="349.5" fill="#A9A7B3" font-size="12">0.49 s</text>
+<text x="28.0" y="370.5" fill="#A9A7B3" font-size="12">OpenXplorer</text>
+<path fill="#77747F" d="M120.0 361.5h230.0a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-230.0z"/>
+<text x="361.0" y="370.5" fill="#A9A7B3" font-size="12">1.90 s</text>
+<text x="28.0" y="391.5" fill="#A9A7B3" font-size="12">Folio</text>
+<path fill="#77747F" d="M120.0 382.5h90.5a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-90.5z"/>
+<text x="221.5" y="391.5" fill="#A9A7B3" font-size="12">0.77 s</text>
+<path stroke="#35333F" d="M119.5 272v126"/>
+<text x="460.0" y="241" fill="#FFFFFF" font-size="14" font-weight="600">Memory</text>
+<text x="460.0" y="258" fill="#A9A7B3" font-size="11.5">with those 100,000 open</text>
+<text x="460.0" y="286.5" fill="#FFFFFF" font-size="12" font-weight="600">Blodo</text>
+<path fill="#ED304E" d="M552.0 277.5h27.6a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-27.6z"/>
+<text x="590.6" y="286.5" fill="#FFFFFF" font-size="12" font-weight="600">37 MB</text>
+<text x="460.0" y="307.5" fill="#A9A7B3" font-size="12">Flea</text>
+<path fill="#77747F" d="M552.0 298.5h41.6a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-41.6z"/>
+<text x="604.6" y="307.5" fill="#A9A7B3" font-size="12">53 MB</text>
+<text x="460.0" y="328.5" fill="#A9A7B3" font-size="12">Maia</text>
+<path fill="#77747F" d="M552.0 319.5h50.5a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-50.5z"/>
+<text x="613.5" y="328.5" fill="#A9A7B3" font-size="12">64 MB</text>
+<text x="460.0" y="349.5" fill="#A9A7B3" font-size="12">Strata</text>
+<path fill="#77747F" d="M552.0 340.5h158.7a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-158.7z"/>
+<text x="721.7" y="349.5" fill="#A9A7B3" font-size="12">189 MB</text>
+<text x="460.0" y="370.5" fill="#A9A7B3" font-size="12">OpenXplorer</text>
+<path fill="#77747F" d="M552.0 361.5h230.0a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-230.0z"/>
+<text x="793.0" y="370.5" fill="#A9A7B3" font-size="12">272 MB</text>
+<text x="460.0" y="391.5" fill="#A9A7B3" font-size="12">Folio</text>
+<path fill="#77747F" d="M552.0 382.5h211.4a4.0 4 0 0 1 4.0 4v2a4.0 4 0 0 1 -4.0 4h-211.4z"/>
+<text x="774.4" y="391.5" fill="#A9A7B3" font-size="12">251 MB</text>
+<path stroke="#35333F" d="M551.5 272v126"/>
+</svg>

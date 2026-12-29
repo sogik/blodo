@@ -1,161 +1,364 @@
 # <img src="design/brand/header.svg" alt="Blodo" width="100%">
 
-A fast native Linux file explorer written in [Blood](https://github.com/anomalyco/blood).
-It starts reading the folder while the window opens, shows names first, and prioritizes
-sizes and dates for visible rows. You can keep navigating while it searches, copies,
-extracts, or compresses in the background.
+<p align="center"><strong>A fast file manager for Linux, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong></p>
+
+<p align="center"><a href="#installation"><strong>Download</strong></a> · <a href="#performance">Performance</a> · <a href="#features">Features</a> · <a href="#usage">Usage</a> · <a href="#building">Building</a></p>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="design/readme/grid-light.webp">
+  <img src="design/readme/grid-dark.webp" alt="Blodo with a folder of photographs open as a grid" width="100%">
+</picture>
+
+Blodo shows the names in a folder first, and then the sizes and dates, those of the rows on
+screen before the others. Searching, copying, extracting, and compressing happen in the
+background, so you can keep moving around meanwhile.
+
+## Performance
+
+<picture>
+  <source media="(max-width: 600px)" srcset="design/readme/performance-narrow.svg">
+  <img src="design/readme/performance.svg" alt="Blodo against five other fast file managers. Start: 84 ms, the next one 132. A folder with 100,000 files: 93 ms, the next one 131. Processor time for it: 0.09 s, the next one 0.21. Memory with it: 37 MB, the next one 53." width="100%">
+</picture>
+
+Shorter is better. These are the file managers made to be fast, on a laptop with Omarchy. Each
+number is the median of several rounds, timed from outside by looking at the window.
+
+| | Blodo | Flea | Maia | Strata | OpenXplorer | Folio |
+|---|--:|--:|--:|--:|--:|--:|
+| Start: window (ms) | **73** | **67** | 85 | 119 | 251 | 214 |
+| Start: names (ms) | **84** | 142 | 132 | 239 | 321 | 334 |
+| Start: processor time (s) | **0.05** | 0.17 | 0.28 | 0.19 | 0.52 | 0.26 |
+| Start: memory (MB) | **31** | 53 | 52 | 94 | 97 | 120 |
+| 100,000 files: window (ms) | 70 | **61** | 84 | 122 | 262 | 203 |
+| 100,000 files: names (ms) | **93** | 131 | 228 | 418 | 609 | 663 |
+| 100,000 files: processor time (s) | **0.09** | 0.21 | 0.67 | 0.49 | 1.90 | 0.77 |
+| 100,000 files: memory (MB) | **37** | 53 | 64 | 189 | 272 | 251 |
+| Search among 100,000: first result (ms) | **212** | **220** | 316 | – | – | – |
+| Grid of videos and photos: done (ms) | **312** | 362 | – | – | – | – |
+| Grid of videos and photos: processor time (s) | **0.75** | 0.96 | – | – | – | – |
+| Graphics memory (MB) | 60 | 48 | 50 | 50 | **44** | 133 |
+
+Two in bold are a tie. With 100,000 files Flea has its window on screen 9 ms sooner, still
+without the names. Blodo is not first in graphics memory either, and it uses more memory than
+Flea while it makes the pictures of videos, 142 MB against 80 for a moment, because `ffmpeg`
+makes them. In that grid Flea shows more pictures, and smaller ones.
+
+<details>
+<summary><strong>Against the file managers of the desktops</strong></summary>
+
+Median, on a desktop computer, with an earlier version of Blodo, from before the last round of
+improvements. *Done* is when nothing in the window changes any more.
+
+| | Blodo | Dolphin | Nautilus | Thunar | Nemo | PCManFM-Qt | COSMIC Files |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Start: names (ms) | **50** | 158 | 235 | 206 | 395 | 115 | 170 |
+| Start: done (ms) | **50** | 534 | 335 | 327 | 474 | 339 | 179 |
+| Memory after starting (MB) | 41 | 107 | 78 | **40** | 46 | 46 | 65 |
+| Open 3,000 files: names (ms) | **10** | 102 | 291 | 123 | 189 | 386 | 243 |
+| Open 3,000 files: done (ms) | **10** | 155 | 291 | 188 | 237 | 388 | 243 |
+| Open 100,000 files: names (ms) | **55** | 1,151 | 3,709 | 2,146 | 13,272 | 8,358 | 6,887 |
+| Open 100,000 files: done (ms) | **68** | 1,269 | 3,709 | 2,566 | 17,723 | 8,363 | 6,887 |
+| Processor time for that (s) | **0.26** | 2.24 | 4.57 | 16.0 | 22.8 | 20.2 | 8.04 |
+| Memory with them (MB) | **52** | 185 | 252 | 400 | 249 | 475 | 280 |
+| End key in them (ms) | **7** | 121 | 3,695 | 238 | 226 | 16 | 385 |
+| Pictures a second with the wheel | **60** | **60** | 59 | 55 | 60 | 50 | 3 |
+
+</details>
+
+<details>
+<summary><strong>How it was measured</strong></summary>
+
+- **Laptop:** Ryzen 5 5600H with its integrated graphics, 16 GB, btrfs, Omarchy, Hyprland 0.57.2.
+  Flea 0.6.1, Maia 0.8.1, Strata 1.5.1, OpenXplorer 2.1.11, and Folio 0.8.7. 8 rounds for the start,
+  3 for the graphics memory, and 6 for the rest.
+- **Desktop computer:** Ryzen 5 5600X, 16 GB, Radeon RX 9060 XT, NVMe disk with ext4, CachyOS,
+  KWin 6.8.4. Dolphin 26.12.0, Nautilus 51.2, Thunar 4.20.11, Nemo 6.8.7, PCManFM-Qt 2.5.0, and
+  COSMIC Files 1.12.0, from the packages of CachyOS.
+- Blodo was built on each computer for its own processor. The AppImage is built for any processor
+  and takes about 16 ms more to open.
+- Each program runs with a home folder of its own, without network, and with the disk already
+  read once. The order changes every round.
+- The time is that of the first picture of the window with the names where they stay. The search
+  includes 150 ms of waiting before typing, the same for all.
+- On the desktop computer the folder was opened right after getting to it, so that Blodo reading
+  ahead did not count.
+- Every program shows files the way it comes: Blodo, Flea, and Maia as a list, Strata and Folio as
+  columns. A dash is a test that was not done with that program.
+
+The programs that did it and every round are in
+[`tools/bench`](https://github.com/sogik/explorer/tree/bench/comparativa/tools/bench).
+
+</details>
+
+Where the speed comes from:
+
+- The folder starts being read before there is a window to show it in.
+- Names come first. Sizes and dates are asked for on all the cores, those of the rows on
+  screen before the others. In a folder with 10,000 files or more, the rest wait until you get
+  to them.
+- The pictures of videos are made eight at a time.
+- Files are copied, moved, and thrown away several at a time, and copying is left to the
+  kernel. On a hard disk that turns it goes one by one, which is faster there.
+- The window is drawn by the graphics card, and only what is on screen.
+
+## Features
+
+- **Tabs and two panes**, each with its own history, filter, and search.
+- **Search as you type** in the folder, and in its subfolders with **Ctrl+F**.
+- **Quick Look** with **Space**: photographs, drawings, PDFs, videos, song covers, code,
+  text, and what is inside a folder or an archive.
+- **Grid view** with thumbnails.
+- **Bulk rename** with a live preview.
+- **Archives**: compresses to and extracts from ZIP, TAR, TAR.GZ, TAR.ZST, and TAR.XZ on
+  its own.
+- **Undo** for copying, moving, renaming, and throwing away.
+- **Copy and paste to and from other programs**, such as Dolphin.
+- **Dark and light themes**, in English and Spanish. On Omarchy, the system theme takes the
+  colors of the desktop and follows them when they change.
+- **Offline**: Blodo never connects to anything on its own.
+
+| Two panes | Quick Look | Bulk rename |
+|---|---|---|
+| ![Two panes, side by side](design/readme/panes.webp) | ![A photograph seen over the list](design/readme/look.webp) | ![Numbering photographs, with a preview of their names](design/readme/rename.webp) |
+
+**What it does not do yet:** dragging files, changing permissions, choosing which program
+opens a file, and connecting to servers. It does open network folders that are already
+mounted.
+
+## Installation
+
+Download the file for your computer from the
+[latest release](https://github.com/sogik/explorer/releases/latest):
+
+| File | For |
+|---|---|
+| `Blodo-x86_64.AppImage` | PCs with Intel or AMD |
+| `Blodo-aarch64.AppImage` | 64-bit ARM |
+
+Allow it to run, and open it:
+
+```sh
+chmod +x Blodo-x86_64.AppImage
+./Blodo-x86_64.AppImage
+```
+
+It is a single file, so there is nothing to install. It needs a graphics card with Vulkan and
+a system with glibc 2.35 or newer, such as Ubuntu 22.04, Debian 12, Fedora 36, or anything
+later. It is tested on Wayland, with KDE Plasma and with Hyprland.
+
+Some things need other programs: `xdg-open` and `setsid` to open files, `ffmpeg` for videos
+and song covers, `pdftoppm` and `pdfinfo` for PDFs, and `7z`, `bsdtar`, `bzip2`, `gzip`, or
+`lz4` for other kinds of archive. Blodo says which one is missing.
 
 ## Usage
 
-From the project root, run `./blodo` to open your home folder or `./blodo ~/Downloads`
-to open a specific path. If you have not built the binary yet, see [Building](#building).
+Blodo starts in your home folder, or in the one you give it:
 
-Type directly in the list to filter names in the current folder. Press **Ctrl+F** to
-search subfolders as well. When the current filter matches nothing, **Enter** expands
-the search to subfolders. The list displays up to 10,000 results and tracks the total.
-Press **Ctrl+Enter** to jump to the selected result's folder.
+```sh
+./Blodo-x86_64.AppImage ~/Downloads
+```
 
-You can combine names with filters in the current folder or with **Ctrl+F** (both
-English and Spanish keywords are supported):
+**F1** shows all the shortcuts. The ones used most:
 
-| Query | Matches |
+| Keys | What they do |
 |---|---|
-| `invoice ext:pdf` | PDF documents whose name contains "invoice" |
-| `*.tar.gz` | Files with that full compound extension |
-| `ext:jpg,png` | Images matching either extension |
-| `type:folder` or `tipo:carpeta` | Folders only |
-| `type:file` or `tipo:archivo` | Non-folder entries, including symlinks |
-
-With **Ctrl+F**, `trips ext:jpg` also matches `trips/beach.JPG`. Prefix a filter token
-with a backslash to search for it literally, e.g. `\ext:pdf`.
-
-| Keys | Action |
-|---|---|
-| F1 | Open or close the shortcuts sheet (also under **keys** in the footer) |
-| Ctrl+T, Ctrl+Tab, Ctrl+W | Open a new tab, switch to the next tab, close the current tab |
-| Ctrl+Shift+T, Ctrl+9 | Reopen the last closed tab, jump to the last tab |
-| Ctrl+D | Add or remove the folder from favorites |
-| Alt+←, Alt+→, Alt+↑ | Back, forward, parent folder |
-| Ctrl+L, Ctrl+H | Edit path, show or hide hidden files |
-| Ctrl+G | Switch between the list and the [grid](#grid-view) (also under **grid** in the footer) |
-| Ctrl+P, Tab | Open or close a [second pane](#two-panes), go to the other pane |
-| Shift+F5, Shift+F6 | Copy or move the selection to the folder in the other pane |
-| Enter, Esc | Open selection, clear filter, or cancel |
-| Space | Quick Look preview of the selection when the filter is empty |
-| Ctrl+Space, Shift+↑ / ↓, Ctrl+A | Toggle selection, extend selection, select all |
+| Enter, Alt+←, Alt+→, Alt+↑ | Open, back, forward, the folder above |
+| Any letter, Ctrl+F | Filter the folder, search its subfolders too |
+| Space | See a file without opening it |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
-| Ctrl+Shift+N, F2 | New folder, rename (single item inline or bulk rename for multiple) |
-| F4, F5, F10 | Open a terminal here, refresh, open context menu |
-| Ctrl+Shift+E, Ctrl+E | Compress selection, extract beside archive |
-| Delete, Ctrl+Z | Move to trash, undo the last reversible operation |
+| Delete, Ctrl+Z | Move to the trash, undo |
+| F2 | Rename one, or several at once |
+| Ctrl+T, Ctrl+Tab, Ctrl+W | Open a tab, go to the next one, close it |
+| Ctrl+G, Ctrl+P | Grid or list, one pane or two |
+
+<details>
+<summary><strong>All the shortcuts</strong></summary>
+
+| Keys | What they do |
+|---|---|
+| F1 | Open or close the sheet of shortcuts (also **keys**, at the bottom) |
+| Enter, Esc | Open the selection, clear the filter or cancel |
+| Alt+←, Alt+→, Alt+↑ | Back, forward, parent folder |
+| Ctrl+L, Ctrl+H | Type a path, show or hide hidden files |
+| Ctrl+D | Add the folder to favorites, or remove it |
+| Ctrl+T, Ctrl+Tab, Ctrl+W | Open a tab, go to the next one, close it |
+| Ctrl+Enter | Open the folder in a tab behind, or go to the folder of a search result |
+| Ctrl+1…8, Ctrl+9 | Go to a tab, go to the last one |
+| Ctrl+Shift+T | Open the last closed tab again |
+| Ctrl+G | Grid or list (also **grid**, at the bottom) |
+| Ctrl+P, Tab | Open or close the second pane, go to the other one |
+| Shift+F5, Shift+F6 | Copy or move the selection to the other pane |
+| Space | Quick Look, when the filter is empty |
+| Ctrl+Space, Shift+↑, Shift+↓, Ctrl+A | Select one more or one less, extend the selection, select everything |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
+| Ctrl+Shift+N, F2 | New folder, rename |
+| Ctrl+Shift+E, Ctrl+E | Compress the selection, extract beside the archive |
+| Delete, Ctrl+Z | Move to the trash, undo |
+| F4, F5, F10 | Terminal here, read the folder again, context menu |
+| Ctrl+, | Settings |
+
+</details>
+
+### Finding things
+
+Type in the list to filter the folder. **Ctrl+F** searches the subfolders too, and so does
+**Enter** when nothing in the folder matches. It shows up to 10,000 results and says how
+many there are. Names can be combined with filters:
+
+| Query | Finds |
+|---|---|
+| `invoice ext:pdf` | PDFs with "invoice" in their name |
+| `*.tar.gz` | Names that end like that |
+| `ext:jpg,png` | Either extension |
+| `type:folder` | Folders only |
+| `type:file` | Everything but folders |
+
+They also work in Spanish, as in `tipo:carpeta`. With **Ctrl+F**, `trips ext:jpg` finds
+`trips/beach.JPG` as well. To look for the filter itself, put a backslash before it:
+`\ext:pdf`.
 
 ### Grid view
 
-**Ctrl+G** lays the entries out side by side, with a thumbnail of each photo, drawing,
-video, song cover, and PDF. The arrow keys move in both directions, and every other
-shortcut works as in the list. Blodo remembers which view you left on.
-
-Thumbnails are made for what is on screen and a little beyond, and stay in memory:
-nothing is written to disk, and files on network mounts are not opened for this. Videos
-and song covers need `ffmpeg`, and PDFs need `pdftoppm` and `pdfinfo` in `PATH`; without
-them those files keep their icon.
+**Ctrl+G** shows a thumbnail of each photograph, drawing, video, song cover, and PDF. They
+are made for what is on screen and a little beyond, and they stay in memory: nothing is
+written to the disk. Files in network folders keep their icon.
 
 ### Two panes
 
-**Ctrl+P** opens the current folder again on the right, to work on two places side by
-side. Pressed again, it closes the pane that does not have the focus. **Tab** or a click
-moves the focus, which the red line on a tab marks; the toolbar and the shortcuts act on
-that pane. Each one has its own tabs, history, filter, and search, while the sort order,
-hidden files, and grid view apply to both.
-
-**Shift+F5** copies the selection to the folder in the other pane, and **Shift+F6** moves
-it there. Both are in the context menu as well, and **Ctrl+Z** undoes them. Closing the
-last tab of a pane closes the pane, and **Ctrl+Shift+T** brings its tabs back in the one
-that is left. When Blodo is set to start where you left off, both panes come back.
+**Ctrl+P** opens the same folder again on the right, and pressed again closes the pane that
+is not in use. The red line on a tab says which one is. Each pane has its own tabs, and
+closing the last one closes the pane. The order, the hidden files, and the grid are the same
+for both.
 
 ### Bulk rename
 
-Select two or more items and press **F2** (or choose **rename…** from the context menu)
-to open the bulk rename card with a live scrollable preview. It supports three modes:
+Select several things and press **F2**. There are three ways, and all of them show the new
+names before anything changes:
 
-- **Replace:** replaces text across the full filename, including its extension.
-- **Add:** inserts a prefix and/or suffix before the extension (preserving compound extensions like `.tar.gz`).
-- **Number:** numbers items with automatic zero-padding or `#` placeholders (e.g. `trip-###`) from any starting number.
+- **Replace** some text with another, in the whole name.
+- **Add** something before the name, or between it and its extension.
+- **Number** them, as in `trip-###`, from any number.
 
-It validates collisions and invalid names before touching the disk, safely handles swaps
-and chains without overwriting files, rolls back the whole batch on failure, and supports
-full undo with **Ctrl+Z**.
+Names that clash or are not allowed are caught before touching the disk. If one fails, all
+of them go back.
 
-### Trash and background jobs
+### Trash, undo, and background jobs
 
-In **trash**, press **Enter** to restore the selected items. If a name is already taken,
-the restored copy gets a numeric suffix. Pressing **Delete** in the trash asks for
-confirmation before deleting permanently (defaulting to cancel).
+**Ctrl+Z** undoes up to the last 100 operations of the session. Undoing a copy sends what it
+made to the trash. In the trash, **Enter** restores the selection, with a number if its name
+is taken, and **Delete** erases it for good, after asking.
 
-Undo history lasts for the session, keeping up to 100 operations (dropping older entries
-earlier if they accumulate too many paths). Undoing a copy moves the copied items to
-the trash.
-
-Closing the window lets in-flight disk jobs finish. To cancel a job, click **stop** before
-closing. An interrupted copy may leave a partial folder behind—check the status notice
-and contents before retrying. If a network mount stops responding, the worker may wait
-after the window closes.
+If you close the window, the jobs that are going on finish first. To cancel one, press
+**stop** before closing. A copy that is cut short can leave a folder half done, and the
+notice says so.
 
 ### Archives
 
-Select one or more items and press **Ctrl+Shift+E**. Choose ZIP, TAR.ZST, TAR.GZ, or
-TAR.XZ, or end the name with `.tar` to archive without compression. When extracting,
-Blodo avoids overwriting existing files and warns if only part of a damaged archive
-could be recovered. Password-protected archives are not supported.
+**Ctrl+Shift+E** compresses the selection and **Ctrl+E** extracts. Nothing is ever
+overwritten, and if an archive is damaged Blodo says that a part is missing. Archives with
+a password are not supported.
 
-ZIP, TAR, TAR.GZ, TAR.ZST, and TAR.XZ are compressed and extracted in-process using
-native libraries (`libdeflate`, `zlib`/`zlib-ng`, `libzstd`, and `liblzma`). Depending on
-format and compression method, extracting other archive types (such as `.7z`, `.rar`,
-`.tar.bz2`, or `.tar.lz4`) may require `7z`, `bsdtar`, `bzip2`, `gzip`, or `lz4` in
-`PATH`. Blodo reports whichever tool is missing.
+### Settings
+
+**Ctrl+,** changes the theme, the language, where to start, whether one click opens, and
+hidden files. They are kept in `~/.config/explorer/settings.conf`.
 
 ## Building
 
-Tested on Linux x86-64 with glibc, KDE Plasma on Wayland, and a Vulkan-capable GPU.
-Uses Linux syscalls including `statx`, `openat2`, and `renameat2`.
+This is only for changing Blodo, or for having it made for your own processor.
 
-1. Install Blood **0.0.26**, Clang with C23 support (plus `llvm-profdata` for PGO), and
-   development libraries for Wayland, xkbcommon, XCB with RandR, FreeType, HarfBuzz,
-   Fontconfig, FriBidi, `libdeflate`, `zlib` (or `zlib-ng`), `libzstd`, and `liblzma`.
-2. Build [wgpu-native](https://github.com/gfx-rs/wgpu-native) **29.0.1.1** into
-   `~/.local/wgpu-native` with `./tools/wgpu.sh`: it reserves 60 MiB of GPU memory instead
-   of 240 MiB. It needs Rust, which it installs for itself when missing. The official
-   release zip, unpacked in the same place, also works if you would rather not have Rust.
-   The [clang-wgpu](clang-wgpu) wrapper expects `include/webgpu/webgpu.h`,
-   `include/webgpu/wgpu.h`, and `lib/libwgpu_native.so` there.
-3. From the repository root, run the test suite and build the optimized binary:
+**1. Packages of the system.** Clang with C23, LLVM, Python, and some libraries:
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"
-export BLOOD_CC="$PWD/clang-wgpu"
-blood pkg fetch     # Blood stdlib packages; only needs network the first time
-blood check explorer
-blood test
-./tools/build.sh
-./blodo .
+# Arch Linux, CachyOS, Manjaro
+sudo pacman -S --needed base-devel clang compiler-rt lld llvm python curl unzip \
+    wayland libxkbcommon libxcb freetype2 harfbuzz fontconfig fribidi libdeflate \
+    zlib zstd xz
+
+# Debian 12
+sudo apt install clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 python3 curl unzip \
+    libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
+    libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
+    libzstd-dev liblzma-dev
+export PATH="/usr/lib/llvm-19/bin:$PATH"
 ```
 
-[tools/build.sh](tools/build.sh) builds with `BLOOD_CPU=native`, `--opt s --lto full`,
-and profile-guided optimization (PGO) using an isolated temporary cache. For a faster
-build without PGO, run `./tools/build.sh --no-pgo` or
-`BLOOD_CPU=native blood build explorer.main --opt s --lto full -o blodo`.
+**2. Blood 0.0.26**, the version this project uses. With another one already installed, Blood
+offers to download this one:
 
-`BLOOD_CPU=native` tunes code generation for the host CPU. If you relocate the binary,
-copy [app/assets](app/assets) beside it as `assets` or place its contents in
-`../share/blodo` relative to the executable directory. Opening files with default
-applications requires `xdg-open` and `setsid`.
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+export PATH="$HOME/.blood/bin:$PATH"
+```
 
-## Benchmarking and testing
+**3. [wgpu-native](https://github.com/gfx-rs/wgpu-native) 29.0.1.1**, which draws the
+window, in `~/.local/wgpu-native`. From the root of this repository:
 
-Run `EXPLORER_TRACE=1 ./blodo .` to print timing for the first frame, initial name
-listing, and full metadata arrival, followed by frame-time percentiles on exit. Keep
-OS page-cache state and concurrent disk activity in mind when benchmarking.
+```sh
+./tools/wgpu.sh
+```
 
-The [testing guide](tools/tests/README.md) covers headless KWin Wayland window tests,
-Dolphin clipboard interop, test mounts, and archive fuzzing.
-[Vendored code and assets](pkg/VENDORED.md) documents upstream origins and local patches.
+It builds it from source with smaller blocks of graphics memory, 60 MB in all instead of 240. It
+needs Rust, and brings its own if there is none. The official release, unpacked in the same
+place, works too.
+
+**4. Blodo**, from the same place:
+
+```sh
+./tools/build.sh
+```
+
+It leaves the program in `./blodo`, made for the processor of this computer and trained with
+real use first (PGO). `--no-pgo` skips the training.
+
+**5. The applications menu.** This copies it to `~/.local` with its menu entry, without root,
+and `--remove` takes it away:
+
+```sh
+./tools/install.sh
+```
+
+To open folders with Blodo from other programs too, make it the default:
+
+```sh
+xdg-mime default blodo.desktop inode/directory
+```
+
+### Releases
+
+A tag with the version builds both AppImages on GitHub and leaves them in a draft release,
+with the list of changes, ready to look at and publish:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### Development
+
+```sh
+export BLOOD_CC="$PWD/clang-wgpu"
+blood pkg fetch        # only needs the network the first time
+blood check explorer
+blood test
+EXPLORER_TRACE=1 ./blodo .   # says how long the first frame, the names and the rest took
+```
+
+Inside the code Blodo is still called `explorer`, its first name.
+
+| Folder | What is in it |
+|---|---|
+| [app](app) | The program |
+| [pkg](pkg) | The window and drawing code of Blood, with [our changes](pkg/VENDORED.md) |
+| [tools](tools) | The build, the fonts, and the icons |
+| [tools/tests](tools/tests/README.md) | Tests in a real window that nobody sees, with full disks, with broken archives, and measures |
+| [design](design/brand/README.md) | The logo and the colors |
+
+## License
+
+Blodo is under the [MIT](LICENSE) license.
+
+It uses the window and drawing code of [Blood](https://github.com/anomalyco/blood) (MIT),
+[wgpu-native](https://github.com/gfx-rs/wgpu-native), and the
+[OpenMono Kinky](https://github.com/anomalyco/openmono) font
+([OFL](app/assets/OpenMono-OFL.txt)).
