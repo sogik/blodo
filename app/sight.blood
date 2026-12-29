@@ -95,7 +95,14 @@ priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<
     let first = head.view_of()
     let name = leaf(path)
     if is_picture(first) {
-        if stx.size > PICTURE_MOST { fail std.os.Errno { code: std.os.EFBIG } }
+        if stx.size > PICTURE_MOST {
+            // A TIFF too large to hold here streams through ffmpeg rather than failing for its size.
+            if is_tiff(first) {
+                let shot: Option<Picture> = photo_of(path, room, wanted)?
+                return .Some(if shot is .Some(p) { .Picture { pic: move p } } else { .Nothing { code: DAMAGED } })
+            }
+            fail std.os.Errno { code: std.os.EFBIG }
+        }
         let .Some(all) = read_start(file, stx.size, wanted)? else { return .None }
         let raw = all.view_of()
         let (other, code): (Option<Picture>, i32) = try {
@@ -103,9 +110,25 @@ priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<
             return .Some(.Picture { pic: move p })
         } catch {
             // Too many points to have them all at once, or a way to keep them that is hardly used.
-            image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .Some(exif_turn(raw)), room, wanted)?, std.os.EFBIG)
+            image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .Some(if is_tiff(raw) { tiff_turn(raw) } else { exif_turn(raw) }), room, wanted)?, std.os.EFBIG)
             image.Error.Unsupported => (photo_of(path, room, wanted)?, 0)
-            image.Error.Malformed => (.None, DAMAGED)
+            // `image` is stricter than some real files: a TIFF it rejects may still open through ffmpeg.
+            image.Error.Malformed => if is_tiff(raw) { (photo_of(path, room, wanted)?, DAMAGED) } else { (.None, DAMAGED) }
+        }
+        return .Some(if other is .Some(p) { .Picture { pic: move p } } else { .Nothing { code } })
+    }
+    // TGA has no mark of its own, so its name and a header that fits are what say it is one.
+    if ends_like(name, ".tga") && tga_head_ok(first) && stx.size <= PICTURE_MOST {
+        let .Some(all) = read_start(file, stx.size, wanted)? else { return .None }
+        let raw = all.view_of()
+        let (other, code): (Option<Picture>, i32) = try {
+            let .Some(p) = tga_picture(raw, room, wanted)? else { return .None }
+            return .Some(.Picture { pic: move p })
+        } catch {
+            image.Error.PixelLimit { w, h } => (photo_in(path, w.to_u64(), h.to_u64(), .None, room, wanted)?, std.os.EFBIG)
+            image.Error.Unsupported => (photo_of(path, room, wanted)?, 0)
+            // Some real TGAs say things `image` rejects; ffmpeg reads them all the same.
+            image.Error.Malformed => (photo_of(path, room, wanted)?, DAMAGED)
         }
         return .Some(if other is .Some(p) { .Picture { pic: move p } } else { .Nothing { code } })
     }
@@ -211,11 +234,19 @@ priv fn inside_zip(file: std.os.Fd, size: u64) -> Sight needs { Sys, std.os.Libc
 
 // Pictures
 
+/// Whether `b` begins like a TIFF, in either of its two byte orders.
+priv fn is_tiff(b: [u8]) -> bool {
+    b.len >= 4u64 && ((b[0u64] == 'I' && b[1u64] == 'I' && b[2u64] == 42u8 && b[3u64] == 0u8)
+        || (b[0u64] == 'M' && b[1u64] == 'M' && b[2u64] == 0u8 && b[3u64] == 42u8))
+}
+
 /// Whether a file begins like a picture that `image` can open.
 fn is_picture(b: [u8]) -> bool {
     if b.len < 12u64 { return false }
     if std.bytes.starts_with(b, b"\x89PNG\r\n\x1A\n") || std.bytes.starts_with(b, b"\xFF\xD8\xFF") || std.bytes.starts_with(b, b"GIF8") || std.bytes.starts_with(b, b"qoif") { return true }
     if std.bytes.starts_with(b, b"RIFF") { return std.bytes.eq(b[8u64..12u64], b"WEBP") }
+    // TIFF spells out its own byte order and the number 42.
+    if is_tiff(b) { return true }
     // Two letters could begin any text, so what follows has to fit too: the length of what comes next.
     if std.bytes.starts_with(b, b"BM") && b.len >= 26u64 {
         let n = std.bytes.load_u32_le(b, 14u64)
@@ -246,7 +277,8 @@ fn picture_of(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted })
     let caps = image.Caps { max_pixels: POINTS_MOST }
     let head = image.inspect(bytes, caps)?
     let jpeg = head.format is .Jpeg
-    let turn = if jpeg { exif_turn(bytes) } else { 1u8 }
+    // A TIFF says how it was held in its own tags, and `image` leaves it as it is.
+    let turn = if jpeg { exif_turn(bytes) } else if head.format is .Tiff { tiff_turn(bytes) } else { 1u8 }
     let lying = turn >= 5u8
     let raw_w = head.w.to_u64()
     let raw_h = head.h.to_u64()
@@ -265,6 +297,30 @@ fn picture_of(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted })
     let shown = turned(move im, turn)
     if head.has_alpha { over_squares(mut shown) }
     .Some(Picture { image: move shown, w, h })
+}
+
+/// Whether `b` begins with a header that could be a TGA. It has no mark, so this only puts away
+/// texts and other things that could never be one, whatever they are called.
+fn tga_head_ok(b: [u8]) -> bool {
+    if b.len < 18u64 || b[1u64] > 1u8 { return false }
+    let kind = b[2u64]
+    if !(kind == 1u8 || kind == 2u8 || kind == 3u8 || kind == 9u8 || kind == 10u8 || kind == 11u8) { return false }
+    if std.bytes.load_u16_le(b, 12u64) == 0u16 || std.bytes.load_u16_le(b, 14u64) == 0u16 { return false }
+    let depth = b[16u64]
+    depth == 8u8 || depth == 15u8 || depth == 16u8 || depth == 24u8 || depth == 32u8
+}
+
+/// Opens a TGA, which `image` only finds by its footer, and makes it fit in `room`.
+fn tga_picture(bytes: [u8], room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> fails { image.Error } {
+    let caps = image.Caps { max_pixels: POINTS_MOST }
+    let head = image.tga_inspect(bytes, caps)?
+    let (w, h) = (head.w.to_u64(), head.h.to_u64())
+    let (fit_w, fit_h) = fit_in(w, h, room)
+    let im = image.tga_decode(bytes, caps)?
+    if !wanted() { return .None }
+    if im.w.to_u64() != fit_w || im.h.to_u64() != fit_h { im = image.resample(im, fit_w.to_u32(), fit_h.to_u32(), .Lanczos)? }
+    if head.has_alpha { over_squares(mut im) }
+    .Some(Picture { image: move im, w, h })
 }
 
 /// How a JPEG says that the camera was held: from 1, straight, to 8.

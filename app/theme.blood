@@ -325,7 +325,7 @@ pub fn file_icon(name: [u8], flags: u8) -> str {
 }
 
 priv const FAMILIES: [Family; 7] = [
-    Family { icon: ICON_PHOTO, exts: " png jpg jpeg gif webp avif bmp svg ico tif tiff heic heif jxl psd xcf kra raw cr2 nef arw dng " }
+    Family { icon: ICON_PHOTO, exts: " png jpg jpeg gif webp avif bmp svg ico tif tiff tga heic heif jxl psd xcf kra raw cr2 nef arw dng " }
     Family { icon: ICON_VIDEO, exts: " mp4 mkv webm mov avi m4v mpg mpeg wmv flv ogv 3gp " }
     Family { icon: ICON_SONG, exts: " mp3 flac ogg opus wav m4a aac wma aiff mid midi " }
     Family { icon: "\u{E015}", exts: " blood c h cc cpp hpp rs go py js mjs cjs ts tsx jsx java kt swift rb php lua sh bash zsh fish html css scss json toml yaml yml xml sql zig nim vue svelte cs fs ml hs ex exs erl clj dart r jl asm s cmake nix " }

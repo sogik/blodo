@@ -43,6 +43,55 @@ priv fn held(turn: u16, big: bool) -> std.bytes.Bytes {
     b
 }
 
+/// One number of a TIFF, in the byte order the file says.
+priv fn put_tiff(mut b: std.bytes.Bytes, v: u32, wide: bool, big: bool) {
+    if big {
+        if wide { b.push_u32_be(v) } else { b.push_u16_be(v.to_u16()) }
+    } else {
+        if wide { b.push_u32_le(v) } else { b.push_u16_le(v.to_u16()) }
+    }
+}
+
+/// A small 2 by 3 TIFF, pixels and all, that says how it was held. `big` writes MM, `turn` goes
+/// from 1 to 8. The bits per sample wait at 134 and the pixels at 140.
+priv fn held_tiff(turn: u32, big: bool) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    if big { b.push_bytes(b"MM\x00\x2A") } else { b.push_bytes(b"II\x2A\x00") }
+    put_tiff(mut b, 8u32, true, big) // the first IFD begins right after
+    put_tiff(mut b, 10u32, false, big) // ten entries
+    for (tag, kind, count, value) in [
+        (256u32, 3u32, 1u32, 2u32), // width
+        (257u32, 3u32, 1u32, 3u32), // height
+        (258u32, 3u32, 3u32, 134u32), // bits per sample, stored after the IFD
+        (259u32, 3u32, 1u32, 1u32), // stored as they are
+        (262u32, 3u32, 1u32, 2u32), // colours in red, green and blue
+        (273u32, 4u32, 1u32, 140u32), // the pixels begin at 140
+        (274u32, 3u32, 1u32, turn), // how it was held
+        (277u32, 3u32, 1u32, 3u32), // three samples each
+        (278u32, 4u32, 1u32, 3u32), // all the rows in one strip
+        (279u32, 4u32, 1u32, 18u32), // which is all there is
+    ] {
+        put_tiff(mut b, tag, false, big)
+        put_tiff(mut b, kind, false, big)
+        put_tiff(mut b, count, true, big)
+        // A short of one waits in the first two bytes of the value; anything longer waits all
+        // four bytes away, as an offset in the file's own byte order.
+        if kind == 3u32 && count == 1u32 {
+            put_tiff(mut b, value, false, big)
+            put_tiff(mut b, 0u32, false, big)
+        } else {
+            put_tiff(mut b, value, true, big)
+        }
+    }
+    put_tiff(mut b, 0u32, true, big) // no more IFDs
+    put_tiff(mut b, 8u32, false, big)
+    put_tiff(mut b, 8u32, false, big)
+    put_tiff(mut b, 8u32, false, big) // the bits per sample
+    // Red green, then blue yellow, then cyan magenta.
+    b.push_bytes([220u8, 0u8, 0u8, 0u8, 220u8, 0u8, 0u8, 0u8, 220u8, 220u8, 220u8, 0u8, 0u8, 220u8, 220u8, 220u8, 0u8, 220u8])
+    b
+}
+
 /// The lines of a text, with a bar between them.
 priv fn lines_in(s: Script) -> str {
     let out = ""
@@ -135,6 +184,139 @@ test "a picture is known by how it begins" {
     for text in ["GIF89a          ", "qoif            ", "RIFF....WEBPVP8 ", "P6\n640 480\n255\n", "P3 # nota\n1 1\n255"] { assert is_picture(text) }
     // Texts may begin with the same letters.
     for text in ["", "P6", "BMW es una marca de coches alemana", "P60 y P61 son dos calles", "RIFF....WAVEfmt ", "RIFF....AVI LIST", "hola a todos los que lean esto", "GIF es un formato"] { assert !is_picture(text) }
+}
+
+test "a TIFF is known by its marks, in either byte order" {
+    let im = plain(3u32, 2u32, [10u8, 20u8, 30u8, 255u8])
+    for big in [false, true] {
+        let order = if big { image.TiffByteOrder.Big } else { image.TiffByteOrder.Little }
+        let t = image.tiff_encode(im, image.ColorType.Rgba, image.TiffEncodeOptions { byte_order: order })?
+        assert is_picture(t.view_of())
+        let head = image.inspect(t.view_of(), image.Caps { max_pixels: POINTS_MOST })?
+        assert head.format is .Tiff && (head.w, head.h) == (3u32, 2u32)
+        let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+        assert (p.w, p.h, p.image.w, p.image.h) == (3u64, 2u64, 3u32, 2u32)
+        assert p.image.pixels[0u64..4u64].to_vec() == [10u8, 20u8, 30u8, 255u8]
+    }
+    // A BigTIFF is another thing, and falls through as it always has.
+    assert !is_picture(b"II\x2B\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    // What merely begins with those letters is not one either.
+    assert !is_picture(b"IM\x00\x2A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+}
+
+test "a TIFF says how it was held, and is turned as it says" {
+    for big in [false, true] {
+        for turn in 1u32..=8u32 {
+            let t = held_tiff(turn, big)
+            assert is_picture(t.view_of())
+            assert tiff_turn(t.view_of()) == turn.to_u8()
+            let as_it_is = image.tiff_decode(t.view_of(), image.Caps { max_pixels: POINTS_MOST })?
+            let want = turned(as_it_is, turn.to_u8())
+            let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+            assert (p.w, p.h) == (if turn >= 5u32 { (3u64, 2u64) } else { (2u64, 3u64) })
+            assert (p.image.w, p.image.h) == (want.w, want.h)
+            assert p.image.pixels.len() == want.pixels.len()
+            for i in 0u64..want.pixels.len() { assert p.image.pixels[i] == want.pixels[i] }
+        }
+    }
+    // A quarter turn to the right: what was above goes to the right.
+    let t = held_tiff(6u32, false)
+    let .Some(p) = picture_of(t.view_of(), (64u64, 64u64), { => true })? else { assert false; return }
+    assert (p.image.w, p.image.h) == (3u32, 2u32)
+    assert p.image.pixels[0u64..4u64].to_vec() == [0u8, 220u8, 220u8, 255u8] // the cyan was below left
+    assert p.image.pixels[8u64..12u64].to_vec() == [220u8, 0u8, 0u8, 255u8] // the red was above
+    assert p.image.pixels[12u64..16u64].to_vec() == [220u8, 0u8, 220u8, 255u8] // the magenta
+    assert p.image.pixels[20u64..24u64].to_vec() == [0u8, 220u8, 0u8, 255u8] // the green
+}
+
+test "a TGA is seen by its name and a header that fits" {
+    let im = plain(4u32, 3u32, [90u8, 120u8, 200u8, 255u8])
+    im.pixels[0u64] = 10u8
+    im.pixels[1u64] = 200u8
+    im.pixels[2u64] = 10u8
+    assert ends_like("rota.TGA", ".tga") && ends_like("rota.tga", ".tga") && !ends_like("tga", ".tga") && !ends_like("notga", ".tga")
+    for opts in [image.TgaEncodeOptions {}, image.TgaEncodeOptions { compression: image.TgaCompression.Rle }, image.TgaEncodeOptions { origin: image.TgaOrigin.TopLeft }, image.TgaEncodeOptions { color: image.TgaColor.Gray, compression: image.TgaCompression.Rle }] {
+        let t = image.tga_encode(im, opts)?
+        // With its footer and without it: `image` only finds a TGA by the footer, so both come through here.
+        for raw in [t[0u64..t.len()], t[0u64..t.len() - 26u64]] {
+            assert tga_head_ok(raw)
+            let .Some(p) = tga_picture(raw, (64u64, 64u64), { => true })? else { assert false; return }
+            assert (p.w, p.h, p.image.w, p.image.h) == (4u64, 3u64, 4u32, 3u32)
+            let want = image.tga_decode(raw, image.Caps { max_pixels: POINTS_MOST })?
+            assert p.image.pixels.len() == want.pixels.len()
+            for i in 0u64..want.pixels.len() { assert p.image.pixels[i] == want.pixels[i] }
+        }
+    }
+    // Texts and other things named `.tga` never come this far.
+    assert !tga_head_ok(b"hola, esto es un texto")
+    assert !tga_head_ok(b"\x7FELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    assert !tga_head_ok(b"corto")
+    // A header that fits, but pixels that do not: it is damaged, and says so.
+    let t = image.tga_encode(im)?
+    let roto = t[0u64..20u64]
+    assert tga_head_ok(roto)
+    let bad = false
+    try { let _ = tga_picture(roto, (64u64, 64u64), { => true })? } catch { e => bad = true }
+    assert bad
+}
+
+/// A valid deflate TIFF whose last strip counts bytes past the stream that ends it, as some real
+/// files do. `image` rejects them; ffmpeg reads the picture all the same.
+priv fn tiff_with_tail(t: [u8]) -> Vec<u8> {
+    let ifd_at = std.bytes.load_u32_le(t, 4u64).to_u64()
+    let entries = std.bytes.load_u16_le(t, ifd_at).to_u64()
+    let slot: Option<u64> = .None
+    for k in 0u64..entries {
+        let at = ifd_at + 2u64 + k * 12u64
+        if std.bytes.load_u16_le(t, at).to_u64() == 279u64 {
+            let kind = std.bytes.load_u16_le(t, at + 2u64).to_u64()
+            let n = std.bytes.load_u32_le(t, at + 4u64).to_u64()
+            let array = std.bytes.load_u32_le(t, at + 8u64).to_u64()
+            assert kind == 4u64 && n > 1u64
+            slot = .Some(array + (n - 1u64) * 4u64)
+        }
+    }
+    let .Some(slot) = slot else { assert false; return [] }
+    let want = (std.bytes.load_u32_le(t, slot).to_u64() + 8u64).to_u32()
+    let out: Vec<u8> = Vec.with_capacity_u8(t.len() + 8u64)
+    out.push_bytes(t[0u64..slot])
+    out.push_u32_le(want)
+    out.push_bytes(t[slot + 4u64..t.len()])
+    out.push_bytes([0u8, 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x2A, 0x00])
+    out
+}
+
+test "a TIFF or TGA that `image` rejects as malformed still shows through ffmpeg" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        // A deflate TIFF whose last strip counts bytes past the stream that ends it.
+        let tiff = image.tiff_encode(plain(128u32, 32u32, [1u8, 2u8, 3u8, 255u8]))?
+        let extra = tiff_with_tail(tiff.view_of())
+        // A 24-bit TGA that says it has attribute bits, which `image` will not take.
+        let tga = image.tga_encode(plain(128u32, 32u32, [4u8, 5u8, 6u8, 255u8]), image.TgaEncodeOptions { color: image.TgaColor.Rgb })?
+        let attr = tga[0u64..tga.len()].to_vec()
+        attr[17u64] = 0x28u8
+        // `image` rejects both, and says Malformed.
+        let bad_tiff = false
+        try { let _ = image.decode(extra[0u64..extra.len()], image.Caps { max_pixels: POINTS_MOST })? } catch {
+            image.Error.Malformed => bad_tiff = true
+            _ => ()
+        }
+        let bad_tga = false
+        try { let _ = image.tga_decode(attr[0u64..attr.len()], image.Caps { max_pixels: POINTS_MOST })? } catch {
+            image.Error.Malformed => bad_tga = true
+            _ => ()
+        }
+        assert bad_tiff && bad_tga
+        if !has_program("ffmpeg") { return }
+        std.sys.Fs.write("$root/cola.tiff", extra[0u64..extra.len()].to_vec())?
+        std.sys.Fs.write("$root/atrib.tga", attr[0u64..attr.len()].to_vec())?
+        // ffmpeg reads them all the same.
+        assert seen_at(root, "cola.tiff").sum() == "a picture of 128x32 as 64x16"
+        assert seen_at(root, "atrib.tga").sum() == "a picture of 128x32 as 64x16"
+    }
 }
 
 test "a large picture is made to fit, and one that fits is left as it is" {
@@ -347,6 +529,12 @@ test "each thing is seen as what it is, whatever it is called" {
         std.sys.Fs.write("$root/letras.svg", b"<svg viewBox=\"0 0 8 8\"><text>a</text></svg>")?
         std.sys.Fs.write("$root/nada", b"")?
         std.sys.Fs.write("$root/programa", b"\x7FELF\0\0\0")?
+        let tiff = image.tiff_encode(plain(128u32, 32u32, [1u8, 2u8, 3u8, 255u8]))?
+        std.sys.Fs.write("$root/foto.tiff", tiff[0u64..tiff.len()].to_vec())?
+        std.sys.Fs.write("$root/cortado.tiff", tiff[0u64..tiff.len() / 2u64].to_vec())?
+        let tga = image.tga_encode(plain(128u32, 32u32, [4u8, 5u8, 6u8, 255u8]))?
+        std.sys.Fs.write("$root/cuadro.tga", tga[0u64..tga.len()].to_vec())?
+        std.sys.Fs.write("$root/nota.tga", b"no es una foto\n")?
         std.sys.Fs.write("$root/larga", Vec.filled<u8>(300_000u64, 'a'))?
         std.sys.Fs.create_dir("$root/dir")?
         std.sys.Fs.create_dir("$root/dir/z")?
@@ -356,6 +544,11 @@ test "each thing is seen as what it is, whatever it is called" {
         assert seen_at(root, "foto.txt").sum() == "a picture of 128x32 as 64x16"
         assert seen_at(root, "rota.png").sum() == "nothing ($DAMAGED)"
         assert seen_at(root, "nota.png").sum() == "1 lines"
+        assert seen_at(root, "foto.tiff").sum() == "a picture of 128x32 as 64x16"
+        // A TIFF `image` rejects goes to ffmpeg; a truly cut one says it is damaged either way.
+        assert seen_at(root, "cortado.tiff").sum() == if has_program("ffmpeg") { "nothing ($DAMAGED)" } else { "nothing (${NO_FFMPEG})" }
+        assert seen_at(root, "cuadro.tga").sum() == "a picture of 128x32 as 64x16"
+        assert seen_at(root, "nota.tga").sum() == "1 lines"
         assert seen_at(root, "icono.svg").sum() == "a picture of 8x8 as 64x64"
         // It would lack its letters, so who draws them does it, or else what shows is what is written in it.
         assert seen_at(root, "letras.svg").sum() == if has_program("rsvg-convert") { "a picture of 8x8 as 64x64" } else { "1 lines of code" }
@@ -452,3 +645,5 @@ test "nothing comes back once nobody wants it" {
         }
     }
 }
+
+

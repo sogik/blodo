@@ -230,6 +230,13 @@ test "videos, covers and photos of other kinds are seen through ffmpeg" {
         assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-i", "$root/tapa.png", "$root/foto.tiff"])
         std.sys.Fs.rename("$root/foto.tiff", "$root/foto%20dia: 1.tiff")?
         assert seen_at(root, "foto%20dia: 1.tiff").sum() == "a picture of 128x32 as 64x16"
+        // One that says its colours in YCbCr: `image` cannot open it, so ffmpeg does.
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-i", "$root/tapa.png", "-vf", "format=yuv444p", "$root/yuv.tiff"])
+        assert seen_at(root, "yuv.tiff").sum() == "a picture of 128x32 as 64x16"
+        // A kind that `image` does not even know: only ffmpeg can open an AVIF.
+        if must_run(["ffmpeg", "-v", "error", "-nostdin", "-i", "$root/tapa.png", "-c:v", "libaom-av1", "-frames:v", "1", "$root/foto.avif"]) {
+            assert seen_at(root, "foto.avif").sum() == "a picture of 128x32 as 64x16"
+        }
         // Too many points to have them all: it comes made to fit, and turned.
         let .Some(p) = photo_in(at(root, "tapa.png"), 128u64, 32u64, .Some(6u8), (64u64, 64u64), { => true })? else { assert false; return }
         assert (p.w, p.h, p.image.w, p.image.h) == (32u64, 128u64, 16u32, 64u32)
