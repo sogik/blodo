@@ -11,6 +11,8 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "malloc_trim"
+            "usleep"
             "FcInit"
             "access"
             "faccessat"

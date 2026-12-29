@@ -394,3 +394,41 @@ test "a reader does not mix the details of a folder that took the place of the o
         }
     }
 }
+
+test "a folder large enough to give memory back is read whole, ahead and on screen" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        // One short of the mark, then exactly on it.
+        for i in 0u64..TRIM_FROM - 1u64 { std.sys.Fs.write("$root/f$i", b"x")? }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { reader(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            let path = std.path.OsPath.from_str(root)
+            for turn in 1u64..3u64 {
+                let n = TRIM_FROM - 2u64 + turn
+                l.turn.set(turn)
+                l.ask(.Ahead { turn, path: path.clone() })
+                match move hear(l) {
+                    .Ahead { page } => { assert page.list.len() == n }
+                    _ => { assert false }
+                }
+                l.ask(.Folder { turn, path: path.clone(), all: true })
+                match move hear(l) {
+                    .Folder { page, .. } => {
+                        assert page.list.len() == n && page.whole
+                        assert page.list.meta[page.list.find(b"f0") ?? 0u64].size == 1u64
+                    }
+                    _ => { assert false }
+                }
+                std.sys.Fs.write("$root/last", b"x")?
+            }
+        }
+    }
+}

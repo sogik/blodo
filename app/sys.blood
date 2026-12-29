@@ -23,6 +23,9 @@ shareable extern service Sys {
     fn faccessat(dir: i32, @ptr path: [u8], mode: i32, flags: i32) -> i32 fails { std.os.Errno } = "faccessat"
     /// Waits until everything written to the disk of `fd` is really there.
     fn syncfs(fd: i32) -> i32 fails { std.os.Errno } = "syncfs"
+    fn usleep(microseconds: u32) -> i32 = "usleep"
+    /// Gives the system back the free pages that the C library keeps.
+    fn malloc_trim(pad: u64) -> i32 = "malloc_trim"
     fn flistxattr(fd: i32, mut names: [u8]) -> i64 fails { std.os.Errno } = "flistxattr"
     fn fgetxattr(fd: i32, @ptr name: [u8], mut value: [u8]) -> i64 fails { std.os.Errno } = "fgetxattr"
     fn fsetxattr(fd: i32, @ptr name: [u8], value: [u8], flags: i32) -> i32 fails { std.os.Errno } = "fsetxattr"

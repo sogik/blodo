@@ -442,6 +442,18 @@ priv const AHEAD_FOR: u64 = 400u64 * MS
 priv const STEP: u64 = 16_384u64
 priv const STEP_ALONE: u64 = 256u64
 
+/// Reading this many entries leaves enough freed memory behind to be worth giving back.
+pub const TRIM_FROM: u64 = 10_000u64
+
+/// Reading and sorting use several times what a folder takes once read, and the C library keeps the
+/// rest for itself. It takes under a millisecond to hand back, on the thread that read, once the
+/// answer is out. Right after it, part is still in use: a few milliseconds later it no longer is.
+priv fn give_back(entries: u64) needs { Sys } {
+    if entries < TRIM_FROM { return }
+    let _ = Sys.usleep(5_000u32)
+    let _ = Sys.malloc_trim(0u64)
+}
+
 priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: bool) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
     if l.turn.past(turn) {
         l.say(.Dropped { watch: -1 })
@@ -452,10 +464,12 @@ priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: b
     let watch = if l.notify < 0 { -1 } else {
         try { Sys.inotify_add_watch(l.notify, c_path(path.view_of()).view_of(), WATCH_FOR)? } catch { _ => -1 }
     }
+    let entries: u64 = 0u64
     let code = try {
         let dir = std.os.DirFd.open_dir_bytes(path.view_of())?
         defer std.os.DirFd.close_quiet(move dir)
         let list = read_names(dir, { => !l.turn.past(turn) })?
+        entries = list.len()
         list.guard = l.guard(dir, far)
         let loose = !all && read_first(l, turn, mut list, dir)
         if loose || read_details(l, turn, began, mut list, dir, path, std.u64.MAX) {
@@ -471,6 +485,7 @@ priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: b
         0
     } catch { e => e.code }
     if code != 0 { l.say(.Failed { turn, path: path.clone(), code, watch }) }
+    give_back(entries)
 }
 
 /// Sorts a large folder and gets the details of its first rows, if the rest can wait until somebody
@@ -627,16 +642,19 @@ priv fn turns(dir: std.os.DirFd) -> bool needs { std.os.Libc } {
 
 priv fn read_ahead(l: Line, turn: u64, path: std.path.OsPath) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks } {
     let began = std.perf.now_ns()
+    let entries: u64 = 0u64
     let _ = try {
         let dir = std.os.DirFd.open_dir_bytes(path.view_of())?
         defer std.os.DirFd.close_quiet(move dir)
         let list = read_names(dir, { => !l.turn.past(turn) })?
+        entries = list.len()
         list.guard = l.guard(dir, false)
         if read_details(l, turn, began, mut list, dir, std.path.OsPath.new(), began + AHEAD_FOR) {
             l.say(.Ahead { page: page_of_one(path, move list, began) })
         }
         true
     } catch { _ => false }
+    give_back(entries)
 }
 
 /// The trashes of this computer's disks. Those in servers come later, if they come.
