@@ -64,7 +64,7 @@ pub enum Said {
     /// A file no program opened, or no terminal when there is no file.
     NotStarted { path: Option<std.path.OsPath> }
     /// `watch` sees the next change, if there is one.
-    Colours { light: bool, watch: i32 }
+    Colours { light: bool, own: Option<Palette>, watch: i32 }
     /// Why the settings could not be written.
     NotKept { code: i32 }
     /// Nothing answers a `View` nobody waits for any more.
@@ -178,6 +178,7 @@ pub struct Line {
     bin: std.path.OsPath
     /// The folder where programs keep their settings. Without one nothing is kept.
     config: std.path.OsPath = std.path.OsPath.new()
+    home: std.path.OsPath = std.path.OsPath.new()
     /// Settings chosen and not written yet, the newest of each, and the turn to write them.
     kept: std.sync.Mutex<Vec<Change>>
     pen: std.sync.Mutex<bool>

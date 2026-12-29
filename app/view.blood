@@ -186,7 +186,10 @@ priv fn other_buttons(path: std.path.OsPath, menu: bool, mut v: ui.View<Msg>) {
 }
 
 // Shared by the chrome whose colors and labels follow the window settings.
-fn App.chrome_stamp(a: App) -> u64 { ui.Stamp.stamp((a.light(), a.tongue is .Spanish, a.size)) }
+fn App.chrome_stamp(a: App) -> u64 {
+    let p = a.palette() ?? Palette { paper: 0u32, text: 0u32, accent: 0u32 }
+    ui.Stamp.stamp((a.light(), a.tongue is .Spanish, a.size, (p.paper, p.text, p.accent)))
+}
 
 // The bar at the top
 
@@ -359,8 +362,8 @@ priv fn side(a: App, look: Look, mut v: ui.View<Msg>) {
                 let on = if trash { a.in_bin() } else { i == inside && std.bytes.eq(here, a.places[i].path.view_of()) }
                 v.stack_at("place", i, fixed(SIDE - 1.0, 32.0, hot)) { mut v =>
                     let w = letters(label).to_f32() * ADVANCE
-                    if on { paint_stamp(mut v, ui.Rect.new(14.0, 4.0, w + 18.0, 24.0), look.blood, seed_of(label)) }
-                    say(mut v, label, 23.0, 0.0, w + 8.0, 31.0, if on { look.ink } else if i == inside { look.bright } else { look.soft }, if on { font_bold(TEXT) } else { font(TEXT) })
+                    if on { paint_stamp(mut v, ui.Rect.new(14.0, 4.0, w + 18.0, 24.0), look.stamp, seed_of(label)) }
+                    say(mut v, label, 23.0, 0.0, w + 8.0, 31.0, if on { look.ink } else if i == inside { look.bright } else { look.soft }, if on || i == inside { font_bold(TEXT) } else { font(TEXT) })
                 }
                 v.on_click(.Place { ix: i })
                 other_buttons(if trash { std.path.OsPath.new() } else { a.places[i].path.clone() }, true, mut v)
@@ -372,7 +375,7 @@ priv fn side(a: App, look: Look, mut v: ui.View<Msg>) {
                 v.stack_at("drive", i, fixed(SIDE - 1.0, 60.0, hot)) { mut v =>
                     let text = fit(d.label(a.t), 18u64)
                     let w = letters(text).to_f32() * ADVANCE
-                    if on { paint_stamp(mut v, ui.Rect.new(14.0, 3.0, w + 18.0, 24.0), look.blood, seed_of(text)) }
+                    if on { paint_stamp(mut v, ui.Rect.new(14.0, 3.0, w + 18.0, 24.0), look.stamp, seed_of(text)) }
                     say(mut v, text, 23.0, 0.0, w + 8.0, 29.0, if on { look.ink } else { look.soft }, if on { font_bold(TEXT) } else { font(TEXT) })
                     vial(look, 23.0, 29.0, SIDE - 47.0, d.fill(), mut v)
                     say(mut v, d.state_text(a.now, a.t), 23.0, 39.0, SIDE - 47.0, 18.0, look.dim, font(SMALL - 1.0))
@@ -687,7 +690,7 @@ priv fn menu(look: Look, x: f32, y: f32, items: Vec<Item>, at: u64, mut v: ui.Vi
             }
             let on = i == at && it.on
             let w = letters(it.label).to_f32() * ADVANCE
-            if on { paint_stamp(mut v, ui.Rect.new(x + 9.0, row + 3.0, w + 18.0, ITEM - 6.0), look.blood, seed_of(it.label)) }
+            if on { paint_stamp(mut v, ui.Rect.new(x + 9.0, row + 3.0, w + 18.0, ITEM - 6.0), look.stamp, seed_of(it.label)) }
             say(mut v, it.label, x + 18.0, row, w + 8.0, ITEM - 1.0, if on { look.ink } else if it.on { look.text } else { look.edge }, if on { font_bold(TEXT) } else { font(TEXT) })
             say_right(mut v, it.keys, x + MENU_W - 16.0, row, ITEM - 1.0, if it.on { look.dim } else { look.edge })
             row += ITEM
@@ -786,7 +789,7 @@ priv fn chip_under(labels: Vec<str>, x: f32) -> u64 {
 
 /// A choice of the card. The one Enter takes is stamped.
 priv fn choice(look: Look, label: str, x: f32, y: f32, w: f32, on: bool, mut v: ui.View<Msg>) {
-    if on { paint_stamp(mut v, ui.Rect.new(x, y, w, 32.0), look.blood, seed_of(label)) }
+    if on { paint_stamp(mut v, ui.Rect.new(x, y, w, 32.0), look.stamp, seed_of(label)) }
     else { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, 32.0), fill: look.raised, border_w: 1.0, border_color: look.edge, radius: 2.0 }) }
     say_mid(mut v, label, x, y, w, 31.0, if on { look.ink } else { look.text }, if on { font_bold(TEXT) } else { font(TEXT) })
 }

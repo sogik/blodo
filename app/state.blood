@@ -219,6 +219,8 @@ pub struct App {
     settings: Settings = Settings {}
     /// The desktop has light windows, and the watch that says when that changes.
     day: bool = false
+    /// The colours that it gives, if it gives any.
+    day_palette: Option<Palette> = .None
     day_watch: i32 = -1
     tongue: Tongue = .English
     /// Everything it says, in that language.
@@ -999,10 +1001,11 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             a.finished(id, move outcome)
             true
         }
-        .Colours { light, watch } => {
+        .Colours { light, own, watch } => {
             // It may have stopped mattering meanwhile.
             let on = a.settings.theme is .System
             a.day = light
+            a.day_palette = own
             a.day_watch = watch
             if !on { a.heed(-1) }
             on

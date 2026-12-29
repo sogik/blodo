@@ -42,12 +42,6 @@ test "a folder is red, and a file only when it is chosen" {
     assert DARK.tint(IS_DIR, true, true) == DARK.bright && DARK.tint(0u8, true, false) == DARK.bright
 }
 
-/// How well one colour is told from another, as the web measures it: from 1, not at all, to 21.
-priv fn contrast(a: ui.Color, b: ui.Color) -> f32 {
-    let light: fn(ui.Color) -> f32 = { c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b + 0.05 }
-    std.num.max(light(a), light(b)) / std.num.min(light(a), light(b))
-}
-
 test "a pane without the focus is quieter, and can still be read" {
     for (own, rest) in [(DARK, DARK.at_rest()), (LIGHT, LIGHT.at_rest())] {
         assert contrast(rest.text, rest.paper) >= 7.0 && contrast(rest.text, rest.paper) < contrast(own.text, own.paper)
@@ -55,5 +49,21 @@ test "a pane without the focus is quieter, and can still be read" {
         assert contrast(rest.ink, rest.stamp) >= 4.5 && contrast(rest.text, rest.wash) >= 4.5
         // What is selected can be told from the rest, and from what is selected where the user is.
         assert contrast(rest.stamp, rest.paper) >= 1.3 && !(rest.stamp == own.stamp) && own.stamp == own.blood
+    }
+}
+
+test "what is written can be read with the colours of the desktop" {
+    // Those of Omarchy where the text, or the accent, is closest to the paper, and two that are far.
+    let sets: Vec<(u32, u32, u32)> = [(0x1a1b26u32, 0xa9b1d6u32, 0x7aa2f7u32), (0x2d353bu32, 0xd3c6aau32, 0x7fbbb3u32), (0x222222u32, 0xc2c2b0u32, 0x78824bu32)
+        (0xeff1f5u32, 0x4c4f69u32, 0x1e66f5u32), (0xfaf4edu32, 0x575279u32, 0x56949fu32), (0x000000u32, 0xffffffu32, 0x8d8d8du32)]
+    for (paper, text, accent) in sets {
+        let look = Palette { paper, text, accent }.look()
+        assert contrast(look.text, look.paper) >= 6.5 && contrast(look.soft, look.paper) >= 5.4 && contrast(look.dim, look.paper) >= 4.4
+        assert contrast(look.unlit, look.paper) >= 3.2 && contrast(look.bright, look.paper) >= 4.4
+        assert contrast(look.ink, look.stamp) >= 4.4 && contrast(look.text, look.wash) >= 5.0
+        // One pane still tells itself from the other.
+        let stamp = look.stamp
+        let rest = look.at_rest()
+        assert !(rest.stamp == stamp) && contrast(rest.text, rest.paper) >= 4.4
     }
 }

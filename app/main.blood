@@ -344,6 +344,7 @@ pub fn main() -> u8 {
         a.adopt(settings_in(text_of(settings_file(config)).view_of()), system_tongue())
         let l = Line.new(move bin)
         l.config = config.clone()
+        l.home = home.clone()
         a.places = places(home_text, l.net_list())
         a.add_favourites()
         a.now = began
@@ -352,7 +353,8 @@ pub fn main() -> u8 {
         else if a.settings.resume { a.resume() } else { a.go(home) }
         a.weigh()
         if a.settings.theme is .System {
-            a.day = desktop_is_light(config)
+            a.day_palette = if omarchy_place(home, config) is .Some(place) { palette_at(place) } else { .None }
+            a.day = if a.day_palette is .Some(p) { p.is_light() } else { desktop_is_light(config) }
             a.wants.push(.Ask { what: .Colours })
         }
 

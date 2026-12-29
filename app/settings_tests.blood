@@ -250,9 +250,66 @@ test "the window hears when the desktop changes its colours" {
         a.choose(.Theme, 0u64)
         assert wishes(mut a) == "ajusta theme = dark, olvida $watch"
         // An answer that comes late changes nothing and leaves no watch behind.
-        assert !a.hear(.Colours { light: true, watch: 7 })
+        assert !a.hear(.Colours { light: true, own: .None, watch: 7 })
         assert wishes(mut a) == "olvida 7"
         assert !a.light() && a.day_watch == -1
+    }
+}
+
+test "the window takes the colours of Omarchy, and those of the next theme" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("explorer-omarchy")?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let now = "$root/.local/state/omarchy/current"
+        std.sys.Fs.make_dir_all("$now/theme")?
+        // The desktop says something else to the rest of the programs.
+        std.sys.Fs.make_dir_all("$root/.config")?
+        std.sys.Fs.write("$root/.config/kdeglobals", b"[Colors:Window]\nBackgroundNormal=239,240,241\n")?
+        std.sys.Fs.write("$now/theme/colors.toml", b"mode = \"dark\"\n\naccent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nforeground = \"#a9b1d6\"\n")?
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.home = std.path.OsPath.from_str(root)
+        l.config = std.path.OsPath.from_str("$root/.config")
+        let a = App.new(l.home, at(root, "Trash"))
+        a.choose(.Theme, 2u64)
+        l.tell_colours()
+        assert a.hear(hear(l)) && a.day_watch >= 0
+        let had = Palette { paper: 0x1a1b26u32, text: 0xa9b1d6u32, accent: 0x7aa2f7u32 }
+        assert a.palette() == .Some(had) && !a.light() && a.look().paper == ui.Color.from_rgb(0x1a1b26u32, 1.0)
+        let stamp = a.chrome_stamp()
+        a.wants.clear()
+        a.changed(l.changed())
+        assert wishes(mut a) == ""
+        // As Omarchy does it: the old one goes, the new one takes its place, and its name is written.
+        std.sys.Fs.create_dir("$now/next-theme")?
+        std.sys.Fs.write("$now/next-theme/colors.toml", b"accent = '#205EA6'  # blue\nbackground = '#FFFCF0'\nforeground = '#100F0F'\n")?
+        std.sys.Fs.remove_tree("$now/theme")?
+        // Whoever asks just then finds no theme, but goes on waiting for the next one.
+        l.tell_colours()
+        assert a.hear(hear(l)) && a.palette() is .None && a.day_watch >= 0
+        let _ = l.changed()
+        std.sys.Fs.rename("$now/next-theme", "$now/theme")?
+        a.wants.clear()
+        a.changed(l.changed())
+        assert std.text.starts_with(wishes(mut a), "mira los colores")
+        l.tell_colours()
+        assert a.hear(hear(l)) && a.light()
+        assert a.palette() == .Some(Palette { paper: 0xfffcf0u32, text: 0x100f0fu32, accent: 0x205ea6u32 })
+        // What is kept drawn is drawn again.
+        assert a.chrome_stamp() != stamp
+        // Our own colours come back when it is not followed.
+        a.choose(.Theme, 0u64)
+        assert a.palette() is .None && a.look().paper == DARK.paper
+    }
+}
+
+test "a palette needs its three colours" {
+    let whole = "accent = \"#ffffff\"\nbackground = \"#000000\"\nforeground = \"#0a0B0c\"\n"
+    assert palette_in(raw(whole)[0u64..whole.len]) == .Some(Palette { paper: 0u32, text: 0x0a0b0cu32, accent: 0xffffffu32 })
+    for bad in ["", "accent = \"#ffffff\"\nbackground = \"#000000\"\n", "accent = \"#fff\"\nbackground = \"#000000\"\nforeground = \"#000000\"\n", "accent = \"blue\"\nbackground = \"#00000g\"\nforeground = \"#000000\"\n"] {
+        let text: [u8] = bad
+        assert palette_in(text) is .None
     }
 }
 

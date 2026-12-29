@@ -289,6 +289,45 @@ fn desktop_is_light(config: std.path.OsPath) -> bool needs { std.os.Libc } {
     false
 }
 
+/// The folders where Omarchy may keep the theme it has now, with its colours in `theme/colors.toml`:
+/// the one of now, and the one of its earlier versions.
+fn omarchy_places(home: std.path.OsPath, config: std.path.OsPath) -> Vec<std.path.OsPath> {
+    [home.join(b".local/state/omarchy/current"), config.join(b"omarchy/current")]
+}
+
+/// The colours of the theme in one of those folders, if it is there.
+fn palette_at(place: std.path.OsPath) -> Option<Palette> needs { std.os.Libc } { palette_in(text_of(place.join(b"theme/colors.toml")).view_of()) }
+
+fn palette_in(text: [u8]) -> Option<Palette> {
+    let .Some(paper) = colour_in(value_in(text, "", "background")) else { return .None }
+    let .Some(ink) = colour_in(value_in(text, "", "foreground")) else { return .None }
+    let .Some(accent) = colour_in(value_in(text, "", "accent")) else { return .None }
+    .Some(Palette { paper, text: ink, accent })
+}
+
+/// What "#7aa2f7" says, with its quotes.
+priv fn colour_in(value: Option<[u8]>) -> Option<u32> {
+    let .Some(raw) = value else { return .None }
+    let at = std.bytes.find_byte(raw, 0u64, raw.len, '#') + 1u64
+    if at + 6u64 > raw.len { return .None }
+    let out: u32 = 0u32
+    for b in raw[at..at + 6u64] {
+        let low = lower(b)
+        let n = if low >= '0' && low <= '9' { low - '0' } else if low >= 'a' && low <= 'f' { low - 'a' + 10u8 } else { return .None }
+        out = (out << 4u32) | n.to_u32()
+    }
+    .Some(out)
+}
+
+/// The one of those folders that Omarchy uses, if this is Omarchy. The theme may not be in it for a
+/// moment, while another one takes its place.
+fn omarchy_place(home: std.path.OsPath, config: std.path.OsPath) -> Option<std.path.OsPath> needs { Sys, std.os.Libc } {
+    let places = omarchy_places(home, config)
+    for place in places { if palette_at(place) is .Some(_) { return .Some(place.clone()) } }
+    for place in places { if look(place.view_of(), true) is .Some(_) { return .Some(place.clone()) } }
+    .None
+}
+
 /// How light "32,35,38" is, up to 255.
 priv fn shine_of(rgb: [u8]) -> Option<u64> {
     let part = [0u64; 3]
@@ -310,14 +349,23 @@ priv fn says_dark(name: [u8]) -> bool {
 /// A colour changed, or the file went away because another took its place.
 priv const COLOURS_FOR: u32 = 0x0000_0C0Eu32
 
+/// Another folder took the place of one inside, or the name of the theme was written, which comes last.
+/// Who may be watching the same folder for something else goes on doing it.
+priv const THEME_FOR: u32 = 0x2000_0188u32
+
 /// Says whether the desktop is light, and leaves a watch to know when that changes. KDE writes the
 /// file anew each time, so the watch is only good for one change.
 fn Line.tell_colours(l: Line) needs { Sys, Wake, std.os.Libc } {
     // The watch comes before the reading, so no change falls between them.
+    if omarchy_place(l.home, l.config) is .Some(place) {
+        let watch = if l.notify < 0 { -1 } else { try { Sys.inotify_add_watch(l.notify, c_path(place.view_of()).view_of(), THEME_FOR)? } catch { _ => -1 } }
+        if palette_at(place) is .Some(p) { l.say(.Colours { light: p.is_light(), own: .Some(p), watch }) } else { l.say(.Colours { light: desktop_is_light(l.config), own: .None, watch }) }
+        return
+    }
     let watch = if l.notify < 0 { -1 } else {
         try { Sys.inotify_add_watch(l.notify, c_path(colours_file(l.config).view_of()).view_of(), COLOURS_FOR)? } catch { std.os.Errno { code: _ } => -1 }
     }
-    l.say(.Colours { light: desktop_is_light(l.config), watch })
+    l.say(.Colours { light: desktop_is_light(l.config), own: .None, watch })
 }
 
 // What the window does with them
@@ -331,7 +379,10 @@ pub fn App.adopt(mut a: App, s: Settings, own: Tongue) {
 /// Whether the window is light now.
 pub fn App.light(a: App) -> bool { match a.settings.theme { .Dark => false, .Light => true, .System => a.day } }
 
-pub fn App.look(a: App) -> Look { if a.light() { LIGHT } else { DARK } }
+/// The colours that the desktop gives, when it is followed and has some.
+fn App.palette(a: App) -> Option<Palette> { if a.settings.theme is .System { a.day_palette } else { .None } }
+
+pub fn App.look(a: App) -> Look { if a.palette() is .Some(p) { p.look() } else if a.light() { LIGHT } else { DARK } }
 
 /// Which of the things it can be a setting is now.
 pub fn App.chosen(a: App, k: Knob) -> u64 {

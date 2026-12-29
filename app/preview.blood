@@ -444,7 +444,7 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
         let taken = ((letters(about).to_f32() * ADVANCE_SMALL + 32.0) / ADVANCE).ceil().to_u64()
         let both = room >= taken + 12u64
         let (name, wide) = fit_label(mut v, line_of(raw), if both { room - taken } else { room }, font_bold(TEXT))
-        paint_stamp(mut v, ui.Rect.new(left - 9.0, f.y + 12.0, wide + 18.0, 26.0), look.blood, seed_of(raw))
+        paint_stamp(mut v, ui.Rect.new(left - 9.0, f.y + 12.0, wide + 18.0, 26.0), look.stamp, seed_of(raw))
         say(mut v, name, left, f.y + 10.0, wide + 8.0, 29.0, look.ink, font_bold(TEXT))
         if both { say(mut v, about, left + wide + 24.0, f.y + 10.0, right - left - wide, 29.0, look.soft, font(SMALL)) }
 

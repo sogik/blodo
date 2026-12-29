@@ -78,10 +78,74 @@ pub const LIGHT: Look = Look {
     veil: ui.Color.from_rgb(0x171412u32, 0.4)
 }
 
+/// The colours that the desktop gives to every program, as 0xRRGGBB.
+@derive(Copy, Eq, Show)
+pub struct Palette { paper: u32, text: u32, accent: u32 }
+
+/// How light a colour is, from 0 to 255.
+fn shine(rgb: u32) -> u32 { (((rgb >> 16u32) & 0xFFu32) * 299u32 + ((rgb >> 8u32) & 0xFFu32) * 587u32 + (rgb & 0xFFu32) * 114u32) / 1_000u32 }
+
+/// How much lighter or darker one is than the other.
+priv fn apart(a: u32, b: u32) -> u32 { std.num.max(shine(a), shine(b)) - std.num.min(shine(a), shine(b)) }
+
+fn Palette.is_light(p: Palette) -> bool { shine(p.paper) >= 128u32 }
+
+/// How well one colour is told from another, as the web measures it: from 1, not at all, to 21.
+fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let light: fn(ui.Color) -> f32 = { c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b + 0.05 }
+    std.num.max(light(a), light(b)) / std.num.min(light(a), light(b))
+}
+
+/// `from` with a `part` of `to`, or with as much more as it takes to be read on `under`.
+priv fn readable(from: ui.Color, to: ui.Color, part: f32, under: ui.Color, want: f32) -> ui.Color {
+    let part = part
+    while part < 1.0 {
+        let c = ui.Color.mix_srgb(from, to, part)
+        if contrast(c, under) >= want { return c }
+        part += 0.05
+    }
+    to
+}
+
+/// The whole look with those three. The rest are steps between the paper and the text, larger
+/// where the theme has little contrast of its own.
+pub fn Palette.look(p: Palette) -> Look {
+    let light = p.is_light()
+    let paper = ui.Color.from_rgb(p.paper, 1.0)
+    let text = ui.Color.from_rgb(p.text, 1.0)
+    let accent = ui.Color.from_rgb(p.accent, 1.0)
+    let (black, white) = (ui.Color.from_rgb(0x000000u32, 1.0), ui.Color.from_rgb(0xffffffu32, 1.0))
+    // An accent that is too close to the paper gets darker or lighter, and keeps its hue.
+    let bright = if light { readable(accent, black, 0.0, paper, 4.5) } else { readable(accent, text, 0.2, paper, 4.5) }
+    // What is written on the stamp is as far from it as it can be, and the stamp moves away from it if
+    // that is not enough.
+    let on_paper = apart(p.accent, p.paper) >= apart(p.accent, p.text)
+    let ink = if on_paper { paper } else { text }
+    let away = if on_paper == light { black } else { white }
+    Look {
+        paper, text
+        panel: ui.Color.mix_srgb(paper, text, 0.04)
+        raised: ui.Color.mix_srgb(paper, text, 0.08)
+        line: ui.Color.mix_srgb(paper, text, 0.12)
+        edge: ui.Color.mix_srgb(paper, text, 0.2)
+        soft: readable(paper, text, 0.7, paper, 5.5)
+        dim: readable(paper, text, 0.5, paper, 4.5)
+        unlit: readable(paper, text, 0.45, paper, 3.3)
+        hover: ui.Color.mix_srgb(paper, text, 0.035)
+        blood: accent, bright, ink
+        stamp: readable(accent, away, 0.0, ink, 4.5)
+        pale: ui.Color.mix_srgb(accent, text, 0.5)
+        glint: if light { ui.Color.mix_srgb(accent, paper, 0.45) } else { bright }
+        wash: ui.Color.mix_srgb(paper, accent, 0.1)
+        veil: if light { ui.Color.from_rgb(p.text, 0.4) } else { ui.Color.from_rgb(0x000000u32, 0.66) }
+        ..if light { LIGHT } else { DARK }
+    }
+}
+
 /// The colours of a pane without the focus. What is selected there loses the red, which says where the
 /// user is, and the rest sinks a little into the paper.
 pub fn Look.at_rest(move l: Look) -> Look {
-    let text = l.sunk(l.text, 0.25)
+    let text = readable(l.paper, l.text, 0.75, l.paper, 4.5)
     Look {
         text, soft: l.sunk(l.soft, 0.15), unlit: l.sunk(l.unlit, 0.2)
         blood: l.sunk(l.blood, 0.4)
