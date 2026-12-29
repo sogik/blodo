@@ -37,26 +37,36 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install what the build needs
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git unzip python3 file \
-            clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
-            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
-            libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
-            libzstd-dev liblzma-dev
-          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Its key changes with the version and the script, so a new build starts on its own.
       - name: Cache wgpu-native
+        id: cache-wgpu
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/wgpu-native-build
             ~/.local/wgpu-native
           key: wgpu-native-${{ matrix.arch }}-${{ env.WGPU }}-${{ hashFiles('tools/wgpu.sh') }}
+
+      - name: Install what the build needs
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          WGPU_CACHE_HIT: ${{ steps.cache-wgpu.outputs.cache-hit }}
+        run: |
+          extra=()
+          # libclang-19-dev is only needed by bindgen when compiling wgpu-native from source.
+          if [ "$WGPU_CACHE_HIT" != "true" ]; then
+            extra+=(libclang-19-dev)
+          fi
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends -o Dpkg::Options::=--force-unsafe-io \
+            ca-certificates curl git python3 \
+            clang-19 "${extra[@]}" libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools mesa-vulkan-drivers \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
+            libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
+            libzstd-dev liblzma-dev
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
 
       - name: Install Blood and wgpu-native
         run: |
