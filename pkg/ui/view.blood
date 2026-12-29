@@ -2027,6 +2027,7 @@ pub struct FieldBinding {
     kind: ui.authority.FieldKind
     value_len: u32 = 0
     read_only: bool = false
+    secret: bool = false
     pub input_owner: FieldBinding.InputOwner = .Scene
     editor: Option<EditorTarget> = .None
     /// Scrollable top inset (pt) above a multiline field's resting text rect.
@@ -2721,6 +2722,14 @@ pub fn View.platform_field_with_hint<Msg>(mut v: View<Msg>, key: str, label: str
 
 priv fn text_field_declare<Msg>(mut v: View<Msg>, key: str, label: str, f: ui.TextField, spec: ui.FieldSpec) -> Option<ui.FieldChange> {
     let (slot, font) = resolve_field_slot_font(v.decl, spec)
+    if f.secret {
+        declare_field_styled(mut v, key, label, spec.w, spec.h, font, slot, f.masked_value(), f.mask_selection(), f.rev, .SingleLine, f.read_only)
+        if v.fields.len() > 0u64 { v.fields[v.fields.len() - 1].secret = true }
+        if v.request is .Some(_) {
+            return if take_field_change(mut v, f) is .Some(ch) { .Some(f.unmask_change(move ch)) } else { .None }
+        }
+        return .None
+    }
     declare_field_styled(mut v, key, label, spec.w, spec.h, font, slot, f.value, f.selection, f.rev, .SingleLine, f.read_only)
     if v.request is .Some(_) {
         return take_field_change(mut v, f)
@@ -2751,8 +2760,14 @@ priv fn take_field_change<Msg>(mut v: View<Msg>, f: ui.TextField) -> Option<ui.F
     if v.request is .Some(request) {
         if request.route.target.owner.key == v.last_id().bits {
             v.probe_target_seen = true
-            if !f.read_only
-                && request.route.kind is .SingleLine && f.accepts(request.route.text_rev, request.change) {
+            let ok = if f.secret {
+                let expected = f.mask_selection()
+                if request.change.basis is .Some(rev) { rev == f.rev }
+                else { request.route.text_rev == f.rev || (request.change.selection.anchor == expected.anchor && request.change.selection.caret == expected.caret) }
+            } else {
+                f.accepts(request.route.text_rev, request.change)
+            }
+            if !f.read_only && request.route.kind is .SingleLine && ok {
                 let pending = move v.request
                 v.request = .None
                 if pending is .Some(item) { return .Some(move item.change) }

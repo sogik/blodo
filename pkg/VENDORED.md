@@ -18,7 +18,7 @@ test targets plus `verify` dependencies were stripped from the manifests.
 | Files in `pkg/ui` | Local change |
 |---|---|
 | `linux/wayland_linux.c`, `linux/x11_linux.c`, `ui_host_abi.h` | Back and forward mouse side buttons on Wayland and X11. |
-| `slab/field.blood` | Text field selection uses the caret color. |
+| `slab/field.blood`, `field/field.blood`, `field/input.blood`, `view.blood` | Text field selection uses the caret color; narrow `TextField.secret` mode masks password input as bullets (word navigation/deletion intentionally operates on the uniform bullet mask without exposing secret word boundaries) and disables clipboard copy/cut, undo retention, and IME preedit. |
 | `linux/wgpu_linux.c` | Vulkan-only initialization, deferred creation of unused pipelines at startup, and room for 1024 images at once for grid thumbnails. |
 | `linux/shell_linux.c`, `linux/ui_linux.h`, `linux/wgpu_linux.c` | The first window starts building its renderer on a worker while the shell connects to the display. The opening thread joins the worker before using the renderer or when opening fails. |
 | `linux/desktop_linux.h`, `linux/shell_linux.h`, `linux/wayland_linux.c`, `linux/wayland_stubs.c` | Window icon, KDE titlebar colors (including live theme switching), and Wayland file clipboard supporting URI lists, GNOME format, and KDE cut markers. |

@@ -26,7 +26,7 @@ priv fn field_move(mut f: TextField, right: bool, extend: bool, unit: ui.CaretUn
 
 priv fn field_delete(mut f: TextField, right: bool, unit: ui.CaretUnit, ns: u64) -> FieldAction {
     let range = f.selection
-    if !range.is_empty() { return f.cut() }
+    if !range.is_empty() { return field_edit(mut f, range.start(), range.end(), "", .Separate, ns) }
     let to = field_step(f.value, range.caret, right, unit)
     let kind = if !(unit is .Grapheme) { FieldEdit.Separate } else if right { FieldEdit.Delete } else { FieldEdit.Backspace }
     let span = ui.doc.Selection { anchor: range.caret, caret: to }
@@ -47,8 +47,8 @@ pub fn TextField.key(mut f: TextField, ev: ui.engine.HostEvent) -> FieldAction {
     match ui.edit_key(key, mods) {
         ui.EditKey.Pass => if key is ui.KeyIn.Space && !mods.cmd && !mods.ctrl { f.commit(" ", ev.t_ns) } else { .Pass }
         ui.EditKey.SelectAll => { f.select_all(); .Handled }
-        ui.EditKey.Copy => if f.selection.is_empty() { .Pass } else { .Copy }
-        ui.EditKey.Cut => if f.read_only || f.selection.is_empty() { .Handled } else { .Cut }
+        ui.EditKey.Copy => if f.secret { .Handled } else if f.selection.is_empty() { .Pass } else { .Copy }
+        ui.EditKey.Cut => if f.read_only || f.secret || f.selection.is_empty() { .Handled } else { .Cut }
         ui.EditKey.Paste => if f.read_only { .Handled } else { .Paste }
         ui.EditKey.Undo => field_history(mut f, false)
         ui.EditKey.Redo => field_history(mut f, true)
@@ -138,8 +138,8 @@ pub fn TextField.apply_change(mut f: TextField, change: FieldChange) -> FieldAct
         FieldOperation.Paste => f.paste(change.text)
         FieldOperation.Backspace => field_delete(mut f, false, .Grapheme, change.time_ns)
         FieldOperation.ForwardDelete => field_delete(mut f, true, .Grapheme, change.time_ns)
-        FieldOperation.Cut => f.cut()
-        FieldOperation.Undo => field_history(mut f, false)
-        FieldOperation.Redo => field_history(mut f, true)
+        FieldOperation.Cut => if f.secret { .Handled } else { f.cut() }
+        FieldOperation.Undo => if f.secret { .Handled } else { field_history(mut f, false) }
+        FieldOperation.Redo => if f.secret { .Handled } else { field_history(mut f, true) }
     }
 }

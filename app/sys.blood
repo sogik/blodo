@@ -62,6 +62,19 @@ shareable extern service Sys {
     fn codec_xz_dec_new(threads: u32, alone_lzma: i32) -> u64 = "blood_codec_xz_dec_new"
     fn codec_xz_free(h: u64) = "blood_codec_xz_free"
     fn codec_xz_code(h: u64, data: [u8], mut out: [u8], finish: i32, mut step: CodecStep) -> i32 = "blood_codec_xz_code"
+    fn gio_available() -> i32 = "blood_gio_available"
+    fn gio_start(uri: [u8]) -> u64 = "blood_gio_start"
+    fn gio_poll(handle: u64, timeout_ms: u32) -> i32 = "blood_gio_poll"
+    fn gio_prompt_flags(handle: u64) -> u32 = "blood_gio_prompt_flags"
+    fn gio_choice_count(handle: u64) -> i32 = "blood_gio_choice_count"
+    fn gio_result_code(handle: u64) -> i32 = "blood_gio_result_code"
+    fn gio_read_text(handle: u64, kind: i32, mut out: [u8]) -> u64 = "blood_gio_read_text"
+    fn gio_reply_password(handle: u64, user: [u8], domain: [u8], pass: [u8], anonymous: i32, save_mode: i32) = "blood_gio_reply_password"
+    fn gio_reply_question(handle: u64, choice: i32) = "blood_gio_reply_question"
+    fn gio_cancel(handle: u64) = "blood_gio_cancel"
+    fn gio_close(handle: u64, wait_ms: u32) -> i32 = "blood_gio_close"
+    fn gio_test_stall(sleep_ms: u32, post_done: i32) -> u64 = "blood_gio_test_stall"
+    fn gio_test_share_live(path: [u8]) -> i32 = "blood_gio_test_share_live"
 }
 
 @derive(Copy)

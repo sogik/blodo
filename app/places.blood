@@ -27,17 +27,25 @@ pub fn Place.label(p: Place, t: Texts) -> str {
 
 pub struct Drive {
     path: std.path.OsPath
+    /// Human-readable label when the folder name itself is encoded (e.g. GVfs shares).
+    name: str = ""
     used: u64
     /// What the user may still fill.
     free: u64
     /// It is another computer's, which is asked apart how full it is.
     far: bool = false
+    /// Mounted through GVfs, so it can be unmounted from the side bar.
+    gvfs: bool = false
     /// When it was asked, until it answers. 0 once it has.
     asked: u64 = 0u64
 }
 
 /// The disk with the system has its own name, and any other that of its folder.
-pub fn Drive.label(d: Drive, t: Texts) -> str { if d.path.len() == 1u64 { t.system.clone() } else { shown_name(leaf(d.path)) } }
+pub fn Drive.label(d: Drive, t: Texts) -> str {
+    if d.path.len() == 1u64 { t.system.clone() }
+    else if d.name.len > 0u64 { d.name.clone() }
+    else { shown_name(leaf(d.path)) }
+}
 
 /// How full the disk is, from 0 to 1, as `df` counts it: space kept for root is not free.
 pub fn Drive.fill(d: Drive) -> f32 {
@@ -278,6 +286,9 @@ fn App.like(mut a: App, paths: Vec<std.path.OsPath>) {
 pub fn App.side_menu(mut a: App, path: std.path.OsPath, x: f32, y: f32) {
     let out: Vec<Item> = [Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "", on: true }]
     if a.all_favourites([path.clone()]) { out.push(Item { act: .Like, label: a.t.unlike.clone(), keys: "", on: true }) }
+    if a.gvfs_drive(path) is .Some(_) {
+        out.push(Item { act: .Unmount, label: a.t.remote.unmount.clone(), keys: "", on: !a.is_unmounting(path), gap: true })
+    }
     a.show_menu(move out, x, y, .Some(path.clone()))
 }
 

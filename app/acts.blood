@@ -2,7 +2,7 @@
 namespace explorer
 
 @derive(Copy, Eq, Show)
-pub enum Act { Open, OpenTab, Preview, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, Terminal, Trash, Restore, Erase, EraseAll, Settings, Help }
+pub enum Act { Open, OpenTab, Preview, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, Terminal, Connect, Unmount, Trash, Restore, Erase, EraseAll, Settings, Help }
 
 /// An entry of the menu. `gap` leaves a space before it.
 pub struct Item { act: Act, label: str, keys: str, on: bool, gap: bool = false }
@@ -57,6 +57,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
             Item { act: .NewFolder, label: a.t.new_folder.clone(), keys: "ctrl ${a.t.key_shift} n", on: true }
             move paste
             Item { act: .Terminal, label: a.t.terminal.clone(), keys: "f4", on: true, gap: true }
+            Item { act: .Connect, label: a.t.remote.connect.clone(), keys: "", on: true }
             Item { act: .CopyPath, label: a.t.copy_path.clone(), keys: "", on: true }
             a.like_item()
             Item { act: .Settings, label: a.t.settings.clone(), keys: "ctrl ,", on: true, gap: true }
@@ -146,6 +147,8 @@ pub fn App.act(mut a: App, what: Act) {
         .CopyPath => a.copy_path()
         .NewFolder => { if !bin && a.pane.trip is .None { a.start(.NewFolder { dir: a.pane.page.path.clone() }, Errand { rename: true }) } }
         .Terminal => { if !bin { a.wants.push(.Ask { what: .Terminal { path: a.pane.page.path.clone() } }) } }
+        .Connect => a.start_connect()
+        .Unmount => { if about is .Some(path) { a.unmount(path) } }
         .Trash => {
             if bin { a.act(.Erase) } else if a.pane.count > 0u64 { a.start(.Trash { paths: a.pick_paths() }, Errand {}) }
         }
@@ -281,14 +284,26 @@ pub fn App.start_rename(mut a: App) {
 }
 
 pub fn App.start_path(mut a: App) {
+    a.connect_hint = false
     a.mode = .Path
     a.field.set(if a.in_bin() { "" } else { a.pane.page.path.to_str_lossy() })
     a.field.select_all()
     a.focus = .Field
 }
 
+pub fn App.start_connect(mut a: App) {
+    a.connect_hint = true
+    a.mode = .Path
+    a.field.set("")
+    a.focus = .Field
+}
+
 /// Enter in the path or the name being written.
 pub fn App.accept(mut a: App) {
+    if a.mode is .Auth { .. } {
+        a.auth_accept()
+        return
+    }
     if a.mode is .Pack { .. } {
         a.pack_accept()
         return
@@ -300,8 +315,15 @@ pub fn App.accept(mut a: App) {
     let text = a.field.value.clone()
     if a.mode is .Path {
         a.mode = .Browse
+        a.connect_hint = false
         a.focus = .List
-        if text.len > 0u64 { a.go(path_from(text, a.home, a.pane.page.path)) }
+        if text.len > 0u64 {
+            match parse_path_input(text, a.home, a.pane.page.path) {
+                .Local { path } => a.go(path)
+                .Remote { uri } => a.connect(uri)
+                .BadUri { why } => a.tell(a.t.remote_problem(why), true)
+            }
+        }
         return
     }
     let .Rename { entry } = a.mode else { return }
@@ -334,7 +356,10 @@ fn App.drop_writing(mut a: App) {
 fn App.done_writing(mut a: App) -> bool {
     let naming = a.mode is .Rename { .. }
     if naming { a.accept() }
-    if naming || a.mode is .Path { a.mode = .Browse }
+    if naming || a.mode is .Path {
+        a.mode = .Browse
+        a.connect_hint = false
+    }
     a.focus = .List
     naming
 }
@@ -358,9 +383,18 @@ pub fn path_from(text: str, home: std.path.OsPath, here: std.path.OsPath) -> std
 
 /// Escape: leaves whatever is most recent.
 pub fn App.cancel(mut a: App) {
+    if a.mode is .Auth { .. } {
+        a.auth_cancel()
+        return
+    }
     a.focus = .List
     if !(a.mode is .Browse) {
         a.mode = .Browse
+        a.connect_hint = false
+        return
+    }
+    if a.connecting is .Some(_) {
+        a.cancel_connect()
         return
     }
     if a.pane.trip is .Some(_) && a.now >= a.pane.asked_at + SLOW_AFTER {
@@ -397,7 +431,12 @@ priv fn App.stay(mut a: App) {
 }
 
 pub fn App.undo(mut a: App) {
-    if a.undos.try_pop() is .Some(what) { a.start(.Undo { what: move what }, Errand {}) } else { a.tell(a.t.undoing.nothing, false) }
+    let n = a.undos.len()
+    if n == 0u64 {
+        a.tell(a.t.undoing.nothing, false)
+        return
+    }
+    if a.try_start(.Undo { what: a.undos[n - 1u64].clone() }, Errand {}) { let _ = a.undos.try_pop() }
 }
 
 /// The answer to "erase for good?".
@@ -424,6 +463,10 @@ pub fn uses_key(key: ui.KeyIn, mods: ui.Mods) -> bool {
 priv fn letter(ch: u32) -> u8 { if ch < 128u32 { lower(ch.to_u8()) } else { 0u8 } }
 
 pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    if a.mode is .Auth { .. } {
+        a.auth_key(key, mods)
+        return
+    }
     if a.mode is .Menu { .. } {
         a.menu_key(key)
         return
@@ -474,7 +517,7 @@ pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
             if n == 2u8 { a.act(.Rename) }
             else if n == 3u8 { a.preview() }
             else if n == 4u8 { a.act(.Terminal) }
-            else if n == 5u8 { if mods.shift && a.two() { a.act(.CopyOver) } else { a.reread() } }
+            else if n == 5u8 { if mods.shift && a.two() { a.act(.CopyOver) } else { a.reread(); if a.drives.len() > 0u64 { a.weigh() } } }
             else if n == 6u8 && mods.shift { a.act(.MoveOver) }
             else if n == 10u8 { a.menu_at_cursor() }
         }
@@ -490,7 +533,7 @@ pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
                 'e' => a.act(if mods.shift { .Pack } else { .Unpack })
                 'd' => a.act(.Like)
                 'g' => a.show_as(!a.settings.grid)
-                'r' => a.reread()
+                'r' => { a.reread(); if a.drives.len() > 0u64 { a.weigh() } }
                 'l' => a.start_path()
                 ',' => a.open_settings()
                 'f' => {

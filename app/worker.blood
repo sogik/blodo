@@ -29,6 +29,10 @@ pub enum Ask {
     Keep
     /// What something looks like, or page `page` of it, to fit in `room`.
     View { quest: u64, path: std.path.OsPath, page: u64, room: (u64, u64) }
+    /// Lists mounted shares under a GVfs FUSE root without blocking local readers.
+    ScanGvfs { root: std.path.OsPath }
+    /// Unmounts a verified GVfs share.
+    Unmount { path: std.path.OsPath }
 }
 
 pub enum Said {
@@ -74,6 +78,16 @@ pub enum Said {
     /// The picture could not be made this time: its program is not there, or it took too long.
     /// It may be asked for again.
     NotMade { model: Model }
+    /// Mounted GVfs shares discovered under `fuse.gvfsd-fuse`, with monotonic snapshot generation.
+    GvfsShares { gen: u64 = 0u64, list: Vec<Drive> }
+    /// A remote URI was mounted (or was already mounted) and resolved to a local GVfs path.
+    Connected { id: u64, uri: str, path: std.path.OsPath }
+    /// A remote URI could not be mounted or resolved.
+    ConnectFailed { id: u64, uri: str, why: RemoteError }
+    /// A remote mount needs credentials or host-key confirmation from the user.
+    AuthPrompt { id: u64, round: u64, request: AuthRequest }
+    /// Result of unmounting a GVfs share. `None` means it succeeded; `gen` advances the UI's GVfs generation.
+    Unmounted { path: std.path.OsPath, why: Option<RemoteError>, gen: u64 = 0u64 }
 }
 
 /// A folder as it was read.
@@ -149,6 +163,25 @@ pub struct Line {
     /// Questions for them, and one ring for each.
     post: std.sync.Mutex<Post>
     bell: std.sync.Channel<bool>
+    /// Remote server connection requests, active request id, and subprocess lifecycle flags.
+    connects: std.sync.Channel<ConnectAsk>
+    auth_replies: std.sync.Channel<AuthAnswer>
+    connect_id: std.sync.Atomic<u64>
+    gio_handle: std.sync.Mutex<u64>
+    gio_live: std.sync.Atomic<u64>
+    shutting_down: std.sync.Atomic<bool>
+    /// Whether to use the runtime-loaded `libgio-2.0.so.0` mount helper when available.
+    use_native_gio: bool = true
+    /// Cached GVfs shares discovered asynchronously, mutation epoch, and monotonic publish generation.
+    gvfs_shares: std.sync.Mutex<Vec<GvfsShare>>
+    gvfs_epoch: std.sync.Atomic<u64>
+    gvfs_gen: std.sync.Atomic<u64>
+    /// `gio` executable path; overridden in tests.
+    gio: str = "gio"
+    /// Session environment with `LC_ALL=C.UTF-8`, captured on the main thread.
+    gio_env: Option<std.sys.EnvMap> = .None
+    /// Extra GVfs FUSE root for tests that cannot mount real FUSE.
+    gvfs_test_root: Option<std.path.OsPath> = .None
     /// The newest folder asked for in each pane. Reading an older one stops.
     turn: Newest
     /// The same for searches.
@@ -204,6 +237,16 @@ pub fn Line.new(move bin: std.path.OsPath) -> Line needs { Sys, std.os.Libc } {
         nets: std.sync.Mutex.new(far_roots(mount_table().view_of()))
         post: std.sync.Mutex.new(Post {})
         bell: std.sync.Channel.unbounded<bool>()
+        connects: std.sync.Channel.unbounded<ConnectAsk>()
+        auth_replies: std.sync.Channel.unbounded<AuthAnswer>()
+        connect_id: std.sync.Atomic.new(0u64)
+        gio_handle: std.sync.Mutex.new(0u64)
+        gio_live: std.sync.Atomic.new(0u64)
+        shutting_down: std.sync.Atomic.new(false)
+        gvfs_shares: std.sync.Mutex.new<Vec<GvfsShare>>([])
+        gvfs_epoch: std.sync.Atomic.new(0u64)
+        gvfs_gen: std.sync.Atomic.new(0u64)
+        gio: system_gio()
         turn: Newest.new()
         quest: Newest.new()
         glance: std.sync.Atomic.new(0u64)
@@ -236,10 +279,14 @@ pub fn Line.hang_up(l: Line) {
     l.jobs.close()
     for i in 0u64..l.finds.len() { l.finds[i].close() }
     l.bell.close()
+    l.shutting_down.store(true, .SeqCst)
+    l.connect_id.store(std.u64.MAX, .Release)
+    l.connects.close()
+    l.auth_replies.close()
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, views, tasks, jobs, shop, said, finds, near, nets, post, bell, kept, pen, wall, rings, .. } = move l
+    let Line { asks, views, tasks, jobs, shop, said, finds, near, nets, post, bell, connects, auth_replies, gio_handle, gvfs_shares, kept, pen, wall, rings, .. } = move l
     let _ = std.sync.Mutex.into_inner(move wall)
     std.sync.Channel.release(move rings)
     let _ = std.sync.Mutex.into_inner(move kept)
@@ -250,6 +297,10 @@ pub fn Line.release(move l: Line) {
     let _ = std.sync.Mutex.into_inner(move nets)
     let _ = std.sync.Mutex.into_inner(move post)
     std.sync.Channel.release(move bell)
+    std.sync.Channel.release(move connects)
+    std.sync.Channel.release(move auth_replies)
+    let _ = std.sync.Mutex.into_inner(move gio_handle)
+    let _ = std.sync.Mutex.into_inner(move gvfs_shares)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move views)
     std.sync.Channel.release(move jobs)
@@ -328,6 +379,14 @@ pub fn viewer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.
 priv fn attend(l: Line, asks: std.sync.Channel<Ask>) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
     while true {
         let ask = try { asks.recv()? } catch { _ => return }
+        if ask is .ScanGvfs { root } {
+            l.write_to(root.view_of(), .ScanGvfs { root: root.clone() })
+            continue
+        }
+        if ask is .Unmount { path } {
+            l.write_to(path.view_of(), .Unmount { path: path.clone() })
+            continue
+        }
         let nets = l.net_list()
         let net: Option<u64> = match ask {
             .Folder { path, .. } | .Few { path, .. } | .Ahead { path, .. } | .Open { path } | .Terminal { path } | .View { path, .. } => far_net(path, nets)
@@ -351,14 +410,27 @@ fn Line.answer(l: Line, move ask: Ask, far: bool) needs { Sys, Wake, std.os.Libc
         .Ahead { turn, path } => read_ahead(l, turn, path)
         .Drives => {
             let table = mount_table()
-            let nets = far_roots(table.view_of())
-            l.nets.with({ mut n => n = nets.clone() })
+            l.refresh_nets(table.view_of())
             let list = drives(table.view_of())
             let away: Vec<std.path.OsPath> = []
-            for d in list { if d.far { away.push(d.path.clone()) } }
+            for d in list { if d.far && !d.gvfs { away.push(d.path.clone()) } }
             l.say(.Drives { list: move list })
             for path in away { l.write_to(path.view_of(), .Weigh { path: path.clone() }) }
+            let roots = l.active_gvfs_roots(table.view_of())
+            if roots.len() == 0u64 {
+                let cleared = l.gvfs_shares.with({ mut s =>
+                    let n = s.len()
+                    s.clear()
+                    let _ = l.gvfs_epoch.fetch_add(1u64, .AcqRel)
+                    if n > 0u64 { l.gvfs_gen.fetch_add(1u64, .AcqRel) + 1u64 } else { 0u64 }
+                })
+                if cleared > 0u64 { l.say(.GvfsShares { gen: cleared, list: [] }) }
+            } else {
+                for r in roots { l.write_to(r.view_of(), .ScanGvfs { root: r.clone() }) }
+            }
         }
+        .ScanGvfs { root } => l.scan_gvfs(root)
+        .Unmount { path } => l.unmount_gvfs(path)
         .Open { path } => {
             if !open_with_desktop(path) { l.say(.NotStarted { path: .Some(path.clone()) }) }
         }

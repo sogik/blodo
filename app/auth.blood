@@ -1,0 +1,763 @@
+/// Interactive authentication and host-key verification for remote GVfs connections.
+/// Passwords live only in a `secret` `ui.TextField` while the card is open and are scrubbed
+/// immediately on submit, cancel, anonymous toggle, or connection completion.
+namespace explorer
+
+/// `GAskPasswordFlags` bitmasks from GLib/GIO.
+pub const ASK_PASSWORD: u32 = 1u32
+pub const ASK_USERNAME: u32 = 2u32
+pub const ASK_DOMAIN: u32 = 4u32
+pub const ASK_SAVING: u32 = 8u32
+pub const ASK_ANONYMOUS: u32 = 16u32
+
+/// `GPasswordSave` values from GLib/GIO.
+pub const SAVE_NEVER: i32 = 0
+pub const SAVE_SESSION: i32 = 1
+pub const SAVE_PERMANENT: i32 = 2
+
+/// Maximum byte length accepted by `app/gio_linux.c` (`GIO_MAX_FIELD - 1`).
+pub const AUTH_FIELD_LIMIT: u64 = 511u64
+
+/// Which credential input currently holds keyboard focus inside the password card.
+@derive(Copy, Eq, Show)
+pub enum AuthField { Domain, User, Password }
+
+/// A prompt sent from the native GIO helper to the window.
+pub enum AuthRequest {
+    Password {
+        message: str
+        default_user: str
+        default_domain: str
+        flags: u32
+    }
+    Question {
+        message: str
+        choices: Vec<str>
+    }
+}
+
+/// The window's reply to an `AuthRequest`.
+pub enum AuthAnswer {
+    Password {
+        id: u64
+        round: u64
+        user: str
+        domain: str
+        password: str
+        anonymous: bool
+        save: i32
+    }
+    Question {
+        id: u64
+        round: u64
+        choice: i32
+    }
+    Abort {
+        id: u64
+        round: u64
+    }
+}
+
+/// State of the interactive authentication / verification modal card.
+pub struct AuthCard {
+    id: u64
+    round: u64
+    label: str
+    question: bool = false
+    message: str = ""
+    flags: u32 = 0u32
+    domain: ui.TextField = ui.TextField {}
+    user: ui.TextField = ui.TextField {}
+    password: ui.TextField = ui.TextField { secret: true }
+    at: AuthField = .Password
+    anonymous: bool = false
+    remember: bool = false
+    choices: Vec<str> = []
+    picked: u64 = NONE
+    problem: Option<str> = .None
+}
+
+/// Builds a fresh `AuthCard` for `req`. Never auto-selects a trust/login option on questions.
+pub fn AuthCard.open(id: u64, round: u64, label: str, move req: AuthRequest) -> AuthCard {
+    match move req {
+        .Password { message, default_user, default_domain, flags } => {
+            let domain = ui.TextField {}
+            if default_domain.len > 0u64 { domain.set(default_domain) }
+            let user = ui.TextField {}
+            if default_user.len > 0u64 { user.set(default_user) }
+            let password = ui.TextField { secret: true }
+            let card = AuthCard {
+                id
+                round
+                label: label.clone()
+                question: false
+                message
+                flags
+                domain
+                user
+                password
+                at: .Password
+                anonymous: false
+                remember: false
+            }
+            card.at = card.initial_field()
+            card
+        }
+        .Question { message, choices } => {
+            let picked = safe_default_choice(choices)
+            AuthCard {
+                id
+                round
+                label: label.clone()
+                question: true
+                message
+                choices
+                picked
+            }
+        }
+    }
+}
+
+/// Scrubs any secret text held by the card.
+pub fn AuthCard.scrub(mut c: AuthCard) {
+    c.password.set("")
+}
+
+/// The visible credential fields in tab order. Empty when in question or anonymous mode.
+pub fn AuthCard.visible_fields(c: AuthCard) -> Vec<AuthField> {
+    let out: Vec<AuthField> = []
+    if c.question || c.anonymous { return out }
+    if (c.flags & ASK_DOMAIN) != 0u32 { out.push(.Domain) }
+    if (c.flags & ASK_USERNAME) != 0u32 { out.push(.User) }
+    if (c.flags & ASK_PASSWORD) != 0u32 { out.push(.Password) }
+    if out.len() == 0u64 { out.push(.Password) }
+    out
+}
+
+/// Whether this card currently has an active text field to focus.
+pub fn AuthCard.has_fields(c: AuthCard) -> bool { c.visible_fields().len() > 0u64 }
+
+priv fn AuthCard.initial_field(c: AuthCard) -> AuthField {
+    let fields = c.visible_fields()
+    if fields.len() == 0u64 { return .Password }
+    // Focus the first required field that is still empty so prefilled usernames jump to password.
+    for f in fields {
+        let empty = match f {
+            .Domain => c.domain.value.len == 0u64
+            .User => c.user.value.len == 0u64
+            .Password => c.password.value.len == 0u64
+        }
+        if empty { return f }
+    }
+    fields[fields.len() - 1u64]
+}
+
+/// Chooses a safe default cancel/no option for a GIO question prompt using normalised exact label
+/// matching (never substring matching); returns `NONE` for unfamiliar or translated phrases so
+/// Enter never blindly accepts an ambiguous prompt (Escape always aborts).
+pub fn safe_default_choice(choices: Vec<str>) -> u64 {
+    if choices.len() == 0u64 { return NONE }
+    for i in 0u64..choices.len() {
+        let norm = norm_choice_label(choices[i])
+        if is_safe_cancel_label(norm) { return i }
+    }
+    NONE
+}
+
+/// Normalises a choice label: strips GTK/Qt mnemonic markers (`_`, `&`), collapses ASCII whitespace,
+/// trims surrounding spaces and trailing `.`/`!`, and lowercases ASCII letters.
+priv fn norm_choice_label(label: str) -> str {
+    let raw: [u8] = label
+    let out = std.bytes.Bytes.with_capacity(raw.len)
+    let space = true
+    for b in raw {
+        if b == '_' || b == '&' { continue }
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            if !space {
+                out.push_byte(' ')
+                space = true
+            }
+            continue
+        }
+        out.push_byte(lower(b))
+        space = false
+    }
+    let len = out.len()
+    let view = out.view_of()
+    while len > 0u64 && (view[len - 1u64] == ' ' || view[len - 1u64] == '.' || view[len - 1u64] == '!') {
+        len -= 1u64
+    }
+    shown_name(out.view_range(0u64, len))
+}
+
+priv fn is_safe_cancel_label(norm: str) -> bool {
+    match norm {
+        "cancel" | "cancel login" | "cancel connection" | "no" | "abort" | "reject" | "decline"
+        | "deny" | "don't connect" | "do not connect" | "cancelar" | "cancelar inicio de sesión"
+        | "rechazar" => true
+        _ => false
+    }
+}
+
+priv fn AuthCard.focus_target(c: AuthCard) -> Focus {
+    if c.has_fields() { .Field } else { .Over }
+}
+
+// App transitions
+
+/// Scrubs and dismisses an open auth card without emitting a reply (used when the connection finishes).
+fn App.dismiss_auth(mut a: App) {
+    if !(a.mode is .Auth { .. }) { return }
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let card = move auth
+    card.scrub()
+    a.focus = .List
+}
+
+/// Opens the authentication or host-key verification card for an in-flight connection.
+fn App.open_auth(mut a: App, id: u64, round: u64, move req: AuthRequest) -> bool {
+    let .Some(c) = a.connecting else {
+        a.wants.push(.AuthReply { answer: .Abort { id, round } })
+        return false
+    }
+    if c.id != id {
+        a.wants.push(.AuthReply { answer: .Abort { id, round } })
+        return false
+    }
+    if a.mode is .Auth { .. } { a.dismiss_auth() }
+    let card = AuthCard.open(id, round, c.label.clone(), move req)
+    let focus = card.focus_target()
+    a.mode = .Auth { auth: move card }
+    a.focus = focus
+    true
+}
+
+/// Applies an edit to one of the credential fields in the open auth card.
+pub fn App.auth_write(mut a: App, which: AuthField, change: ui.FieldChange) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question || c.anonymous {
+        a.mode = .Auth { auth: move c }
+        return
+    }
+    match which {
+        .Domain => { let _ = c.domain.apply_change(change) }
+        .User => { let _ = c.user.apply_change(change) }
+        .Password => { let _ = c.password.apply_change(change) }
+    }
+    c.at = which
+    c.problem = .None
+    a.mode = .Auth { auth: move c }
+    a.focus = .Field
+}
+
+/// Cycles focus across visible credential fields (or choices in question mode).
+pub fn App.auth_tab(mut a: App, back: bool) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question {
+        c.step_choice(back)
+        a.mode = .Auth { auth: move c }
+        a.focus = .Over
+        return
+    }
+    let fields = c.visible_fields()
+    if fields.len() == 0u64 {
+        a.mode = .Auth { auth: move c }
+        a.focus = .Over
+        return
+    }
+    let ix: u64 = 0u64
+    for i in 0u64..fields.len() { if fields[i] == c.at { ix = i } }
+    let n = fields.len()
+    let next = if back { (ix + n - 1u64) % n } else { (ix + 1u64) % n }
+    c.at = fields[next]
+    a.mode = .Auth { auth: move c }
+    a.focus = .Field
+}
+
+/// Switches anonymous login mode on or off when the server supports it.
+pub fn App.auth_toggle_anon(mut a: App) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question || (c.flags & ASK_ANONYMOUS) == 0u32 {
+        a.mode = .Auth { auth: move c }
+        return
+    }
+    c.anonymous = !c.anonymous
+    c.problem = .None
+    if c.anonymous {
+        c.scrub()
+        c.remember = false
+    } else {
+        c.at = c.initial_field()
+    }
+    let focus = c.focus_target()
+    a.mode = .Auth { auth: move c }
+    a.focus = focus
+}
+
+/// Toggles saving credentials in the system keyring when supported.
+pub fn App.auth_toggle_remember(mut a: App) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question || c.anonymous || (c.flags & ASK_SAVING) == 0u32 {
+        a.mode = .Auth { auth: move c }
+        return
+    }
+    c.remember = !c.remember
+    let focus = c.focus_target()
+    a.mode = .Auth { auth: move c }
+    a.focus = focus
+}
+
+priv fn AuthCard.step_choice(mut c: AuthCard, back: bool) {
+    let n = c.choices.len()
+    if n == 0u64 { return }
+    if c.picked == NONE || c.picked >= n {
+        c.picked = if back { n - 1u64 } else { 0u64 }
+        return
+    }
+    c.picked = if back { (c.picked + n - 1u64) % n } else { (c.picked + 1u64) % n }
+}
+
+/// Moves the selected button in a question card.
+pub fn App.auth_step(mut a: App, back: bool) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question { c.step_choice(back) }
+    let focus = c.focus_target()
+    a.mode = .Auth { auth: move c }
+    a.focus = focus
+}
+
+/// Selects and submits choice `ix` in a question card.
+pub fn App.auth_pick(mut a: App, ix: u64) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if !c.question || ix >= c.choices.len() {
+        a.mode = .Auth { auth: move c }
+        return
+    }
+    let id = c.id
+    let round = c.round
+    c.scrub()
+    a.mode = .Browse
+    a.focus = .List
+    a.wants.push(.AuthReply { answer: .Question { id, round, choice: ix.to_i32() } })
+}
+
+/// Handles keys directed at the auth overlay (question mode or anonymous mode without text fields).
+fn App.auth_key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => a.auth_cancel()
+        .Enter => a.auth_accept()
+        .Left | .Up => a.auth_step(true)
+        .Right | .Down => a.auth_step(false)
+        .Tab => a.auth_tab(mods.shift)
+        .Space => {
+            if a.mode is .Auth { auth } && !auth.question && auth.anonymous { a.auth_toggle_anon() }
+        }
+        _ => ()
+    }
+}
+
+/// Submits the current auth card if valid, scrubs the password field, and returns to browsing
+/// while the connection continues in the background.
+pub fn App.auth_accept(mut a: App) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    if c.question {
+        if c.choices.len() == 0u64 {
+            let id = c.id
+            let round = c.round
+            c.scrub()
+            a.mode = .Browse
+            a.focus = .List
+            a.wants.push(.AuthReply { answer: .Abort { id, round } })
+            a.cancel_connect()
+            return
+        }
+        if c.picked == NONE || c.picked >= c.choices.len() {
+            // Ambiguous/unselected choice: require explicit arrow/tab/click selection (Esc aborts).
+            a.mode = .Auth { auth: move c }
+            a.focus = .Over
+            return
+        }
+        let id = c.id
+        let round = c.round
+        let picked = c.picked.to_i32()
+        c.scrub()
+        a.mode = .Browse
+        a.focus = .List
+        a.wants.push(.AuthReply { answer: .Question { id, round, choice: picked } })
+        return
+    }
+    if !c.anonymous {
+        if c.user.value.len > AUTH_FIELD_LIMIT || c.domain.value.len > AUTH_FIELD_LIMIT || c.password.value.len > AUTH_FIELD_LIMIT {
+            c.problem = .Some(a.t.auth.too_long.clone())
+            let focus = c.focus_target()
+            a.mode = .Auth { auth: move c }
+            a.focus = focus
+            return
+        }
+    }
+    let id = c.id
+    let round = c.round
+    let anonymous = c.anonymous && (c.flags & ASK_ANONYMOUS) != 0u32
+    let user = if anonymous { "" } else { c.user.value.clone() }
+    let domain = if anonymous { "" } else { c.domain.value.clone() }
+    let password = if anonymous { "" } else { c.password.value.clone() }
+    let save = if !anonymous && c.remember && (c.flags & ASK_SAVING) != 0u32 { SAVE_PERMANENT } else { SAVE_NEVER }
+    c.scrub()
+    a.mode = .Browse
+    a.focus = .List
+    a.wants.push(.AuthReply { answer: .Password { id, round, user: move user, domain: move domain, password: move password, anonymous, save } })
+}
+
+/// Cancels the auth card, scrubs any entered password, aborts the pending GIO prompt, and cancels
+/// the active connection.
+pub fn App.auth_cancel(mut a: App) {
+    let .Auth { auth } = std.mem.replace(mut a.mode, .Browse) else { return }
+    let c = move auth
+    let id = c.id
+    let round = c.round
+    c.scrub()
+    a.mode = .Browse
+    a.focus = .List
+    a.wants.push(.AuthReply { answer: .Abort { id, round } })
+    if a.connecting is .Some(p) && p.id == id { a.cancel_connect() }
+}
+
+// Text wrapping & layout
+
+/// Wraps `text` into display lines of at most `cols` graphemes while preserving explicit newlines
+/// (so SSH/SFTP host-key fingerprints keep their structure) and sanitising control bytes.
+pub fn wrap_auth_lines(text: str, cols: u64) -> Vec<str> {
+    let limit = std.num.max(cols, 12u64)
+    let raw: [u8] = text
+    let clean = std.bytes.Bytes.with_capacity(raw.len)
+    for b in raw {
+        if b == '\r' { continue }
+        else if b == '\n' { clean.push_byte('\n') }
+        else if b == '\t' { clean.push_byte(' ') }
+        else if b < 32u8 || b == 127u8 { clean.push_byte('?') }
+        else { clean.push_byte(b) }
+    }
+    let s = shown_name(clean.view_of())
+    let sb: [u8] = s
+    let out: Vec<str> = []
+    let from: u64 = 0u64
+    while from < sb.len {
+        let nl = std.bytes.find_byte(sb, from, sb.len, '\n')
+        wrap_one_line(s[from..nl].clone(), limit, mut out)
+        from = if nl < sb.len { nl + 1u64 } else { sb.len }
+    }
+    out
+}
+
+priv fn wrap_one_line(line: str, limit: u64, mut out: Vec<str>) {
+    if line.len == 0u64 {
+        out.push("")
+        return
+    }
+    let lb: [u8] = line
+    let start: u64 = 0u64
+    while start < lb.len {
+        let i = start
+        let count: u64 = 0u64
+        let last_space: u64 = NONE
+        while i < lb.len && count < limit {
+            if lb[i] == ' ' { last_space = i }
+            i = std.text.next_grapheme(line, i)
+            count += 1u64
+        }
+        if i >= lb.len {
+            out.push(line[start..lb.len].clone())
+            return
+        }
+        if last_space != NONE && last_space > start {
+            out.push(line[start..last_space].clone())
+            start = last_space + 1u64
+        } else {
+            out.push(line[start..i].clone())
+            start = i
+        }
+    }
+}
+
+priv const AUTH_MAX_W: f32 = 500.0
+priv const AUTH_FIELD_STEP: f32 = 64.0
+priv const AUTH_LINE_H: f32 = 19.0
+priv const AUTH_CHOICE_H: f32 = 32.0
+priv const AUTH_CHOICE_GAP: f32 = 8.0
+
+@derive(Copy, Eq, Show)
+pub enum AuthSpot { Outside, Blank, Anon, Remember, Cancel, Accept, Choice { ix: u64 } }
+
+pub fn auth_w(win_w: f32) -> f32 { std.num.min(AUTH_MAX_W, std.num.max(win_w - 24.0, 320.0)) }
+
+/// The active text field inside the auth card.
+pub fn auth_field_id(at: AuthField) -> ui.Id {
+    let key = match at { .Domain => "domain", .User => "user", .Password => "password" }
+    ui.Id.root().child("root").child("auth").child("fields").child(key)
+}
+
+priv struct AuthGeom {
+    w: f32
+    h: f32
+    inner: f32
+    msg_y: f32
+    msg_box_h: f32
+    fields_y: f32
+    chips_y: f32
+    hint_y: f32
+    choices_y: f32
+    two_cols: bool
+    lines: Vec<str>
+}
+
+priv fn auth_side_by_side(choices: Vec<str>, inner: f32) -> bool {
+    if choices.len() != 2u64 { return false }
+    let half = ((inner - 12.0) / 2.0).floor()
+    let w0 = letters(choices[0u64]).to_f32() * ADVANCE + 24.0
+    let w1 = letters(choices[1u64]).to_f32() * ADVANCE + 24.0
+    w0 <= half && w1 <= half
+}
+
+priv fn auth_choice_rows(count: u64, two_cols: bool) -> u64 {
+    if count == 0u64 { 1u64 } else if two_cols { (count + 1u64) / 2u64 } else { count }
+}
+
+priv fn auth_choices_h(count: u64, two_cols: bool) -> f32 {
+    let rows = auth_choice_rows(count, two_cols)
+    rows.to_f32() * AUTH_CHOICE_H + (rows - 1u64).to_f32() * AUTH_CHOICE_GAP
+}
+
+pub fn auth_card_size(c: AuthCard, win_w: f32, win_h: f32) -> (f32, f32) {
+    let g = auth_geom(c, win_w, win_h)
+    (g.w, g.h)
+}
+
+priv fn auth_geom(c: AuthCard, win_w: f32, win_h: f32) -> AuthGeom {
+    let w = auth_w(win_w)
+    let inner = w - 48.0
+    if c.question {
+        let cols = std.num.max(((inner - 24.0) / ADVANCE_SMALL).to_u64(), 20u64)
+        let lines = wrap_auth_lines(c.message, cols)
+        let msg_y: f32 = 54.0
+        let max_card_h = std.num.max(win_h - 24.0, 220.0)
+        let stacked_h = auth_choices_h(c.choices.len(), false)
+        // Use a 2-column grid when two choices fit cleanly side-by-side or when stacked buttons
+        // would starve the scrollable message box inside a compact window.
+        let two_cols = auth_side_by_side(c.choices, inner)
+            || (c.choices.len() > 2u64 && msg_y + 64.0 + 14.0 + stacked_h + 22.0 > max_card_h)
+        let choices_h = auth_choices_h(c.choices.len(), two_cols)
+        let overhead = msg_y + 14.0 + choices_h + 22.0
+        let max_box = std.num.max(max_card_h - overhead, 48.0)
+        let raw_h = std.num.max(lines.len().to_f32() * AUTH_LINE_H + 16.0, 48.0)
+        let msg_box_h = std.num.min(raw_h, max_box)
+        let choices_y = msg_y + msg_box_h + 14.0
+        let h = choices_y + choices_h + 22.0
+        return AuthGeom {
+            w, h, inner, msg_y, msg_box_h, fields_y: 0.0, chips_y: 0.0, hint_y: 0.0, choices_y, two_cols, lines: move lines
+        }
+    }
+    let cols = std.num.max((inner / ADVANCE_SMALL).to_u64(), 24u64)
+    let lines = wrap_auth_lines(c.message, cols)
+    if lines.len() > 3u64 { lines = lines.slice(0u64, 3u64) }
+    let y_cur: f32 = 50.0
+    let msg_y = y_cur
+    if lines.len() > 0u64 { y_cur += lines.len().to_f32() * AUTH_LINE_H + 8.0 }
+    let fields_y = y_cur
+    let nf = c.visible_fields().len()
+    if nf > 0u64 { y_cur += nf.to_f32() * AUTH_FIELD_STEP }
+    let chips_y = y_cur
+    let has_chips = (c.flags & ASK_ANONYMOUS) != 0u32 || (!c.anonymous && (c.flags & ASK_SAVING) != 0u32)
+    if has_chips { y_cur += CHIP + 10.0 }
+    let hint_y = y_cur
+    if c.problem is .Some(_) { y_cur += 24.0 }
+    let h = y_cur + 56.0
+    AuthGeom {
+        w, h, inner, msg_y, msg_box_h: 0.0, fields_y, chips_y, hint_y, choices_y: h - 52.0, two_cols: false, lines: move lines
+    }
+}
+
+/// Hit-tests `x`, `y` relative to the auth card's top-left corner.
+pub fn auth_spot(c: AuthCard, t: Texts, win_w: f32, win_h: f32, x: f32, y: f32) -> AuthSpot {
+    let g = auth_geom(c, win_w, win_h)
+    if x < 0.0 || y < 0.0 || x >= g.w || y >= g.h { return .Outside }
+    if c.question {
+        if c.choices.len() == 0u64 {
+            if y >= g.choices_y && y < g.choices_y + AUTH_CHOICE_H && x >= g.w - 128.0 && x < g.w - 24.0 { return .Cancel }
+            return .Blank
+        }
+        if g.two_cols {
+            let half = ((g.inner - 12.0) / 2.0).floor()
+            for i in 0u64..c.choices.len() {
+                let row = i / 2u64
+                let right = (i % 2u64) == 1u64
+                let cy = g.choices_y + row.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+                let cx = if right { 24.0 + half + 12.0 } else { 24.0 }
+                let cw = if right { g.inner - half - 12.0 } else { half }
+                if y >= cy && y < cy + AUTH_CHOICE_H && x >= cx && x < cx + cw {
+                    return .Choice { ix: i }
+                }
+            }
+            return .Blank
+        }
+        for i in 0u64..c.choices.len() {
+            let cy = g.choices_y + i.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+            if y >= cy && y < cy + AUTH_CHOICE_H && x >= 24.0 && x < 24.0 + g.inner {
+                return .Choice { ix: i }
+            }
+        }
+        return .Blank
+    }
+    let has_anon = (c.flags & ASK_ANONYMOUS) != 0u32
+    let has_save = !c.anonymous && (c.flags & ASK_SAVING) != 0u32
+    if (has_anon || has_save) && y >= g.chips_y && y < g.chips_y + CHIP {
+        let cx: f32 = 24.0
+        if has_anon {
+            let aw = chip_w(t.auth.anonymous)
+            if x >= cx && x < cx + aw { return .Anon }
+            cx += aw + 8.0
+        }
+        if has_save {
+            let sw = chip_w(t.auth.remember)
+            if x >= cx && x < cx + sw { return .Remember }
+        }
+    }
+    if y >= g.h - 52.0 && y < g.h - 20.0 {
+        if x >= g.w - 152.0 && x < g.w - 24.0 { return .Accept }
+        if x >= g.w - 264.0 && x < g.w - 160.0 { return .Cancel }
+    }
+    .Blank
+}
+
+priv fn auth_field_label(f: AuthField, t: Texts) -> str {
+    match f {
+        .Domain => t.auth.domain.clone()
+        .User => t.auth.user.clone()
+        .Password => t.auth.password.clone()
+    }
+}
+
+priv fn auth_card(a: App, look: Look, c: AuthCard, mut v: ui.View<Msg>) {
+    let g = auth_geom(c, a.size.w, a.size.h)
+    let x = ((a.size.w - g.w) / 2.0).round()
+    let y = ((a.size.h - g.h) / 2.0).round()
+    let fields = c.visible_fields()
+
+    v.stack("auth", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        // The prompt arrives on its own, so the loop asks for the focus with this key, and the overlay
+        // keeps the one bound on the window from being reached.
+        v.key(.Hotkey { id: START }, ui.Mods {}, .Start)
+        card(a, look, ui.Rect.new(x, y, g.w, g.h), mut v)
+        let title = if c.question { fill(a.t.auth.verify, [fit(c.label, 30u64)]) } else { fill(a.t.auth.title, [fit(c.label, 30u64)]) }
+        say(mut v, title, x + 24.0, y + 18.0, g.inner, 28.0, look.text, font_bold(18.0))
+
+        if c.question {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 24.0, y + g.msg_y, g.inner, g.msg_box_h), fill: look.paper, border_w: 1.0, border_color: look.line, radius: 3.0 })
+            if c.choices.len() == 0u64 {
+                choice(look, a.t.cancel, x + g.w - 128.0, y + g.choices_y, 104.0, true, mut v)
+            } else if g.two_cols {
+                let half = ((g.inner - 12.0) / 2.0).floor()
+                let max_ch = std.num.max(((half - 16.0) / ADVANCE).to_u64(), 10u64)
+                for i in 0u64..c.choices.len() {
+                    let row = i / 2u64
+                    let right = (i % 2u64) == 1u64
+                    let cy = y + g.choices_y + row.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+                    let cx = if right { x + 24.0 + half + 12.0 } else { x + 24.0 }
+                    let cw = if right { g.inner - half - 12.0 } else { half }
+                    choice(look, fit(c.choices[i], max_ch), cx, cy, cw, c.picked == i, mut v)
+                }
+            } else {
+                let max_ch = std.num.max(((g.inner - 20.0) / ADVANCE).to_u64(), 16u64)
+                for i in 0u64..c.choices.len() {
+                    let cy = y + g.choices_y + i.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+                    choice(look, fit(c.choices[i], max_ch), x + 24.0, cy, g.inner, c.picked == i, mut v)
+                }
+            }
+            // Scrollable fingerprint/message text sits last so it renders above the card background.
+            let tall = std.num.max(g.lines.len().to_f32() * AUTH_LINE_H + 16.0, g.msg_box_h - 2.0)
+            v.col("message", ui.Box { pad: ui.Insets { left: x + 25.0, top: y + g.msg_y + 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.scroll("body", ui.Box { w: .Fixed { pt: g.inner - 2.0 }, h: .Fixed { pt: g.msg_box_h - 2.0 } }) { mut v =>
+                    v.stack("lines", fixed(g.inner - 2.0, tall, ui.StyleId.none())) { mut v =>
+                        for i in 0u64..g.lines.len() {
+                            say(mut v, g.lines[i], 10.0, 8.0 + i.to_f32() * AUTH_LINE_H, g.inner - 22.0, AUTH_LINE_H, look.text, font(SMALL))
+                        }
+                    }
+                }
+            }
+        } else {
+            for i in 0u64..g.lines.len() {
+                say(mut v, g.lines[i], x + 24.0, y + g.msg_y + i.to_f32() * AUTH_LINE_H, g.inner, AUTH_LINE_H, look.soft, font(SMALL))
+            }
+            for i in 0u64..fields.len() {
+                let ly = y + g.fields_y + i.to_f32() * AUTH_FIELD_STEP
+                say(mut v, auth_field_label(fields[i], a.t), x + 24.0, ly, g.inner, 18.0, look.soft, font(SMALL))
+            }
+            let has_anon = (c.flags & ASK_ANONYMOUS) != 0u32
+            let has_save = !c.anonymous && (c.flags & ASK_SAVING) != 0u32
+            let cx = x + 24.0
+            if has_anon {
+                chip(look, a.t.auth.anonymous, cx, y + g.chips_y, c.anonymous, mut v)
+                cx += chip_w(a.t.auth.anonymous) + 8.0
+            }
+            if has_save {
+                chip(look, a.t.auth.remember, cx, y + g.chips_y, c.remember, mut v)
+            }
+            if c.problem is .Some(why) {
+                say(mut v, why, x + 24.0, y + g.hint_y, g.inner, 20.0, look.bright, font(SMALL))
+            }
+            choice(look, a.t.cancel, x + g.w - 264.0, y + g.h - 52.0, 104.0, false, mut v)
+            choice(look, a.t.auth.connect, x + g.w - 152.0, y + g.h - 52.0, 128.0, true, mut v)
+
+            if fields.len() > 0u64 {
+                v.col("fields", ui.Box { gap: 30.0, pad: ui.Insets { left: x + 24.0, top: y + g.fields_y + 20.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    for f in fields {
+                        let active = c.at == f
+                        let border = if active { look.blood } else { look.line }
+                        match f {
+                            .Domain => {
+                                v.text_field("domain", a.t.auth.domain, c.domain, field_look(look, .Fixed { pt: g.inner }, border, c.domain.value.len == 0u64, mut v), { move ch => .AuthWrite { which: .Domain, change: move ch } })
+                                v.on_key(.Escape, ui.Mods {}, .Cancel)
+                                v.on_key(.Enter, ui.Mods {}, .Accept)
+                                v.on_key(.Tab, ui.Mods {}, .AuthTab { back: false })
+                                v.on_key(.Tab, ui.Mods { shift: true }, .AuthTab { back: true })
+                            }
+                            .User => {
+                                v.text_field("user", a.t.auth.user, c.user, field_look(look, .Fixed { pt: g.inner }, border, c.user.value.len == 0u64, mut v), { move ch => .AuthWrite { which: .User, change: move ch } })
+                                v.on_key(.Escape, ui.Mods {}, .Cancel)
+                                v.on_key(.Enter, ui.Mods {}, .Accept)
+                                v.on_key(.Tab, ui.Mods {}, .AuthTab { back: false })
+                                v.on_key(.Tab, ui.Mods { shift: true }, .AuthTab { back: true })
+                            }
+                            .Password => {
+                                v.text_field("password", a.t.auth.password, c.password, field_look(look, .Fixed { pt: g.inner }, border, c.password.value.len == 0u64, mut v), { move ch => .AuthWrite { which: .Password, change: move ch } })
+                                v.on_key(.Escape, ui.Mods {}, .Cancel)
+                                v.on_key(.Enter, ui.Mods {}, .Accept)
+                                v.on_key(.Tab, ui.Mods {}, .AuthTab { back: false })
+                                v.on_key(.Tab, ui.Mods { shift: true }, .AuthTab { back: true })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Down { .. } => match auth_spot(c, a.t, a.size.w, a.size.h, e.x - x, e.y - y) {
+            .Outside | .Cancel => .Send(.Cancel)
+            .Anon => .Send(.AuthAnon)
+            .Remember => .Send(.AuthRemember)
+            .Accept => .Send(.Accept)
+            .Choice { ix } => .Send(.AuthChoice { ix })
+            .Blank => if c.has_fields() { .Send(.KeepWriting) } else { .Take }
+        }
+        .Move => .Take
+        .Key { key, .. } => if c.has_fields() { .Take } else { .Send(.Key { key, mods: e.mods }) }
+        _ => .Pass
+    } }
+}

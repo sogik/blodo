@@ -86,9 +86,7 @@ fn Feeler.feel(mut f: Feeler, here: [u8], way: [u8], nets: Vec<std.bytes.Bytes>)
         f.done.push_bytes(f.left.view_range(from, end))
         for i in 0u64..nets.len() {
             if std.bytes.eq(nets[i].view_of(), f.done.view_of()) {
-                let more = false
-                for k in end..f.left.len() { if f.left.byte(k) != '/' { more = true } }
-                return .Some(Reach { net: i, top: !more })
+                return .Some(refine_far(f.done.view_of(), f.left.view_range(end, f.left.len()), i, nets))
             }
         }
         f.done.push_byte(0u8)
@@ -106,6 +104,72 @@ fn Feeler.feel(mut f: Feeler, here: [u8], way: [u8], nets: Vec<std.bytes.Bytes>)
         at = 0u64
     }
     .None
+}
+
+/// When `base` (such as a GVfs FUSE root) contains individual shares in `nets`, picks the matching
+/// share lexically without touching the remote filesystem, so separate shares do not serialise behind
+/// one another. Falls back to `base` (`base_ix`) for unknown children or `..` traversals.
+priv fn refine_far(base: [u8], rest: [u8], base_ix: u64, nets: Vec<std.bytes.Bytes>) -> Reach {
+    let has_child = false
+    for j in 0u64..nets.len() {
+        let nb = nets[j].view_of()
+        if nb.len > base.len + 1u64 && is_under(nb, base) {
+            has_child = true
+            break
+        }
+    }
+    // Skip leading slashes and `.` segments lexically.
+    let at: u64 = 0u64
+    let seg_from: u64 = 0u64
+    let seg_end: u64 = 0u64
+    let found = false
+    while at < rest.len {
+        while at < rest.len && rest[at] == '/' { at += 1u64 }
+        if at >= rest.len { break }
+        let end = std.bytes.find_byte(rest, at, rest.len, '/')
+        if end - at == 1u64 && rest[at] == '.' {
+            at = end
+            continue
+        }
+        seg_from = at
+        seg_end = end
+        found = true
+        break
+    }
+    if !found { return Reach { net: base_ix, top: true } }
+    if !has_child { return Reach { net: base_ix, top: false } }
+    let comp = rest[seg_from..seg_end]
+    if std.bytes.eq(comp, b"..") { return Reach { net: base_ix, top: false } }
+    let full = std.bytes.Bytes.with_capacity(base.len + 1u64 + comp.len)
+    full.push_bytes(base)
+    full.push_byte('/')
+    full.push_bytes(comp)
+    let matched = NONE
+    for j in 0u64..nets.len() {
+        if std.bytes.eq(nets[j].view_of(), full.view_of()) {
+            matched = j
+            break
+        }
+    }
+    if matched == NONE { return Reach { net: base_ix, top: false } }
+    // Check every remaining segment after `comp`: any `..` stays safely on the parent boundary.
+    let tail = seg_end
+    let more = false
+    while tail < rest.len {
+        while tail < rest.len && rest[tail] == '/' { tail += 1u64 }
+        if tail >= rest.len { break }
+        let end = std.bytes.find_byte(rest, tail, rest.len, '/')
+        if end - tail == 1u64 && rest[tail] == '.' {
+            tail = end
+            continue
+        }
+        if end - tail == 2u64 && rest[tail] == '.' && rest[tail + 1u64] == '.' {
+            return Reach { net: base_ix, top: false }
+        }
+        more = true
+        tail = end
+    }
+    Reach { net: matched, top: !more }
 }
 
 /// Which of `nets` an absolute path leads to.
@@ -152,7 +216,10 @@ fn Line.write_to(l: Line, net: [u8], move ask: Ask) {
         // Nobody waits for the older ones any more.
         p.todo.retain({ t => turn_of(t.ask) == 0u64 || !l.turn.past(turn_of(t.ask)) })
         let twice = false
-        for t in p.todo { if letter.ask is .Weigh { .. } && t.ask is .Weigh { .. } && std.bytes.eq(t.net.view_of(), letter.net.view_of()) { twice = true } }
+        for t in p.todo {
+            let same_net = std.bytes.eq(t.net.view_of(), letter.net.view_of())
+            if same_net && (letter.ask is .Weigh { .. } && t.ask is .Weigh { .. } || letter.ask is .ScanGvfs { .. } && t.ask is .ScanGvfs { .. }) { twice = true }
+        }
         if !twice { p.todo.push(letter.clone()) }
     })
     let _ = l.bell.send(true)

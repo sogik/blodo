@@ -1,0 +1,983 @@
+/// Connecting to network servers through the system (GVfs / `gio`). Blodo never talks SMB, SFTP or
+/// NFS on its own: `gio` mounts the server and GVfs exposes it as an ordinary folder under its FUSE
+/// root, which `far.blood` then keeps apart from local disks.
+namespace explorer
+
+/// Schemes that GVfs may know how to mount. `ssh://` is normalised to `sftp://`.
+priv const REMOTE_SCHEMES: [str; 8] = ["smb", "sftp", "nfs", "dav", "davs", "ftp", "ftps", "afp"]
+
+/// How long `gio` may take to inspect a location or to mount / unmount a server.
+priv const GIO_INFO_PATIENCE: u64 = 5_000_000_000u64
+priv const GIO_MOUNT_PATIENCE: u64 = 20_000_000_000u64
+priv const GIO_MOST: u64 = 65_536u64
+
+/// Why a remote address written by the user cannot be used.
+@derive(Copy, Eq, Show)
+pub enum RemoteProblem {
+    Unsupported
+    BadHost
+    HasPassword
+    BadChars
+}
+
+/// What the user typed in the path bar or passed on the command line.
+pub enum PathInput {
+    Local { path: std.path.OsPath }
+    Remote { uri: str }
+    BadUri { why: RemoteProblem }
+}
+
+/// Why a connection or disconnection failed.
+@derive(Copy, Eq, Show)
+pub enum RemoteError {
+    MissingProgram
+    AuthRequired
+    AuthFailed
+    Unsupported
+    NoFuse
+    Busy
+    Unreachable
+    TimedOut
+    Cancelled
+    Failed
+}
+
+// Native `app/gio_linux.c` protocol constants.
+priv const GIO_ST_RUNNING: i32 = 0
+priv const GIO_ST_ASK_PASSWORD: i32 = 1
+priv const GIO_ST_ASK_QUESTION: i32 = 2
+priv const GIO_ST_DONE: i32 = 3
+
+priv const GIO_RES_OK: i32 = 0
+priv const GIO_RES_ALREADY: i32 = 1
+priv const GIO_RES_CANCELLED: i32 = 2
+priv const GIO_RES_AUTH_REQUIRED: i32 = 3
+priv const GIO_RES_UNSUPPORTED: i32 = 4
+priv const GIO_RES_NO_FUSE: i32 = 5
+priv const GIO_RES_TIMED_OUT: i32 = 6
+priv const GIO_RES_UNREACHABLE: i32 = 7
+priv const GIO_RES_FAILED: i32 = 8
+
+priv const GIO_TXT_MESSAGE: i32 = 0
+priv const GIO_TXT_DEFAULT_USER: i32 = 1
+priv const GIO_TXT_DEFAULT_DOMAIN: i32 = 2
+priv const GIO_TXT_LOCAL_PATH: i32 = 3
+priv const GIO_TXT_ERROR_MESSAGE: i32 = 4
+priv const GIO_TXT_CHOICE_BASE: i32 = 100
+
+/// One server mounted under GVfs's FUSE root.
+pub struct GvfsShare {
+    root: std.path.OsPath
+    path: std.path.OsPath
+    name: str
+}
+
+/// A connection request for the dedicated connector thread.
+pub struct ConnectAsk {
+    id: u64
+    uri: str
+}
+
+/// Classifies `text` as a local path, a validated remote URI, or a rejected URI.
+pub fn parse_path_input(text: str, home: std.path.OsPath, here: std.path.OsPath) -> PathInput {
+    let raw: [u8] = text
+    let from: u64 = 0u64
+    let to = raw.len
+    while from < to && raw[from] == ' ' { from += 1u64 }
+    while to > from && raw[to - 1u64] == ' ' { to -= 1u64 }
+    let b = raw[from..to]
+    if b.len == 0u64 { return .Local { path: path_from(text, home, here) } }
+    // `file:///` is an ordinary local path.
+    if b.len >= 8u64 && ascii_eq_fold(b[0u64..8u64], b"file:///") {
+        let local = std.path.OsPath.from_bytes(from_percent(b[7u64..b.len]).view_of())
+        return .Local { path: local.normalize() }
+    }
+    let sep = find_scheme_sep(b)
+    if sep == NONE { return .Local { path: path_from(text, home, here) } }
+    parse_remote_uri(b, sep)
+}
+
+/// Position of `://` if `b` starts with a RFC 3986 scheme, or `NONE`.
+priv fn find_scheme_sep(b: [u8]) -> u64 {
+    if b.len < 4u64 || !is_ascii_alpha(b[0u64]) { return NONE }
+    let i: u64 = 1u64
+    while i < b.len {
+        let c = b[i]
+        if c == ':' {
+            if i + 2u64 < b.len && b[i + 1u64] == '/' && b[i + 2u64] == '/' { return i }
+            return NONE
+        }
+        if !(is_ascii_alpha(c) || is_ascii_digit(c) || c == '+' || c == '-' || c == '.') { return NONE }
+        i += 1u64
+    }
+    NONE
+}
+
+priv fn is_ascii_alpha(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+priv fn is_ascii_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn is_ascii_hex(c: u8) -> bool { is_ascii_digit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+
+priv fn hex_val(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'a' && c <= 'f' { c - 'a' + 10u8 }
+    else { c - 'A' + 10u8 }
+}
+
+priv fn ascii_eq_fold(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0u64..a.len { if lower(a[i]) != lower(b[i]) { return false } }
+    true
+}
+
+priv fn lower_ascii(b: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(b.len)
+    for c in b { out.push_byte(lower(c)) }
+    shown_name(out.view_of())
+}
+
+/// Rejects raw control characters, raw whitespace, and percent-encoded control bytes.
+priv fn has_bad_uri_bytes(b: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < b.len {
+        let c = b[i]
+        if c <= 32u8 || c == 127u8 || c == '#' { return true }
+        if c == '%' {
+            if i + 2u64 >= b.len || !is_ascii_hex(b[i + 1u64]) || !is_ascii_hex(b[i + 2u64]) { return true }
+            let dec = (hex_val(b[i + 1u64]) << 4u8) | hex_val(b[i + 2u64])
+            if dec < 32u8 || dec == 127u8 { return true }
+            i += 3u64
+            continue
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn parse_remote_uri(b: [u8], sep: u64) -> PathInput {
+    // Reject embedded credentials before anything else so no password can slip into a path or log.
+    let rest = b[sep + 3u64..b.len]
+    let auth_end = std.bytes.find_byte(rest, 0u64, rest.len, '/')
+    let query_all = std.bytes.find_byte(rest, 0u64, rest.len, '?')
+    if query_all < auth_end { auth_end = query_all }
+    let authority = rest[0u64..auth_end]
+    let at = std.bytes.find_byte(authority, 0u64, authority.len, '@')
+    if at < authority.len {
+        let userinfo = authority[0u64..at]
+        if std.bytes.find_byte(userinfo, 0u64, userinfo.len, ':') < userinfo.len { return .BadUri { why: .HasPassword } }
+    }
+    if has_bad_uri_bytes(b) { return .BadUri { why: .BadChars } }
+
+    let scheme = lower_ascii(b[0u64..sep])
+    if scheme == "ssh" { scheme = "sftp" }
+    let known = false
+    for s in REMOTE_SCHEMES { if s == scheme { known = true } }
+    if !known { return .BadUri { why: .Unsupported } }
+
+    if query_all < rest.len { return .BadUri { why: .BadChars } }
+    if authority.len == 0u64 { return .BadUri { why: .BadHost } }
+
+    let hostport = authority
+    if at < authority.len {
+        if at == 0u64 { return .BadUri { why: .BadHost } }
+        hostport = authority[at + 1u64..authority.len]
+    }
+    if !valid_hostport(hostport) { return .BadUri { why: .BadHost } }
+
+    let out = std.bytes.Bytes.with_capacity(scheme.len + 3u64 + rest.len)
+    out.push_str(scheme)
+    out.push_str("://")
+    out.push_bytes(rest)
+    .Remote { uri: shown_name(out.view_of()) }
+}
+
+priv fn valid_hostport(hp: [u8]) -> bool {
+    if hp.len == 0u64 { return false }
+    if hp[0u64] == '[' {
+        let close = std.bytes.find_byte(hp, 1u64, hp.len, ']')
+        if close >= hp.len || close == 1u64 { return false }
+        let addr = hp[1u64..close]
+        let has_colon = false
+        for c in addr {
+            if c == ':' { has_colon = true }
+            else if !(is_ascii_hex(c) || c == '.') { return false }
+        }
+        if !has_colon { return false }
+        let tail = hp[close + 1u64..hp.len]
+        if tail.len == 0u64 { return true }
+        return tail[0u64] == ':' && valid_port(tail[1u64..tail.len])
+    }
+    let colon = std.bytes.find_byte(hp, 0u64, hp.len, ':')
+    let host = hp[0u64..colon]
+    if host.len == 0u64 || std.bytes.eq(host, b".") || std.bytes.eq(host, b"..") { return false }
+    for c in host {
+        if c == '@' || c == '[' || c == ']' || c == '\\' || c == '/' || c == ':' { return false }
+    }
+    if colon == hp.len { return true }
+    valid_port(hp[colon + 1u64..hp.len])
+}
+
+priv fn valid_port(p: [u8]) -> bool {
+    if p.len == 0u64 || p.len > 5u64 { return false }
+    let n: u64 = 0u64
+    for c in p {
+        if !is_ascii_digit(c) { return false }
+        n = n * 10u64 + (c - '0').to_u64()
+    }
+    n >= 1u64 && n <= 65_535u64
+}
+
+/// Short, credential-free name for notices (e.g. `nas.local/media` or `alice@192.168.1.10`).
+pub fn safe_uri_label(uri: str) -> str {
+    let b: [u8] = uri
+    let sep = find_scheme_sep(b)
+    if sep == NONE { return line_of(b) }
+    let rest = b[sep + 3u64..b.len]
+    let slash = std.bytes.find_byte(rest, 0u64, rest.len, '/')
+    let auth = rest[0u64..slash]
+    let at = std.bytes.find_byte(auth, 0u64, auth.len, '@')
+    let show = std.bytes.Bytes.new()
+    if at < auth.len {
+        let user = auth[0u64..at]
+        // Strip anything after a colon defensively, even though validated URIs never carry one.
+        let colon = std.bytes.find_byte(user, 0u64, user.len, ':')
+        show.push_bytes(user[0u64..colon])
+        show.push_byte('@')
+        show.push_bytes(auth[at + 1u64..auth.len])
+    } else {
+        show.push_bytes(auth)
+    }
+    if slash < rest.len && slash + 1u64 < rest.len {
+        let path = from_percent(rest[slash..rest.len])
+        // Drop a trailing slash so `nas/media/` reads as `nas/media`.
+        let end = path.len()
+        while end > 1u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+        if end > 1u64 { show.push_bytes(path.view_range(0u64, end)) }
+    }
+    line_of(show.view_of())
+}
+
+// GVfs roots and labels
+
+/// Where GVfs exposes mounted remote folders, from `/proc/self/mountinfo`.
+pub fn gvfs_roots(table: [u8]) -> Vec<std.path.OsPath> {
+    let out: Vec<std.path.OsPath> = []
+    let from: u64 = 0u64
+    while from < table.len {
+        let end = std.bytes.find_byte(table, from, table.len, '\n')
+        if read_mount(table[from..end]) is .Some(m) && m.kind == "fuse.gvfsd-fuse" && m.path.len() > 1u64 {
+            let seen = false
+            for r in out { if r == m.path { seen = true } }
+            if !seen { out.push(m.path.clone()) }
+        }
+        from = end + 1u64
+    }
+    out
+}
+
+/// Whether `path` is strictly under one of `roots` with no `..` traversal components.
+pub fn under_gvfs_root(path: [u8], roots: Vec<std.path.OsPath>) -> Option<std.path.OsPath> {
+    if path.len == 0u64 || path[0u64] != '/' { return .None }
+    if has_dotdot(path) { return .None }
+    let end = path.len
+    while end > 1u64 && path[end - 1u64] == '/' { end -= 1u64 }
+    let clean = path[0u64..end]
+    for r in roots {
+        let rb = r.view_of()
+        if clean.len > rb.len + 1u64 && is_under(clean, rb) {
+            let tail = clean[rb.len + 1u64..clean.len]
+            let has_real = false
+            let i: u64 = 0u64
+            while i < tail.len {
+                while i < tail.len && tail[i] == '/' { i += 1u64 }
+                let seg_end = std.bytes.find_byte(tail, i, tail.len, '/')
+                if seg_end > i && !(seg_end - i == 1u64 && tail[i] == '.') { has_real = true; break }
+                i = seg_end
+            }
+            if has_real { return .Some(r.clone()) }
+        }
+    }
+    .None
+}
+
+/// Whether `path` is a direct child directory of one of `roots` (a single GVfs share mount).
+pub fn is_gvfs_share_path(path: [u8], roots: Vec<std.path.OsPath>) -> bool {
+    let .Some(root) = under_gvfs_root(path, roots) else { return false }
+    let end = path.len
+    while end > 1u64 && path[end - 1u64] == '/' { end -= 1u64 }
+    let tail = path[root.len() + 1u64..end]
+    if tail.len == 0u64 || std.bytes.eq(tail, b".") || std.bytes.eq(tail, b"..") { return false }
+    std.bytes.find_byte(tail, 0u64, tail.len, '/') == tail.len
+}
+
+priv fn has_dotdot(path: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < path.len {
+        while i < path.len && path[i] == '/' { i += 1u64 }
+        let end = std.bytes.find_byte(path, i, path.len, '/')
+        if end - i == 2u64 && path[i] == '.' && path[i + 1u64] == '.' { return true }
+        i = end
+    }
+    false
+}
+
+/// Human-readable label for a GVfs FUSE directory name such as
+/// `smb-share:server=nas.local,share=media` or `sftp:host=192.168.1.10,user=alice`.
+/// Presentation only: never used to reconstruct credentials or unmount targets.
+pub fn gvfs_label(name: [u8]) -> str {
+    let colon = std.bytes.find_byte(name, 0u64, name.len, ':')
+    if colon >= name.len || colon + 1u64 >= name.len { return line_of(name) }
+    let rest = name[colon + 1u64..name.len]
+    let host = ""
+    let share = ""
+    let user = ""
+    let prefix = ""
+    let from: u64 = 0u64
+    while from < rest.len {
+        let end = std.bytes.find_byte(rest, from, rest.len, ',')
+        let part = rest[from..end]
+        let eq = std.bytes.find_byte(part, 0u64, part.len, '=')
+        if eq < part.len {
+            let k = part[0u64..eq]
+            // Decode percent escapes once per value, after splitting on raw `,` and `=`.
+            let v = line_of(from_percent(part[eq + 1u64..part.len]).view_of())
+            if std.bytes.eq(k, b"host") || std.bytes.eq(k, b"server") { host = move v }
+            else if std.bytes.eq(k, b"share") || std.bytes.eq(k, b"volume") { share = move v }
+            else if std.bytes.eq(k, b"user") { user = move v }
+            else if std.bytes.eq(k, b"prefix") { prefix = move v }
+        }
+        from = end + 1u64
+    }
+    if share.len > 0u64 && host.len > 0u64 { return "$share ($host)" }
+    if share.len > 0u64 { return share }
+    let clean_prefix = trim_slashes(prefix)
+    if clean_prefix.len > 0u64 && host.len > 0u64 { return "$clean_prefix ($host)" }
+    if user.len > 0u64 && host.len > 0u64 { return "$user@$host" }
+    if host.len > 0u64 { return host }
+    line_of(name)
+}
+
+priv fn trim_slashes(s: str) -> str {
+    let b: [u8] = s
+    let from: u64 = 0u64
+    let to = b.len
+    while from < to && b[from] == '/' { from += 1u64 }
+    while to > from && b[to - 1u64] == '/' { to -= 1u64 }
+    if from == to { "" } else { s[from..to].clone() }
+}
+
+// Running `gio`
+
+priv struct GioResult {
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    ok: bool = false
+    missing: bool = false
+    late: bool = false
+    stopped: bool = false
+}
+
+/// Captures the desktop session environment on the main thread while forcing C.UTF-8 messages.
+pub fn gio_env_map() -> Option<std.sys.EnvMap> needs { std.sys.Env } {
+    try { .Some(std.sys.Env.snapshot().unset("LANGUAGE").set("LC_ALL", "C.UTF-8")?) } catch { _ => .None }
+}
+
+/// Prefers `/usr/bin/gio` when executable so a Homebrew/user-prefix `gio` without system GVfs
+/// modules cannot shadow it, while still falling back to `PATH` on non-FHS systems like NixOS.
+pub fn system_gio() -> str needs { Sys } {
+    let ok = try { let _ = Sys.faccessat(FROM_CWD, c_path(b"/usr/bin/gio").view_of(), 1, 0)?; true } catch { _ => false }
+    if ok { "/usr/bin/gio" } else { "gio" }
+}
+
+/// Runs `bin` with `args`, keeping the desktop session environment while forcing C.UTF-8 messages.
+/// Tracks active subprocesses via `live` so shutdown can abort and reap them cleanly.
+priv fn run_gio(bin: str, env: Option<std.sys.EnvMap>, live: std.sync.Atomic<u64>, args: [str], merge_err: bool, patience: u64, wanted: || -> bool from { wanted }) -> GioResult
+    needs { std.sys.Process }
+{
+    let argv: Vec<std.bytes.Bytes> = [bytes_of(bin)]
+    for a in args { argv.push(bytes_of(a)) }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Inherit
+        stderr: if merge_err { .MergeStdout } else { .Null }
+        own_group: true
+        reset_sigpipe: true
+    }
+    let _ = live.fetch_add(1u64, .SeqCst)
+    if !wanted() {
+        let _ = live.fetch_sub(1u64, .SeqCst)
+        return GioResult { stopped: true }
+    }
+    let child = try { std.sys.spawn_stdout_raw(std.sys.RawCommand { argv: move argv, cwd: "", env: env.clone() }, opts)? }
+        catch { e => {
+            let _ = live.fetch_sub(1u64, .SeqCst)
+            return GioResult { missing: e.kind is .NotFound }
+        } }
+    let text = std.bytes.Bytes.new()
+    let until = std.perf.now_ns() + patience
+    let more = true
+    while more && text.len() < GIO_MOST && std.perf.now_ns() < until {
+        if !wanted() {
+            (move child).abort()
+            let _ = live.fetch_sub(1u64, .SeqCst)
+            return GioResult { stopped: true }
+        }
+        more = try { child.read_within(mut text, GLANCE_EVERY)? > 0u64 } catch { e => e.kind is .TimedOut }
+    }
+    if more {
+        (move child).abort()
+        let _ = live.fetch_sub(1u64, .SeqCst)
+        return GioResult { text: move text, late: std.perf.now_ns() >= until }
+    }
+    let exit: Option<std.sys.Exit> = try { .Some((move child).close()?) } catch { std.sys.IoError { .. } => .None }
+    let _ = live.fetch_sub(1u64, .SeqCst)
+    GioResult { text: move text, ok: exit is .Some(e) && e is .Code { code: 0u8 } }
+}
+
+/// Cancels any active native GIO mount session while holding `gio_handle` so it cannot race with close.
+pub fn Line.cancel_gio_active(l: Line) needs { Sys } {
+    l.gio_handle.with({ mut h => if h != 0u64 { Sys.gio_cancel(h) } })
+}
+
+/// Signals any running `gio` child or native GIO mount to stop and waits briefly so shutdown does not orphan it.
+pub fn Line.stop_gio(l: Line) needs { Sys, std.sys.Clock } {
+    l.shutting_down.store(true, .SeqCst)
+    l.connect_id.store(std.u64.MAX, .SeqCst)
+    l.cancel_gio_active()
+    l.auth_replies.close()
+    let until = std.perf.now_ns() + 100u64 * MS
+    while l.gio_live.load(.SeqCst) > 0u64 && std.perf.now_ns() < until { std.sys.Clock.sleep(std.time.millis(1)) }
+}
+
+/// True only when the kernel confirms the path is gone (`ENOENT` or `ENOTDIR`), never on `EACCES` or `EIO`.
+priv fn path_missing(path: [u8]) -> bool needs { Sys } {
+    let stx = std.os.zero_statx()
+    let code = try {
+        let _ = Sys.statx(FROM_CWD, c_path(path).view_of(), std.os.AT_SYMLINK_NOFOLLOW, 0u32, mut stx)?
+        0
+    } catch { e => e.code }
+    code == std.os.ENOENT || code == std.os.ENOTDIR
+}
+
+/// The top-level GVfs share directory (`<root>/<share>`) containing `path`, if any.
+priv fn gvfs_share_of(path: [u8], roots: Vec<std.path.OsPath>) -> Option<(std.path.OsPath, std.path.OsPath)> {
+    let .Some(root) = under_gvfs_root(path, roots) else { return .None }
+    let from = root.len() + 1u64
+    let end = std.bytes.find_byte(path, from, path.len, '/')
+    if end <= from { return .None }
+    let name = path[from..end]
+    if std.bytes.eq(name, b".") || std.bytes.eq(name, b"..") { return .None }
+    .Some((root.clone(), root.join(name)))
+}
+
+/// Extracts `local path: /...` from `gio info` stdout, rejecting relative or control-tainted paths.
+pub fn parse_gio_local_path(output: [u8]) -> Option<std.path.OsPath> {
+    let raw = parse_gio_field(output, b"local path: ") ?? return .None
+    if raw.len == 0u64 || raw[0u64] != '/' { return .None }
+    for c in raw { if c == 0u8 || c == '\n' || c == '\r' { return .None } }
+    if has_dotdot(raw) { return .None }
+    .Some(std.path.OsPath.from_bytes(raw).normalize())
+}
+
+/// Extracts `uri: ...` from `gio info` stdout.
+pub fn parse_gio_uri(output: [u8]) -> Option<str> {
+    let raw = parse_gio_field(output, b"uri: ") ?? return .None
+    if raw.len == 0u64 { return .None }
+    for c in raw { if c == 0u8 || c == '\n' || c == '\r' { return .None } }
+    .Some(shown_name(raw))
+}
+
+priv fn parse_gio_field(output: [u8], prefix: [u8]) -> Option<[u8]> {
+    let from: u64 = 0u64
+    while from < output.len {
+        let end = std.bytes.find_byte(output, from, output.len, '\n')
+        let stop = if end > from && output[end - 1u64] == '\r' { end - 1u64 } else { end }
+        let line = output[from..stop]
+        if std.bytes.starts_with(line, prefix) { return .Some(line[prefix.len..line.len]) }
+        from = end + 1u64
+    }
+    .None
+}
+
+/// Maps `gio mount` / `gio mount -u` C-locale error text into a safe, localised error class.
+pub fn classify_gio_error(output: [u8], unmounting: bool) -> RemoteError {
+    if says_ci(output, "already mounted") { return .Failed }
+    // Under `LC_ALL=C.UTF-8`, GLib uses UTF-8 U+2019 (`’`) in "doesn’t implement mount", so avoid apostrophes.
+    if says_ci(output, "operation not supported") || says_ci(output, "implement mount") || says_ci(output, "not supported") { return .Unsupported }
+    if unmounting && (says_ci(output, "busy") || says_ci(output, "in use") || says_ci(output, "open files")) { return .Busy }
+    if says_ci(output, "password") || says_ci(output, "authentication") || says_ci(output, "passphrase")
+        || says_ci(output, "cancelled") || says_ci(output, "canceled")
+        || says_ci(output, "host key") || says_ci(output, "verify the identity")
+        || says_ci(output, "permission denied") || says_ci(output, "access denied")
+        || says_ci(output, "logon failure") || says_ci(output, "not authorized")
+    { return .AuthRequired }
+    if says_ci(output, "timed out") || says_ci(output, "timeout") { return .TimedOut }
+    if says_ci(output, "connection refused") || says_ci(output, "no route") || says_ci(output, "unreachable")
+        || says_ci(output, "name or service not known") || says_ci(output, "could not connect")
+        || says_ci(output, "does not exist") || says_ci(output, "no such") || says_ci(output, "not found")
+        || says_ci(output, "failed to mount")
+    { return .Unreachable }
+    .Failed
+}
+
+priv fn says_ci(hay: [u8], needle: str) -> bool {
+    let n: [u8] = needle
+    if n.len == 0u64 || n.len > hay.len { return false }
+    for i in 0u64..(hay.len - n.len + 1u64) {
+        let match_all = true
+        for k in 0u64..n.len {
+            if lower(hay[i + k]) != lower(n[k]) {
+                match_all = false
+                break
+            }
+        }
+        if match_all { return true }
+    }
+    false
+}
+
+// Worker operations
+
+/// Active GVfs FUSE roots, plus any test root injected on `Line`.
+pub fn Line.active_gvfs_roots(l: Line, table: [u8]) -> Vec<std.path.OsPath> {
+    let roots = gvfs_roots(table)
+    if l.gvfs_test_root is .Some(r) && r.len() > 1u64 {
+        let seen = false
+        for x in roots { if x == r { seen = true } }
+        if !seen { roots.push(r.clone()) }
+    }
+    roots
+}
+
+/// Recomputes `l.nets` from `/proc/self/mountinfo` plus the latest discovered GVfs shares.
+pub fn Line.refresh_nets(l: Line, table: [u8]) {
+    let nets = far_roots(table)
+    let roots = l.active_gvfs_roots(table)
+    for r in roots { if !holds_name(nets, r.view_of()) { nets.push(bytes_of(r.view_of())) } }
+    let shares = l.gvfs_shares.with({ mut s => s.clone() })
+    for sh in shares {
+        let live = false
+        for r in roots { if r == sh.root { live = true } }
+        if live && !holds_name(nets, sh.path.view_of()) { nets.push(bytes_of(sh.path.view_of())) }
+    }
+    l.nets.with({ mut n => n = move nets })
+}
+
+/// Lists direct child directories under one GVfs FUSE root. Runs only on a remote worker.
+pub fn scan_gvfs_root(root: std.path.OsPath) -> Option<Vec<GvfsShare>> needs { Sys, std.os.Libc } {
+    let dir = try { std.os.DirFd.open_dir_bytes(root.view_of())? } catch { _ => return .None }
+    defer std.os.DirFd.close_quiet(move dir)
+    let list = try { read_names(dir, { => true })? } catch { _ => return .None }
+    let out: Vec<GvfsShare> = []
+    for i in 0u64..list.len() {
+        let name = list.name(i)
+        if name.len == 0u64 || std.bytes.eq(name, b".") || std.bytes.eq(name, b"..") { continue }
+        let full = root.join(name)
+        let seen = false
+        for s in out { if s.path == full { seen = true } }
+        if !seen { out.push(GvfsShare { root: root.clone(), path: move full, name: gvfs_label(name) }) }
+    }
+    out.sort_by({ a, b => std.bytes.cmp(a.path.view_of(), b.path.view_of()) })
+    .Some(move out)
+}
+
+/// Updates the cached GVfs share snapshot for `root` and notifies the window.
+/// Always runs via `POSTMEN` (serialised per `root`). Discards its results if a mount or unmount
+/// mutated `gvfs_shares` while this scan was in flight (`gvfs_epoch`), preventing resurrection.
+pub fn Line.scan_gvfs(l: Line, root: std.path.OsPath) needs { Sys, Wake, std.os.Libc } {
+    let epoch = l.gvfs_epoch.load(.Acquire)
+    let .Some(found) = scan_gvfs_root(root.clone()) else { return }
+    l.publish_gvfs_scan(root, epoch, move found)
+}
+
+/// Applies `found` for `root` only if `gvfs_epoch` is still `epoch`, publishing a fresh generation.
+pub fn Line.publish_gvfs_scan(l: Line, root: std.path.OsPath, epoch: u64, move found: Vec<GvfsShare>) needs { Wake, std.os.Libc } {
+    let table = mount_table()
+    let roots = l.active_gvfs_roots(table.view_of())
+    let live_root = has_root(roots, root)
+    let (gen, merged) = l.gvfs_shares.with({ mut s =>
+        if l.gvfs_epoch.load(.Acquire) != epoch { return (0u64, Vec.new<GvfsShare>()) }
+        s.retain({ sh => sh.root != root && has_root(roots, sh.root) })
+        if live_root { for sh in found { s.push(sh.clone()) } }
+        s.sort_by({ a, b => std.bytes.cmp(a.path.view_of(), b.path.view_of()) })
+        let g = l.gvfs_gen.fetch_add(1u64, .AcqRel) + 1u64
+        (g, s.clone())
+    })
+    if gen == 0u64 { return }
+    l.refresh_nets(table.view_of())
+    let drives: Vec<Drive> = []
+    for sh in merged {
+        drives.push(Drive { path: sh.path.clone(), name: sh.name.clone(), used: 0u64, free: 0u64, far: true, gvfs: true })
+    }
+    l.say(.GvfsShares { gen, list: move drives })
+}
+
+priv fn has_root(roots: Vec<std.path.OsPath>, target: std.path.OsPath) -> bool {
+    for r in roots { if r == target { return true } }
+    false
+}
+
+/// Resolves `uri` to a verified path under a live GVfs FUSE mount.
+priv fn resolve_gvfs_uri(l: Line, uri: str, wanted: || -> bool from { wanted }) -> Result<std.path.OsPath, RemoteError>
+    needs { std.sys.Process, std.os.Libc }
+{
+    let info = run_gio(l.gio, l.gio_env.clone(), l.gio_live, ["info", "-a", "standard::type", "--", uri.clone()], false, GIO_INFO_PATIENCE, wanted)
+    if info.stopped { return .Err(.Cancelled) }
+    if info.missing { return .Err(.MissingProgram) }
+    if info.late { return .Err(.TimedOut) }
+    if !info.ok { return .Err(.Failed) }
+    let .Some(local) = parse_gio_local_path(info.text.view_of()) else { return .Err(.NoFuse) }
+    let table = mount_table()
+    let roots = l.active_gvfs_roots(table.view_of())
+    if under_gvfs_root(local.view_of(), roots) is .None { return .Err(.NoFuse) }
+    .Ok(move local)
+}
+
+priv fn gio_read_str(handle: u64, kind: i32, cap: u64) -> str needs { Sys } {
+    let buf = std.bytes.Bytes.zeroed(cap)
+    let n = Sys.gio_read_text(handle, kind, mut buf.slice_mut(0u64, cap))
+    if n == 0u64 { "" } else { shown_name(buf.view_range(0u64, n)) }
+}
+
+priv fn gio_read_path(handle: u64) -> Option<std.path.OsPath> needs { Sys } {
+    let buf = std.bytes.Bytes.zeroed(4_096u64)
+    let n = Sys.gio_read_text(handle, GIO_TXT_LOCAL_PATH, mut buf.slice_mut(0u64, 4_096u64))
+    let raw = buf.view_range(0u64, n)
+    if raw.len == 0u64 || raw[0u64] != '/' || has_dotdot(raw) { return .None }
+    for c in raw { if c == 0u8 || c == '\n' || c == '\r' { return .None } }
+    .Some(std.path.OsPath.from_bytes(raw).normalize())
+}
+
+/// Mounts `uri` using runtime-loaded `libgio-2.0.so.0` with interactive `GMountOperation` callbacks.
+priv fn Line.connect_native_gio(l: Line, id: u64, uri: str) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    let _ = l.gio_live.fetch_add(1u64, .SeqCst)
+    if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
+        let _ = l.gio_live.fetch_sub(1u64, .SeqCst)
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .Cancelled })
+        return
+    }
+    // Discard any stale UI reply from a previously cancelled connection.
+    while l.auth_replies.try_recv() is .Ok(_) {}
+
+    let ub: [u8] = uri
+    let h = Sys.gio_start(ub)
+    if h == 0u64 {
+        let _ = l.gio_live.fetch_sub(1u64, .SeqCst)
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .Failed })
+        return
+    }
+    l.gio_handle.with({ mut cur => cur = h })
+    if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
+        l.cancel_gio_active()
+    }
+
+    let round: u64 = 0u64
+    let cancelling = false
+    let cancel_until: u64 = 0u64
+    let timed_out_cancel = false
+    // The user picked the choice that gives up, which GVfs reports as a failed login.
+    let declined = false
+    let give_up = NONE
+    while true {
+        let st = Sys.gio_poll(h, 20u32)
+        if st == GIO_ST_DONE { break }
+        if !cancelling && (l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire)) {
+            cancelling = true
+            let budget = if l.shutting_down.load(.Acquire) { 25u64 * MS } else { 250u64 * MS }
+            cancel_until = std.perf.now_ns() + budget
+            l.cancel_gio_active()
+            continue
+        }
+        if cancelling {
+            if std.perf.now_ns() >= cancel_until {
+                timed_out_cancel = true
+                break
+            }
+            continue
+        }
+        if st == GIO_ST_RUNNING { continue }
+        round += 1u64
+        if st == GIO_ST_ASK_PASSWORD {
+            let flags = Sys.gio_prompt_flags(h)
+            let message = gio_read_str(h, GIO_TXT_MESSAGE, 4_096u64)
+            let default_user = gio_read_str(h, GIO_TXT_DEFAULT_USER, 512u64)
+            let default_domain = gio_read_str(h, GIO_TXT_DEFAULT_DOMAIN, 512u64)
+            l.say(.AuthPrompt { id, round, request: .Password { message, default_user, default_domain, flags } })
+        } else if st == GIO_ST_ASK_QUESTION {
+            let message = gio_read_str(h, GIO_TXT_MESSAGE, 4_096u64)
+            let count = Sys.gio_choice_count(h)
+            let choices: Vec<str> = []
+            if count > 0 {
+                for i in 0u64..count.to_u64() {
+                    choices.push(gio_read_str(h, GIO_TXT_CHOICE_BASE + i.to_i32(), 512u64))
+                }
+            }
+            give_up = safe_default_choice(choices)
+            l.say(.AuthPrompt { id, round, request: .Question { message, choices } })
+        } else {
+            continue
+        }
+        // Wait for the window's answer to this exact `(id, round)` without timing out the user.
+        let answered = false
+        while !answered {
+            if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
+                cancelling = true
+                let budget = if l.shutting_down.load(.Acquire) { 25u64 * MS } else { 250u64 * MS }
+                cancel_until = std.perf.now_ns() + budget
+                l.cancel_gio_active()
+                break
+            }
+            match move l.auth_replies.recv_timeout(20u64 * MS) {
+                .Ok(ans) => {
+                    match move ans {
+                        .Password { id: aid, round: ar, user, domain, password, anonymous, save } => {
+                            if aid != id || ar != round { continue }
+                            if st == GIO_ST_ASK_PASSWORD {
+                                declined = false
+                                let ub2: [u8] = user
+                                let db2: [u8] = domain
+                                let pb2: [u8] = password
+                                Sys.gio_reply_password(h, ub2, db2, pb2, if anonymous { 1 } else { 0 }, save)
+                            } else {
+                                cancelling = true
+                                cancel_until = std.perf.now_ns() + 250u64 * MS
+                                l.cancel_gio_active()
+                            }
+                            answered = true
+                        }
+                        .Question { id: aid, round: ar, choice } => {
+                            if aid != id || ar != round { continue }
+                            if st == GIO_ST_ASK_QUESTION {
+                                declined = give_up != NONE && choice == give_up.to_i32()
+                                Sys.gio_reply_question(h, choice)
+                            } else {
+                                cancelling = true
+                                cancel_until = std.perf.now_ns() + 250u64 * MS
+                                l.cancel_gio_active()
+                            }
+                            answered = true
+                        }
+                        .Abort { id: aid, round: ar } => {
+                            if aid != id || ar != round { continue }
+                            cancelling = true
+                            cancel_until = std.perf.now_ns() + 250u64 * MS
+                            l.cancel_gio_active()
+                            answered = true
+                        }
+                    }
+                }
+                .Err(_) => ()
+            }
+        }
+    }
+
+    let code = if timed_out_cancel { GIO_RES_CANCELLED } else { Sys.gio_result_code(h) }
+    let local: Option<std.path.OsPath> = if !timed_out_cancel && (code == GIO_RES_OK || code == GIO_RES_ALREADY) { gio_read_path(h) } else { .None }
+    let err_text = if !timed_out_cancel && code == GIO_RES_FAILED { gio_read_str(h, GIO_TXT_ERROR_MESSAGE, 4_096u64) } else { "" }
+
+    // Clear the shared handle under the mutex before closing so concurrent cancel cannot UAF.
+    l.gio_handle.with({ mut cur => if cur == h { cur = 0u64 } })
+    let close_wait: u32 = if timed_out_cancel { 0u32 } else if l.shutting_down.load(.Acquire) { 25u32 } else { 250u32 }
+    let _ = Sys.gio_close(h, close_wait)
+    let _ = l.gio_live.fetch_sub(1u64, .SeqCst)
+
+    if code == GIO_RES_OK || code == GIO_RES_ALREADY {
+        if local is .None {
+            // This process only remembers an earlier mount; a fresh one knows the current path.
+            match resolve_gvfs_uri(l, uri, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) }) {
+                .Ok(path) => l.finish_connect(id, uri, path)
+                .Err(why) => l.say(.ConnectFailed { id, uri: uri.clone(), why })
+            }
+            return
+        }
+        if local is .Some(path) {
+            let table = mount_table()
+            let roots = l.active_gvfs_roots(table.view_of())
+            if under_gvfs_root(path.view_of(), roots) is .Some(_) {
+                l.finish_connect(id, uri, path)
+                return
+            }
+        }
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .NoFuse })
+        return
+    }
+    let why: RemoteError = if code == GIO_RES_CANCELLED || declined { .Cancelled }
+        else if code == GIO_RES_AUTH_REQUIRED { .AuthFailed }
+        else if code == GIO_RES_UNSUPPORTED { .Unsupported }
+        else if code == GIO_RES_NO_FUSE { .NoFuse }
+        else if code == GIO_RES_TIMED_OUT { .TimedOut }
+        else if code == GIO_RES_UNREACHABLE { .Unreachable }
+        else {
+            let eb: [u8] = err_text
+            let mapped = classify_gio_error(eb, false)
+            if mapped is .AuthRequired { .AuthFailed } else { mapped }
+        }
+    l.say(.ConnectFailed { id, uri: uri.clone(), why })
+}
+
+/// Mounts `uri` through native `libgio` when available (supporting interactive auth and host-key
+/// confirmation), or falls back to the `gio` CLI when `libgio-2.0.so.0` is absent.
+pub fn Line.connect_remote(l: Line, id: u64, uri: str) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) { return }
+    if l.use_native_gio && Sys.gio_available() != 0 {
+        l.connect_native_gio(id, uri)
+        return
+    }
+    // Already accessible? Avoid an unnecessary mount call.
+    match resolve_gvfs_uri(l, uri, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) }) {
+        .Ok(path) => {
+            l.finish_connect(id, uri, path)
+            return
+        }
+        .Err(.MissingProgram) => {
+            l.say(.ConnectFailed { id, uri: uri.clone(), why: .MissingProgram })
+            return
+        }
+        .Err(.Cancelled) => {
+            l.say(.ConnectFailed { id, uri: uri.clone(), why: .Cancelled })
+            return
+        }
+        .Err(.NoFuse) => {
+            // Mounted in GVfs already, but without the FUSE bridge.
+            l.say(.ConnectFailed { id, uri: uri.clone(), why: .NoFuse })
+            return
+        }
+        .Err(_) => ()
+    }
+    let mounted = run_gio(l.gio, l.gio_env.clone(), l.gio_live, ["mount", "--", uri.clone()], true, GIO_MOUNT_PATIENCE, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) })
+    if mounted.stopped {
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .Cancelled })
+        return
+    }
+    if mounted.missing {
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .MissingProgram })
+        return
+    }
+    if mounted.late {
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .TimedOut })
+        return
+    }
+    let already = !mounted.ok && says_ci(mounted.text.view_of(), "already mounted")
+    if !mounted.ok && !already {
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: classify_gio_error(mounted.text.view_of(), false) })
+        return
+    }
+    match resolve_gvfs_uri(l, uri, { => l.connect_id.load(.Acquire) == id && !l.shutting_down.load(.Acquire) }) {
+        .Ok(path) => l.finish_connect(id, uri, path)
+        .Err(why) => l.say(.ConnectFailed { id, uri: uri.clone(), why })
+    }
+}
+
+priv fn Line.finish_connect(l: Line, id: u64, uri: str, path: std.path.OsPath) needs { Sys, Wake, std.os.Libc } {
+    // Register the resolved share in memory immediately (no blocking FUSE I/O on the connector thread),
+    // then schedule asynchronous discovery on the remote scheduler.
+    let table = mount_table()
+    let roots = l.active_gvfs_roots(table.view_of())
+    if gvfs_share_of(path.view_of(), roots) is .Some((root, share)) {
+        l.gvfs_shares.with({ mut s =>
+            let seen = false
+            for sh in s { if sh.path == share { seen = true } }
+            if !seen {
+                s.push(GvfsShare { root: root.clone(), path: share.clone(), name: gvfs_label(leaf(share)) })
+                s.sort_by({ a, b => std.bytes.cmp(a.path.view_of(), b.path.view_of()) })
+            }
+            let _ = l.gvfs_epoch.fetch_add(1u64, .AcqRel)
+        })
+        l.refresh_nets(table.view_of())
+        l.write_to(root.view_of(), .ScanGvfs { root: root.clone() })
+    } else {
+        l.refresh_nets(table.view_of())
+    }
+    if l.connect_id.load(.Acquire) != id || l.shutting_down.load(.Acquire) {
+        l.say(.ConnectFailed { id, uri: uri.clone(), why: .Cancelled })
+        return
+    }
+    l.say(.Connected { id, uri: uri.clone(), path: path.clone() })
+}
+
+/// Unmounts a verified GVfs share directory via `gio mount -u`. Requires a verified remote URI from
+/// `gio info`, never falls back to a raw filesystem path, and distinguishes `ENOENT` from I/O errors.
+pub fn Line.unmount_gvfs(l: Line, path: std.path.OsPath) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    let table = mount_table()
+    let roots = l.active_gvfs_roots(table.view_of())
+    if !is_gvfs_share_path(path.view_of(), roots) {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Failed) })
+        return
+    }
+    let .Some(root) = under_gvfs_root(path.view_of(), roots) else {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Failed) })
+        return
+    }
+    let path_str = path.to_str_lossy()
+    let info = run_gio(l.gio, l.gio_env.clone(), l.gio_live, ["info", "-a", "standard::type", "--", path_str], false, GIO_INFO_PATIENCE, { => !l.shutting_down.load(.Acquire) })
+    if info.stopped {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Cancelled) })
+        return
+    }
+    if info.missing {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.MissingProgram) })
+        return
+    }
+    if info.late {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.TimedOut) })
+        return
+    }
+    if !info.ok {
+        if path_missing(path.view_of()) {
+            l.finish_unmount(root, path, table.view_of())
+            return
+        }
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Failed) })
+        return
+    }
+    let .Some(uri) = parse_gio_uri(info.text.view_of()) else {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Failed) })
+        return
+    }
+    let ub: [u8] = uri
+    if find_scheme_sep(ub) == NONE || std.text.starts_with(uri, "file://") {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Failed) })
+        return
+    }
+    let res = run_gio(l.gio, l.gio_env.clone(), l.gio_live, ["mount", "-u", "--", uri], true, GIO_MOUNT_PATIENCE, { => !l.shutting_down.load(.Acquire) })
+    if res.stopped {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.Cancelled) })
+        return
+    }
+    if res.missing {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.MissingProgram) })
+        return
+    }
+    if res.late {
+        l.say(.Unmounted { path: path.clone(), why: .Some(.TimedOut) })
+        return
+    }
+    if !res.ok {
+        if path_missing(path.view_of()) {
+            l.finish_unmount(root, path, table.view_of())
+            return
+        }
+        l.say(.Unmounted { path: path.clone(), why: .Some(classify_gio_error(res.text.view_of(), true)) })
+        return
+    }
+    l.finish_unmount(root, path, table.view_of())
+}
+
+priv fn Line.finish_unmount(l: Line, root: std.path.OsPath, path: std.path.OsPath, table: [u8]) needs { Wake } {
+    let gen = l.gvfs_shares.with({ mut s =>
+        s.retain({ sh => sh.path != path })
+        let _ = l.gvfs_epoch.fetch_add(1u64, .AcqRel)
+        l.gvfs_gen.fetch_add(1u64, .AcqRel) + 1u64
+    })
+    l.refresh_nets(table)
+    l.write_to(root.view_of(), .ScanGvfs { root: root.clone() })
+    l.say(.Unmounted { path: path.clone(), why: .None, gen })
+}
+
+/// Dedicated worker for remote server connections. Waits until the first request, so ordinary local
+/// sessions start no extra activity.
+pub fn connector(l: Line) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    while true {
+        let req = try { l.connects.recv()? } catch { _ => return }
+        if l.connect_id.load(.Acquire) != req.id { continue }
+        l.connect_remote(req.id, req.uri)
+    }
+}

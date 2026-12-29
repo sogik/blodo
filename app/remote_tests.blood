@@ -1,0 +1,797 @@
+namespace explorer
+
+test "remote URI parser separates local paths, valid URIs and rejected addresses" {
+    let home = path("/casa")
+    let here = path("/casa/docs")
+    assert parse_path_input("/tmp/uno", home, here) is .Local { path: p } && p == path("/tmp/uno")
+    assert parse_path_input("~/fotos", home, here) is .Local { path: p } && p == path("/casa/fotos")
+    assert parse_path_input("sub/a", home, here) is .Local { path: p } && p == path("/casa/docs/sub/a")
+    assert parse_path_input("file:///casa/mi%20foto", home, here) is .Local { path: p } && p == path("/casa/mi foto")
+
+    assert parse_path_input("  smb://nas.local/media  ", home, here) is .Remote { uri: u } && u == "smb://nas.local/media"
+    assert parse_path_input("SMB://WORKGROUP;ana@nas.local/datos", home, here) is .Remote { uri: u } && u == "smb://WORKGROUP;ana@nas.local/datos"
+    assert parse_path_input("ssh://alice@192.168.1.10:2222/var/log", home, here) is .Remote { uri: u } && u == "sftp://alice@192.168.1.10:2222/var/log"
+    assert parse_path_input("sftp://[::1]:2222/tmp", home, here) is .Remote { uri: u } && u == "sftp://[::1]:2222/tmp"
+    assert parse_path_input("nfs://nas.local/export/mi%20carpeta", home, here) is .Remote { uri: u } && u == "nfs://nas.local/export/mi%20carpeta"
+    assert parse_path_input("davs://cloud.example.com/remote.php/dav", home, here) is .Remote { uri: u } && u == "davs://cloud.example.com/remote.php/dav"
+
+    assert parse_path_input("smb://ana:secreto@nas.local/media", home, here) is .BadUri { why: .HasPassword }
+    assert parse_path_input("sftp://ana:1234@srv/home", home, here) is .BadUri { why: .HasPassword }
+    assert parse_path_input("http://example.com/a", home, here) is .BadUri { why: .Unsupported }
+    assert parse_path_input("file://host/share", home, here) is .BadUri { why: .Unsupported }
+    for bad_host in ["smb:///share", "sftp://@srv", "smb://nas:0/s", "smb://nas:70000/s", "smb://nas:abc/s", "sftp://[::1/x", "sftp://[notv6]/x", "smb://./s", "smb://../s", "smb://a@b@c/s"] {
+        assert parse_path_input(bad_host, home, here) is .BadUri { why: .BadHost }
+    }
+    for bad_chars in ["smb://nas/a b", "smb://nas/a\nb", "smb://nas/a%00b", "smb://nas/a%0ab", "smb://nas/a%7fb", "smb://nas/a%ZZ", "smb://nas/a#x", "smb://nas/a?x=1"] {
+        assert parse_path_input(bad_chars, home, here) is .BadUri { why: .BadChars }
+    }
+    assert safe_uri_label("smb://nas.local/media/") == "nas.local/media"
+    assert safe_uri_label("sftp://alice@192.168.1.10:2222/home/alice") == "alice@192.168.1.10:2222/home/alice"
+    assert safe_uri_label("smb://ana:secreto@nas/media") == "ana@nas/media"
+}
+
+priv const GVFS_TABLE: str = "42 1 259:5 / / rw - ext4 /dev/nvme0n1p5 rw
+81 42 0:61 / /mnt/nas rw - nfs4 nas:/datos rw
+83 42 0:80 / /run/user/1000/doc rw - fuse.portal portal rw
+85 42 0:82 / /run/user/1000/gvfs rw,nosuid,nodev - fuse.gvfsd-fuse gvfsd-fuse rw
+"
+
+test "GVfs roots, path boundaries and labels handle delimiters and escapes" {
+    let roots = gvfs_roots(GVFS_TABLE)
+    assert roots.len() == 1u64 && roots[0u64] == path("/run/user/1000/gvfs")
+    assert under_gvfs_root(b"/run/user/1000/gvfs/smb-share:server=nas,share=media/fotos", roots) is .Some(r) && r == path("/run/user/1000/gvfs")
+    assert under_gvfs_root(b"/run/user/1000/gvfs", roots) is .None
+    assert under_gvfs_root(b"/run/user/1000/gvfs/", roots) is .None
+    assert under_gvfs_root(b"/run/user/1000/gvfs//", roots) is .None
+    assert under_gvfs_root(b"/run/user/1000/gvfs/.", roots) is .None
+    assert under_gvfs_root(b"/run/user/1000/gvfs2/share", roots) is .None
+    assert under_gvfs_root(b"/run/user/1000/gvfs/share/../other", roots) is .None
+
+    assert is_gvfs_share_path(b"/run/user/1000/gvfs/smb-share:server=nas,share=media", roots)
+    assert !is_gvfs_share_path(b"/run/user/1000/gvfs/smb-share:server=nas,share=media/sub", roots)
+    assert !is_gvfs_share_path(b"/run/user/1000/gvfs", roots)
+
+    assert gvfs_label(b"smb-share:server=nas.local,share=media") == "media (nas.local)"
+    assert gvfs_label(b"smb-share:domain=WORKGROUP,server=nas,share=a%2Cb%3Dc,user=ana") == "a,b=c (nas)"
+    assert gvfs_label(b"sftp:host=192.168.1.10,user=alice") == "alice@192.168.1.10"
+    assert gvfs_label(b"nfs:host=nas.local,prefix=%2Fexport%2Fdatos") == "export/datos (nas.local)"
+    assert gvfs_label(b"dav:host=cloud.example.com,ssl=true,prefix=%2F") == "cloud.example.com"
+    assert gvfs_label(b"plain-name") == "plain-name"
+}
+
+priv fn check_feel(base: str, way: str, nets: Vec<std.bytes.Bytes>) -> str needs { Sys } {
+    let f = Feeler {}
+    if f.feel(base, way, nets) is .Some(r) { "${r.net}${if r.top { " top" } else { "" }}" } else { "local" }
+}
+
+test "Feeler isolates sibling GVfs shares without blocking one behind another" {
+    provide { std.sys.Host, std.os.Libc, Sys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = real_dir(tmp.path())?.to_str_lossy()
+        let gvfs = "$root/gvfs"
+        let slow = "$gvfs/sftp:host=slow"
+        let fast = "$gvfs/sftp:host=fast"
+        std.sys.Fs.create_dir("$root/casa")?
+        std.sys.Fs.symlink(fast, "$root/casa/fast")?
+        std.sys.Fs.symlink("$fast/docs", "$root/casa/fast_docs")?
+        let nets: Vec<std.bytes.Bytes> = [bytes_of(gvfs), bytes_of(slow), bytes_of(fast)]
+        assert check_feel("/", gvfs, nets) == "0 top"
+        assert check_feel("/", slow, nets) == "1 top"
+        assert check_feel("/", "$slow/fotos/a.jpg", nets) == "1"
+        assert check_feel("/", "$fast/a/b", nets) == "2"
+        assert check_feel("/", "$gvfs/./sftp:host=fast", nets) == "2 top"
+        assert check_feel("/", "$gvfs/sftp:host=unknown/x", nets) == "0"
+        assert check_feel("/", "$gvfs/sftp:host=slow2/x", nets) == "0"
+        assert check_feel("/", "$slow/../sftp:host=fast", nets) == "0"
+        assert check_feel("/", "$slow/sub/../../sftp:host=fast", nets) == "0"
+        assert check_feel("$root/casa", "fast", nets) == "2 top"
+        assert check_feel("$root/casa", "fast_docs", nets) == "2"
+
+        // Deterministic scheduling: holding `slow` busy must not block `fast`.
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.turn.set(1u64)
+        l.nets.with({ mut n => n = nets.clone() })
+        let slow_ix = far_net(path("$slow/sub"), l.net_list()) ?? 0u64
+        let fast_ix = far_net(path("$fast/sub"), l.net_list()) ?? 0u64
+        assert slow_ix == 1u64 && fast_ix == 2u64
+        l.write_to(nets[slow_ix].view_of(), .Folder { turn: 1u64, path: path("$slow/sub"), all: true })
+        l.write_to(nets[fast_ix].view_of(), .Folder { turn: 1u64, path: path("$fast/sub"), all: true })
+        let first = l.next_letter()
+        assert first is .Some(a) && std.bytes.eq(a.net.view_of(), slow)
+        let second = l.next_letter()
+        assert second is .Some(b) && std.bytes.eq(b.net.view_of(), fast)
+    }
+}
+
+test "gio output parsing and error classification" {
+    let info = "display name: media\ntype: directory\nuri: smb://nas.local/media/\nlocal path: /run/user/1000/gvfs/smb-share:server=nas.local,share=media\n"
+    assert parse_gio_local_path(info) is .Some(p) && p == path("/run/user/1000/gvfs/smb-share:server=nas.local,share=media")
+    assert parse_gio_uri(info) is .Some(u) && u == "smb://nas.local/media/"
+    assert parse_gio_local_path("type: directory\n") is .None
+    assert parse_gio_local_path("local path: relative/path\n") is .None
+    assert parse_gio_local_path("local path: /run/user/1000/gvfs/a/../b\n") is .None
+
+    assert classify_gio_error("gio: smb://nas/s: Permission denied\n", false) is .AuthRequired
+    assert classify_gio_error("gio: sftp://srv: Operation was cancelled\n", false) is .AuthRequired
+    assert classify_gio_error("gio: nfs://nas/x: volume doesn't implement mount\n", false) is .Unsupported
+    assert classify_gio_error("gio: sftp://127.0.0.1/tmp: volume doesn’t implement mount\n", false) is .Unsupported
+    assert classify_gio_error("gio: smb://nas/s: Target is busy\n", true) is .Busy
+    assert classify_gio_error("gio: sftp://srv: Connection refused\n", false) is .Unreachable
+    assert classify_gio_error("gio: sftp://srv: Socket I/O timed out\n", false) is .TimedOut
+    assert classify_gio_error("something odd\n", false) is .Failed
+}
+
+priv fn write_script(at: str, body: str) needs { Sys, std.sys.Fs } fails { std.sys.IoError, std.os.Errno } {
+    let raw: [u8] = body
+    std.sys.Fs.write(at, raw.to_vec())?
+    let _ = Sys.fchmodat(FROM_CWD, c_path(at).view_of(), 0o755u32, 0)?
+}
+
+priv fn drain_until_connect(l: Line) -> Said {
+    while true {
+        match move hear(l) {
+            .GvfsShares { .. } => continue
+            other => return other
+        }
+    }
+    .ConnectFailed { id: 0u64, uri: "", why: .Failed }
+}
+
+test "connector worker handles mount, already mounted, auth error, missing fuse, cancel and unmount" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = real_dir(tmp.path())?.to_str_lossy()
+        let gvfs = "$root/gvfs"
+        std.sys.Fs.create_dir(gvfs)?
+        let script = "$root/fake-gio"
+        let body = "#!/bin/sh
+cmd=\"$$1\"; shift
+while [ \"$$1\" = \"-a\" ]; do shift 2; done
+u=0
+if [ \"$$1\" = \"-u\" ]; then u=1; shift; fi
+if [ \"$$1\" = \"--\" ]; then shift; fi
+target=\"$$1\"
+if [ \"$$cmd\" = \"info\" ]; then
+  case \"$$target\" in
+    smb://nas/media)
+      d=\"$gvfs/smb-share:server=nas,share=media\"
+      [ -d \"$$d\" ] && { echo \"uri: smb://nas/media/\"; echo \"local path: $$d\"; exit 0; }
+      exit 1 ;;
+    smb://nas/nofuse)
+      echo \"uri: smb://nas/nofuse/\"; exit 0 ;;
+    smb://nas/race)
+      d=\"$gvfs/smb-share:server=nas,share=race\"
+      [ -d \"$$d\" ] && { echo \"local path: $$d\"; exit 0; }
+      exit 1 ;;
+    \"$gvfs/smb-share:server=nas,share=media\")
+      echo \"uri: smb://nas/media/\"; exit 0 ;;
+    \"$gvfs/smb-share:server=nas,share=plainfile\")
+      echo \"uri: file://$$target\"; exit 0 ;;
+  esac
+  exit 1
+fi
+if [ \"$$cmd\" = \"mount\" ] && [ \"$$u\" = \"0\" ]; then
+  case \"$$target\" in
+    smb://nas/media) mkdir -p \"$gvfs/smb-share:server=nas,share=media\"; exit 0 ;;
+    smb://nas/race) mkdir -p \"$gvfs/smb-share:server=nas,share=race\"; echo \"Location is already mounted\" >&2; exit 1 ;;
+    smb://nas/auth) echo \"Authentication required\" >&2; exit 1 ;;
+    smb://nas/slow)
+      touch \"$root/slow.started\"
+      sleep 5
+      exit 0 ;;
+  esac
+  exit 1
+fi
+if [ \"$$cmd\" = \"mount\" ] && [ \"$$u\" = \"1\" ]; then
+  if [ \"$$target\" = \"smb://nas/media/\" ]; then rmdir \"$gvfs/smb-share:server=nas,share=media\"; exit 0; fi
+  echo \"Target is busy\" >&2; exit 1
+fi
+exit 1
+"
+        write_script(script, body)?
+
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        l.use_native_gio = false
+        l.gio = script.clone()
+        l.gvfs_test_root = .Some(path(gvfs))
+
+        // Cold mount -> Connected + share appears in l.nets.
+        l.connect_id.store(1u64, .Release)
+        l.connect_remote(1u64, "smb://nas/media")
+        let mounted = "$gvfs/smb-share:server=nas,share=media"
+        assert drain_until_connect(l) is .Connected { id: 1u64, path: p, .. } && p == path(mounted)
+        assert holds_name(l.net_list(), mounted)
+
+        // Already mounted -> Connected without remounting.
+        l.connect_id.store(2u64, .Release)
+        l.connect_remote(2u64, "smb://nas/media")
+        assert drain_until_connect(l) is .Connected { id: 2u64, path: p2, .. } && p2 == path(mounted)
+
+        // Race: mount reports "already mounted", resolution succeeds -> Connected.
+        l.connect_id.store(3u64, .Release)
+        l.connect_remote(3u64, "smb://nas/race")
+        assert drain_until_connect(l) is .Connected { id: 3u64, .. }
+
+        // Auth required.
+        l.connect_id.store(4u64, .Release)
+        l.connect_remote(4u64, "smb://nas/auth")
+        assert drain_until_connect(l) is .ConnectFailed { id: 4u64, why: .AuthRequired, .. }
+
+        // Mounted in GVfs but no FUSE local path.
+        l.connect_id.store(5u64, .Release)
+        l.connect_remote(5u64, "smb://nas/nofuse")
+        assert drain_until_connect(l) is .ConnectFailed { id: 5u64, why: .NoFuse, .. }
+
+        // Cancellation while the mount subprocess is deterministically running (readiness file).
+        scope {
+            l.connect_id.store(6u64, .Release)
+            let conn = fork { l.connect_remote(6u64, "smb://nas/slow") }
+            let deadline = std.perf.now_ns() + 2_000u64 * MS
+            while look(path("$root/slow.started").view_of(), false) is .None && std.perf.now_ns() < deadline {
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+            assert look(path("$root/slow.started").view_of(), false) is .Some(_)
+            l.connect_id.store(0u64, .Release)
+            conn.join_ok()
+        }
+        assert drain_until_connect(l) is .ConnectFailed { id: 6u64, why: .Cancelled, .. }
+        assert l.gio_live.load(.SeqCst) == 0u64
+
+        // Unmount succeeds when GVfs returns remote URI, and removes share.
+        let stale_epoch = l.gvfs_epoch.load(.Acquire)
+        l.unmount_gvfs(path(mounted))
+        while true {
+            match move hear(l) {
+                .GvfsShares { .. } => continue
+                .Unmounted { path: up, why: .None, gen } => {
+                    assert up == path(mounted) && gen > 0u64
+                    break
+                }
+                _ => { assert false }
+            }
+        }
+        // A scan started before unmount must NOT resurrect the removed share.
+        l.publish_gvfs_scan(path(gvfs), stale_epoch, [GvfsShare { root: path(gvfs), path: path(mounted), name: "media (nas)" }])
+        assert !holds_name(l.net_list(), mounted)
+
+        // Unmount rejects a path whose gio info resolves to plain `file://` or fails while still present.
+        let fake_file = "$gvfs/smb-share:server=nas,share=plainfile"
+        std.sys.Fs.create_dir(fake_file)?
+        l.unmount_gvfs(path(fake_file))
+        assert hear(l) is .Unmounted { why: .Some(.Failed), .. }
+        let no_info = "$gvfs/smb-share:server=nas,share=noinfo"
+        std.sys.Fs.create_dir(no_info)?
+        l.unmount_gvfs(path(no_info))
+        assert hear(l) is .Unmounted { why: .Some(.Failed), .. }
+        // Confirmed ENOENT when directory genuinely disappeared succeeds cleanly.
+        l.unmount_gvfs(path("$gvfs/smb-share:server=nas,share=alreadygone"))
+        assert hear(l) is .Unmounted { why: .None, .. }
+
+        // Missing gio binary.
+        l.gio = "$root/no-such-gio"
+        l.connect_id.store(7u64, .Release)
+        l.connect_remote(7u64, "smb://nas/media")
+        assert drain_until_connect(l) is .ConnectFailed { id: 7u64, why: .MissingProgram, .. }
+    }
+}
+
+test "App state handles remote connect, non-hijacking late completion, cancel, weigh race and unmount" {
+    let a = opened(["docs/"])
+    // Password in URI is rejected and never echoed.
+    a.start_connect()
+    assert a.connect_hint
+    a.field.set("smb://ana:topsecret@nas/media")
+    a.accept()
+    assert wishes(mut a) == ""
+    assert said(a) == "no pongas la contraseña en la dirección"
+
+    // Valid URI emits Connect and navigates when still on initiating turn.
+    a.start_path()
+    a.field.set("smb://nas.local/media")
+    a.accept()
+    assert wishes(mut a) == "conecta smb://nas.local/media"
+    assert a.connecting is .Some(c) && c.label == "nas.local/media"
+    let cid = if a.connecting is .Some(c) { c.id } else { 0u64 }
+    let share = path("/run/user/1000/gvfs/smb-share:server=nas.local,share=media")
+    let _ = a.hear(.Connected { id: cid, uri: "smb://nas.local/media", path: share.clone() })
+    assert a.connecting is .None
+    assert wishes(mut a) == "discos, lee /run/user/1000/gvfs/smb-share:server=nas.local,share=media"
+    answer(mut a, share.to_str_lossy(), ["foto.jpg"], 2)
+    let _ = wishes(mut a)
+
+    // Navigating away before Connected completes does NOT hijack current folder.
+    a.start_path()
+    a.field.set("sftp://srv/data")
+    a.accept()
+    let cid2 = if a.connecting is .Some(c) { c.id } else { 0u64 }
+    let _ = wishes(mut a)
+    a.go(path("/casa/docs"))
+    answer(mut a, "/casa/docs", ["a.txt"], 3)
+    let _ = wishes(mut a)
+    let _ = a.hear(.Connected { id: cid2, uri: "sftp://srv/data", path: path("/run/user/1000/gvfs/sftp:host=srv") })
+    assert a.pane.page.path == path("/casa/docs")
+    assert said(a) == "conectado a srv/data"
+    let _ = wishes(mut a)
+    // Drain the pending drive refresh from the previous connection before testing cancel's refresh.
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+
+    // Esc cancels an in-flight connection and refreshes drives.
+    a.start_path()
+    a.field.set("nfs://nas/export")
+    a.accept()
+    let _ = wishes(mut a)
+    a.cancel()
+    assert a.connecting is .None
+    assert wishes(mut a) == "cancela conexión, discos"
+
+    // Refresh race: weigh() during an in-flight refresh queues one follow-up.
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+    a.weigh()
+    assert wishes(mut a) == "discos"
+    a.weigh()
+    assert wishes(mut a) == "" && a.weigh_again
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    assert !a.weigh_again && wishes(mut a) == "discos"
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+
+    // Sidebar menu offers unmount only for verified GVfs shares, and stale snapshots are ignored.
+    let share_b = path("/run/user/1000/gvfs/sftp:host=srv")
+    let gdrive = Drive { path: share.clone(), name: "media (nas.local)", used: 0u64, free: 0u64, far: true, gvfs: true }
+    let gdrive_b = Drive { path: share_b.clone(), name: "srv", used: 0u64, free: 0u64, far: true, gvfs: true }
+    let _ = a.hear(.GvfsShares { gen: 2u64, list: [gdrive.clone(), gdrive_b.clone()] })
+    assert a.drives.len() == 3u64 && a.drives[1u64].label(a.t) == "media (nas.local)"
+    assert !a.hear(.GvfsShares { gen: 1u64, list: [gdrive.clone()] })
+    assert a.drives.len() == 3u64
+    a.take(.SideMenu { path: share.clone(), x: 60.0, y: 200.0 })
+    assert a.mode is .Menu { items: items, .. } && items.len() == 2u64 && items[1u64].act is .Unmount
+    a.cancel()
+    a.take(.SideMenu { path: path("/"), x: 60.0, y: 200.0 })
+    assert a.mode is .Menu { items: root_items, .. } && root_items.len() == 1u64
+    a.cancel()
+
+    // Explicit F5 refreshes drives when drives are populated.
+    let _ = wishes(mut a)
+    a.key(.F { n: 5u8 }, PLAIN_KEYS)
+    assert wishes(mut a) == "lee /casa/docs, discos"
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+
+    // A single-share job on a remote pane (even with guard.far) must NOT block unmounting an unrelated share.
+    a.go(share.clone())
+    answer(mut a, share.to_str_lossy(), ["foto.jpg"], 4)
+    a.pane.page.list.guard.far = true
+    a.start(.NewFolder { dir: share.clone() }, Errand {})
+    let single_job = a.errands[0u64].id
+    let _ = wishes(mut a)
+    a.unmount(share_b.clone())
+    assert wishes(mut a) == "desmonta /run/user/1000/gvfs/sftp:host=srv"
+    // Rejecting undo while share_b is unmounting preserves the undo entry for retry.
+    a.undos.push(.NewFolder { path: share_b.join(b"tmp") })
+    a.undo()
+    assert wishes(mut a) == "" && said(a) == "se está usando" && a.undos.len() == 1u64
+    let _ = a.undos.try_pop()
+    // Fail share_b unmount so share_b remains mounted for the cross-share test.
+    let _ = a.hear(.Unmounted { path: share_b.clone(), why: .Some(.Busy) })
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = a.hear(.Done { id: single_job, outcome: Outcome { text: "carpeta creada", bad: false, undo: .Nothing, dir: share.clone(), names: [] } })
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+
+    // Cross-share copy (share A -> share B) blocks unmounting BOTH A and B, and clears cleanly via Done.
+    a.start(.Put { from: [share.join(b"foto.jpg")], into: share_b.clone(), copy: true }, Errand {})
+    let active_job = a.errands[0u64].id
+    let _ = wishes(mut a)
+    a.unmount(share_b.clone())
+    assert wishes(mut a) == ""
+    assert said(a) == "no se pudo desmontar srv: se está usando"
+    a.unmount(share.clone())
+    assert wishes(mut a) == ""
+    let _ = a.hear(.Done { id: active_job, outcome: Outcome { text: "copiado", bad: false, undo: .Nothing, dir: share_b.clone(), names: [] } })
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+
+    // Unmount with UNCACHED Home, inactive tab, bidirectional symlink-aware job exclusion, and late Ahead drop.
+    a.open_behind(share.join(b"sub"))
+    a.split()
+    answer(mut a, share.to_str_lossy(), ["foto.jpg"], 5)
+    a.memory.clear()
+    let _ = wishes(mut a)
+    a.unmount(share.clone())
+    assert wishes(mut a) == "desmonta /run/user/1000/gvfs/smb-share:server=nas.local,share=media"
+    // Duplicate unmount and new jobs (direct or via unresolved remote symlink pane) are rejected.
+    a.unmount(share.clone())
+    assert wishes(mut a) == ""
+    a.start(.NewFolder { dir: share.clone() }, Errand {})
+    assert wishes(mut a) == "" && said(a) == "se está usando"
+    let saved_path = a.pane.page.path.clone()
+    a.pane.page.path = path("/casa/enlace_a_share")
+    a.pane.page.list.guard.far = true
+    a.start(.NewFolder { dir: path("/casa/enlace_a_share") }, Errand {})
+    assert wishes(mut a) == "" && said(a) == "se está usando"
+    a.pane.page.path = saved_path
+    let _ = a.hear(.Unmounted { path: share.clone(), why: .None, gen: 3u64 })
+    assert a.drives.len() == 2u64
+    // A late GvfsShares snapshot published before unmount (lower gen) must NOT resurrect the share.
+    assert !a.hear(.GvfsShares { gen: 2u64, list: [gdrive.clone(), gdrive_b.clone()] })
+    assert a.drives.len() == 2u64
+    // Home was uncached, so both panes are travelling to `/casa`; deliver async Home answers.
+    assert a.pane.trip is .Some(t1) && t1.path == path("/casa")
+    assert a.other is .Some(o1) && o1.trip is .Some(t2) && t2.path == path("/casa")
+    let _ = a.hear(.Folder { turn: a.pane.turn, page: page_of("/casa", ["docs/"]), watch: 6 })
+    let other_turn = if a.other is .Some(o) { o.turn } else { 0u64 }
+    let _ = a.hear(.Folder { turn: other_turn, page: page_of("/casa", ["docs/"]), watch: 7 })
+    // Late Ahead response for the unmounted share must not repopulate memory.
+    let _ = a.hear(.Ahead { page: page_of(share.to_str_lossy(), ["foto.jpg"]) })
+    assert a.pane.page.path == path("/casa")
+    assert a.other is .Some(o) && o.page.path == path("/casa")
+    assert a.other is .Some(o2) && o2.tabs[1u64].stop.path == path("/casa")
+    for mem in a.memory { assert !is_under(mem.path.view_of(), share.view_of()) }
+    assert said(a) == "media (nas.local) desmontado"
+}
+
+priv fn type_change(text: str) -> ui.FieldChange {
+    let empty = ui.TextField {}
+    ui.FieldChange { operation: .Type, selection: empty.selection, text: text.clone() }
+}
+
+test "secret TextField masks text, maps UTF-8 offsets, and blocks clipboard, undo and preedit" {
+    let f = ui.TextField { secret: true }
+    assert f.masked_value() == ""
+    // Insert ASCII + multi-byte UTF-8 ("aé🔒b" = 4 graphemes, 8 bytes -> 4 bullets = 12 bytes).
+    let _ = f.apply_change(type_change("aé🔒b"))
+    assert f.value == "aé🔒b"
+    assert f.masked_value() == "••••"
+    assert f.mask_offset(0u64) == 0u64
+    assert f.mask_offset(1u64) == 3u64
+    assert f.mask_offset(3u64) == 6u64
+    assert f.mask_offset(7u64) == 9u64
+    assert f.mask_offset(8u64) == 12u64
+    assert f.unmask_offset(0u64) == 0u64
+    assert f.unmask_offset(3u64) == 1u64
+    assert f.unmask_offset(6u64) == 3u64
+    assert f.unmask_offset(9u64) == 7u64
+    assert f.unmask_offset(12u64) == 8u64
+
+    // Selection and unmask_change round-trip through masked bullet coordinates.
+    f.select(1u64, 7u64)
+    let masked_sel = f.mask_selection()
+    assert masked_sel.anchor == 3u64 && masked_sel.caret == 9u64
+    let ch = f.unmask_change(ui.FieldChange {
+        operation: .Type
+        selection: masked_sel
+        text: "X"
+    })
+    let _ = f.apply_change(ch)
+    assert f.value == "aXb"
+    assert f.masked_value() == "•••"
+
+    // Clipboard cut, undo/redo, and IME preedit are blocked on secret fields.
+    f.select_all()
+    assert f.cut() is .Handled
+    assert f.value == "aXb"
+    assert f.apply_change(ui.FieldChange { operation: .Cut, selection: f.selection }) is .Handled
+    assert f.value == "aXb"
+    assert f.apply_change(ui.FieldChange { operation: .Undo, selection: f.selection }) is .Handled
+    assert f.apply_change(ui.FieldChange { operation: .Redo, selection: f.selection }) is .Handled
+    assert f.value == "aXb"
+    f.preedit("abc", 0u64, 3u64)
+    assert f.marked_line == ""
+
+    // Backspace on a selected range still works without touching clipboard.
+    assert f.apply_change(ui.FieldChange { operation: .Backspace, selection: f.selection }) is .Changed
+    assert f.value == ""
+    assert f.masked_value() == ""
+
+    // Combining grapheme ("e" + U+0301 = 1 grapheme, 3 bytes -> 1 bullet = 3 bytes) and word-delete
+    // over the uniform bullet mask (deletes to start/end without exposing secret word boundaries).
+    let _ = f.apply_change(type_change("a e\u{0301} b"))
+    assert f.masked_value() == "•••••"
+    assert f.mask_offset(2u64) == 6u64
+    assert f.mask_offset(5u64) == 9u64
+    assert f.unmask_offset(6u64) == 2u64
+    assert f.unmask_offset(9u64) == 5u64
+    // Simulating slab word-delete range (0..masked_len) unmasked back to raw coordinates clears the secret.
+    f.select_all()
+    let masked_all = f.mask_selection()
+    let word_del = f.unmask_change(ui.FieldChange { operation: .Backspace, selection: masked_all })
+    assert f.apply_change(word_del) is .Changed
+    assert f.value == ""
+}
+
+test "AuthCard handles password prompts, validation, scrubbing, anonymous mode and cancel" {
+    let a = opened(["docs/"])
+    a.connect("smb://nas.local/media")
+    let cid = if a.connecting is .Some(c) { c.id } else { 0u64 }
+    let _ = wishes(mut a)
+
+    // Stale prompt for another connection id is immediately aborted without opening a card.
+    assert !a.hear(.AuthPrompt {
+        id: cid + 99u64
+        round: 1u64
+        request: .Password { message: "Login", default_user: "ana", default_domain: "", flags: ASK_PASSWORD | ASK_USERNAME }
+    })
+    assert a.mode is .Browse
+    assert wishes(mut a) == "aborta autenticación"
+
+    // Matching password prompt opens AuthCard with secret password field and focuses first empty field.
+    assert a.hear(.AuthPrompt {
+        id: cid
+        round: 1u64
+        request: .Password {
+            message: "Password required for share media on nas.local"
+            default_user: "ana"
+            default_domain: "WORKGROUP"
+            flags: ASK_DOMAIN | ASK_USERNAME | ASK_PASSWORD | ASK_SAVING | ASK_ANONYMOUS
+        }
+    })
+    assert a.focus is .Field
+    assert a.mode is .Auth { auth } && !auth.question && auth.at is .Password && auth.password.secret && auth.user.value == "ana" && auth.domain.value == "WORKGROUP"
+
+    // Unrelated modal-escaping messages are swallowed while Auth is open.
+    a.take(.WritePath)
+    a.take(.Settings)
+    a.take(.Help)
+    assert a.mode is .Auth { .. }
+
+    // Tab cycles through Domain -> User -> Password -> Domain.
+    a.take(.AuthTab { back: false })
+    assert a.mode is .Auth { auth } && auth.at is .Domain
+    a.take(.AuthTab { back: true })
+    assert a.mode is .Auth { auth } && auth.at is .Password
+
+    // Typing an oversized password (> 511 bytes) fails validation without silently truncating.
+    let huge = ""
+    for _i in 0u64..520u64 { huge.push("x") }
+    a.take(.AuthWrite { which: .Password, change: type_change(huge) })
+    a.take(.Accept)
+    assert a.mode is .Auth { auth } && auth.problem is .Some(_)
+    assert wishes(mut a) == ""
+
+    // Toggling anonymous scrubs the password and clears remember.
+    a.take(.AuthRemember)
+    assert a.mode is .Auth { auth } && auth.remember
+    a.take(.AuthAnon)
+    assert a.mode is .Auth { auth } && auth.anonymous && !auth.remember && auth.password.value == "" && a.focus is .Over
+    a.take(.AuthAnon)
+    assert a.mode is .Auth { auth } && !auth.anonymous && a.focus is .Field
+
+    // Valid password + remember submits AuthAnswer.Password, closes card, keeps connecting, and scrubs.
+    a.take(.AuthWrite { which: .Password, change: type_change("s3cr3t!") })
+    a.take(.AuthRemember)
+    a.take(.Accept)
+    assert a.mode is .Browse
+    assert a.connecting is .Some(_)
+    let emitted = std.mem.replace(mut a.wants, [])
+    assert emitted.len() == 1u64
+    assert emitted[0u64] is .AuthReply { answer: .Password { id: aid, round: 1u64, user: u, domain: d, password: p, anonymous: false, save: sv } }
+        && aid == cid && u == "ana" && d == "WORKGROUP" && p == "s3cr3t!" && sv == SAVE_PERMANENT
+
+    // Second prompt round cancelled with Esc emits Abort + CancelConnect + drive refresh.
+    assert a.hear(.AuthPrompt {
+        id: cid
+        round: 2u64
+        request: .Password { message: "Try again", default_user: "ana", default_domain: "", flags: ASK_PASSWORD }
+    })
+    a.take(.AuthWrite { which: .Password, change: type_change("wrong") })
+    a.take(.Cancel)
+    assert a.mode is .Browse
+    assert a.connecting is .None
+    assert wishes(mut a) == "aborta autenticación, cancela conexión, discos"
+}
+
+test "AuthCard question prompt defaults safely, preserves fingerprint lines, and handles completion" {
+    // Safe default choice uses normalised exact matching (never substring matching) and returns NONE when ambiguous.
+    assert safe_default_choice(["Log In Anyway", "Cancel Login"]) == 1u64
+    assert safe_default_choice(["Log In Anyway", "_Cancel Login"]) == 1u64
+    assert safe_default_choice(["Yes", "&No"]) == 1u64
+    assert safe_default_choice(["Cancel", "Continue"]) == 0u64
+    assert safe_default_choice(["Accept", "Decline"]) == 1u64
+    assert safe_default_choice(["Do not cancel", "Cancel"]) == 1u64
+    assert safe_default_choice(["Do not cancel", "Log In"]) == NONE
+    assert safe_default_choice(["Fortfahren", "Abbrechen"]) == NONE
+    assert safe_default_choice(["Continuer", "Annuler"]) == NONE
+    assert safe_default_choice([]) == NONE
+
+    // Fingerprint line wrapping preserves explicit newlines and sanitises control characters.
+    let fp = "Can't verify identity of 192.168.1.10.\nFingerprint:\nSHA256:abcdef0123456789\r\nContinue?\x07"
+    let wrapped = wrap_auth_lines(fp, 40u64)
+    assert wrapped.len() == 4u64
+    assert wrapped[1u64] == "Fingerprint:"
+    assert wrapped[2u64] == "SHA256:abcdef0123456789"
+    assert wrapped[3u64] == "Continue??"
+
+    let a = opened(["docs/"])
+    a.connect("sftp://192.168.1.10/srv")
+    let cid = if a.connecting is .Some(c) { c.id } else { 0u64 }
+    let _ = wishes(mut a)
+
+    // Ambiguous/translated choices default to NONE: Enter does NOT auto-submit anything until selected.
+    assert a.hear(.AuthPrompt {
+        id: cid
+        round: 1u64
+        request: .Question {
+            message: fp.clone()
+            choices: ["Fortfahren", "Abbrechen"]
+        }
+    })
+    assert a.focus is .Over
+    assert a.mode is .Auth { auth } && auth.question && auth.picked == NONE
+    a.key(.Enter, PLAIN_KEYS)
+    assert a.mode is .Auth { .. }
+    assert wishes(mut a) == ""
+    // Stepping selects explicitly and then Enter submits; Esc always aborts.
+    a.key(.Right, PLAIN_KEYS)
+    assert a.mode is .Auth { auth } && auth.picked == 0u64
+    a.key(.Right, PLAIN_KEYS)
+    assert a.mode is .Auth { auth } && auth.picked == 1u64
+    a.key(.Enter, PLAIN_KEYS)
+    assert a.mode is .Browse
+    assert wishes(mut a) == "responde opción 1"
+
+    // Recognised cancel choice defaults directly to Cancel Login; stepping selects Log In Anyway.
+    assert a.hear(.AuthPrompt {
+        id: cid
+        round: 2u64
+        request: .Question {
+            message: fp
+            choices: ["Log In Anyway", "Cancel Login"]
+        }
+    })
+    assert a.mode is .Auth { auth } && auth.picked == 1u64
+    a.key(.Left, PLAIN_KEYS)
+    assert a.mode is .Auth { auth } && auth.picked == 0u64
+    a.key(.Enter, PLAIN_KEYS)
+    assert a.mode is .Browse
+    assert wishes(mut a) == "responde opción 0"
+
+    // Constrained 480x320 viewport with 8 choices stays within the window and keeps choices hit-testable.
+    let many = AuthCard.open(cid, 3u64, "srv", .Question {
+        message: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8"
+        choices: ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Cancel"]
+    })
+    let (cw, ch) = auth_card_size(many, 480.0, 320.0)
+    assert cw <= 480.0 && ch <= 320.0
+    assert auth_spot(many, a.t, 480.0, 320.0, cw - 30.0, ch - 30.0) is .Choice { ix: 7u64 }
+
+    // Background failure while a subsequent prompt is open dismisses the card cleanly.
+    assert a.hear(.AuthPrompt {
+        id: cid
+        round: 4u64
+        request: .Password { message: "Pass", default_user: "", default_domain: "", flags: ASK_PASSWORD }
+    })
+    assert a.mode is .Auth { .. }
+    assert a.hear(.ConnectFailed { id: cid, uri: "sftp://192.168.1.10/srv", why: .AuthFailed })
+    assert a.mode is .Browse
+    assert a.connecting is .None
+    assert said(a) == "no se pudo conectar con 192.168.1.10/srv: falló la autenticación o se denegó el acceso"
+}
+
+test "native libgio helper start, immediate cancel, stalled bounded close and invalid URI are safe" {
+    provide { Sys, std.sys.Clock.Live } {
+        let avail = Sys.gio_available()
+        if avail != 0 {
+            let h = Sys.gio_start(b"sftp://127.0.0.1:1/")
+            assert h != 0u64
+            Sys.gio_cancel(h)
+            let st = Sys.gio_poll(h, 2_000u32)
+            assert st == 3
+            assert Sys.gio_close(h, 500u32) == 1
+        }
+        // Pre-DONE stalled backend detaches safely within its wait budget (no hang/UAF).
+        let stalled = Sys.gio_test_stall(250u32, 0)
+        assert stalled != 0u64
+        let t0 = std.perf.now_ns()
+        let joined = Sys.gio_close(stalled, 30u32)
+        let elapsed = std.perf.now_ns() - t0
+        assert joined == 0
+        assert elapsed < 180u64 * MS
+
+        // Post-DONE cleanup stall (state == DONE before thread teardown finishes) is ALSO bounded.
+        let post_stall = Sys.gio_test_stall(250u32, 1)
+        assert post_stall != 0u64
+        assert Sys.gio_poll(post_stall, 500u32) == 3
+        let t1 = std.perf.now_ns()
+        let joined_post = Sys.gio_close(post_stall, 30u32)
+        let elapsed_post = std.perf.now_ns() - t1
+        assert joined_post == 0
+        assert elapsed_post < 180u64 * MS
+
+        // Post-thread_exited stall (simulating a TLS destructor stalling after flag publication) is ALSO bounded.
+        let tls_stall = Sys.gio_test_stall(250u32, 2)
+        assert tls_stall != 0u64
+        assert Sys.gio_poll(tls_stall, 500u32) == 3
+        let t2 = std.perf.now_ns()
+        let joined_tls = Sys.gio_close(tls_stall, 30u32)
+        let elapsed_tls = std.perf.now_ns() - t2
+        assert joined_tls == 0
+        assert elapsed_tls < 180u64 * MS
+
+        // Let detached threads finish their sleep and drop their final refcounts cleanly.
+        std.sys.Clock.sleep(std.time.millis(300))
+        // Invalid/empty URI is rejected safely.
+        assert Sys.gio_start(b"") == 0u64
+    }
+}
+
+test "a remembered GVfs path counts as mounted only while its share is listed" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = real_dir(tmp.path())?.to_str_lossy()
+        let share = "$root/gvfs/dav:host=nas"
+        let inside = "$share/docs/a.txt"
+        let sibling = "$root/gvfs/dav:host=na/docs"
+        // No GVfs root at all.
+        assert Sys.gio_test_share_live(share) == 0
+        std.sys.Fs.create_dir("$root/gvfs")?
+        assert Sys.gio_test_share_live(share) == 0
+        std.sys.Fs.create_dir(share)?
+        assert Sys.gio_test_share_live(share) == 1
+        assert Sys.gio_test_share_live(inside) == 1
+        assert Sys.gio_test_share_live(sibling) == 0
+        std.sys.Fs.rename(share, "$root/gvfs/dav:host=other")?
+        assert Sys.gio_test_share_live(share) == 0
+        assert Sys.gio_test_share_live(inside) == 0
+        // A location with a path of its own, outside GVfs.
+        assert Sys.gio_test_share_live(b"/srv/files") == 1
+    }
+}
+
+test "a share that cannot be opened has the sidebar look again, a local folder does not" {
+    let share = path("/run/user/1000/gvfs/dav:host=nas")
+    let a = opened(["docs/"])
+    assert a.hear(.GvfsShares { gen: 1u64, list: [Drive { path: share.clone(), name: "nas", used: 0u64, free: 0u64, far: true, gvfs: true }] })
+    let _ = a.hear(.Drives { list: [Drive { path: path("/"), used: 1u64, free: 1u64 }] })
+    let _ = wishes(mut a)
+    a.go(path("/casa/docs"))
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: path("/casa/docs"), code: std.os.ENOENT, watch: -1 })
+    assert !a.weighing
+    a.go(share.join(b"sub"))
+    let _ = a.hear(.Failed { turn: a.pane.turn, path: share.join(b"sub"), code: std.os.ENOENT, watch: -1 })
+    assert a.weighing
+    assert a.hear(.GvfsShares { gen: 2u64, list: [] })
+    assert a.gvfs_drive(share) is .None
+}
+
+priv fn prompt_on_screen(move request: AuthRequest) -> (App, ui.Scene<Msg>) {
+    let a = opened(["docs/"])
+    let _ = a.resize(ui.Size { w: 1_000.0, h: 700.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ui.FakeShell {}
+    let start = ui.engine.HostEvent { kind: ui.engine.EV_HOTKEY, mods: 0u32, a: START.to_i32(), b: 0, t_ns: 0u64 }
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let _ = ui.engine.dispatch_host_event(start, mut w, mut a)
+    assert a.focus is .Keep
+    a.connect("sftp://192.168.1.10/srv")
+    let id = if a.connecting is .Some(c) { c.id } else { 0u64 }
+    assert a.hear(.AuthPrompt { id, round: 1u64, request: move request })
+    assert !(a.focus is .Keep)
+    // What the loop does after an answer from another thread: draw, then ask for the focus.
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let _ = ui.engine.dispatch_host_event(start, mut w, mut a)
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    (a, w)
+}
+
+test "a prompt that arrives on its own takes the keyboard and lets the loop rest" {
+    let (a, w) = prompt_on_screen(.Password { message: "Pass", default_user: "ana", default_domain: "", flags: ASK_PASSWORD })
+    assert a.focus is .Keep
+    assert w.focused() == auth_field_id(.Password)
+
+    let (b, z) = prompt_on_screen(.Question { message: "Unknown host", choices: ["Log In Anyway", "Cancel Login"] })
+    assert b.focus is .Keep
+    assert z.focused() == over_id(b)
+    z.input(mut b, .Key { key: .Enter, mods: ui.Mods {} })
+    assert b.mode is .Browse
+    assert wishes(mut b) == "conecta sftp://192.168.1.10/srv, responde opción 1"
+}

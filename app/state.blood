@@ -53,6 +53,22 @@ pub enum Want {
     Stop { id: u64 }
     /// A setting for the file.
     Keep { change: Change }
+    /// Mounts a remote server URI through `gio`.
+    Connect { id: u64, uri: str }
+    /// Cancels an in-flight remote connection request.
+    CancelConnect { id: u64 }
+    /// Replies to an interactive remote authentication or host-key prompt.
+    AuthReply { answer: AuthAnswer }
+}
+
+/// An in-flight connection to a remote server.
+pub struct PendingConnect {
+    id: u64
+    uri: str
+    label: str
+    began: u64
+    right: bool
+    turn: u64
 }
 
 /// A place in the history. `query` is what was being searched for in its subfolders.
@@ -122,6 +138,8 @@ pub enum Mode {
     Menu { x: f32, y: f32, items: Vec<Item>, at: u64, of: Option<std.path.OsPath> }
     /// Asking before what cannot be undone.
     Confirm { paths: Vec<std.path.OsPath>, yes: bool }
+    /// Asking for remote server credentials or host-key verification.
+    Auth { auth: AuthCard }
     /// The card of the settings, with the keyboard on one of them.
     Settings { at: u64 }
     /// Looking at what the cursor is on without opening it.
@@ -231,8 +249,25 @@ pub struct App {
     bin: std.path.OsPath
     places: Vec<Place> = []
     drives: Vec<Drive> = []
+    base_drives: Vec<Drive> = []
+    gvfs_drives: Vec<Drive> = []
     /// The disks were asked how full they are. One that hangs is not asked twice.
     weighing: bool = false
+    /// Another refresh was requested while one was already in flight.
+    weigh_again: bool = false
+    /// Active remote connection request and counter.
+    connect_seq: u64 = 0u64
+    connecting: Option<PendingConnect> = .None
+    /// True when the path bar was opened via "connect to server…".
+    connect_hint: bool = false
+    /// GVfs share paths currently being unmounted.
+    unmounting: Vec<std.path.OsPath> = []
+    /// Recently unmounted share roots that must not be re-cached by late arrivals or `take_off`.
+    unmounted_shares: Vec<std.path.OsPath> = []
+    /// Newest GVfs discovery snapshot generation applied.
+    gvfs_gen: u64 = 0u64
+    /// Every remote mount root claimed by each active errand, keyed by errand id.
+    errand_nets: Vec<(u64, Vec<std.bytes.Bytes>)> = []
 
     pane: Pane
     /// The last number given to a page, so an answer says which one it is about.
@@ -630,6 +665,8 @@ priv fn App.seen_at(a: App, path: std.path.OsPath) -> u64 {
 
 priv fn App.remember(mut a: App, move page: Page) {
     let path = page.path.clone()
+    for u in a.unmounted_shares { if is_under(path.view_of(), u.view_of()) { return } }
+    for u in a.unmounting { if is_under(path.view_of(), u.view_of()) { return } }
     a.memory.retain({ p => p.path != path })
     a.memory.push(move page)
     let held: u64 = 0u64
@@ -935,6 +972,10 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
             // Asking again at once would be a read of the whole folder at every step.
             a.pane.retry_at = a.now + std.num.max(SETTLE, a.pane.page.took * 4u64)
             a.settle()
+            // Nothing tells when a share is unmounted from outside, so one that fails is looked for again.
+            let shared = false
+            for d in a.gvfs_drives { if is_under(path.view_of(), d.path.view_of()) { shared = true } }
+            if shared { a.weigh() }
             a.turned_away(path, code)
             true
         }
@@ -955,17 +996,91 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
                 if !list[i].far { continue }
                 list[i].asked = a.now
                 // What a server said before counts until it speaks again.
-                for d in a.drives {
+                for d in a.base_drives {
                     if d.path != list[i].path { continue }
                     list[i].used = d.used
                     list[i].free = d.free
                     if d.asked != 0u64 { list[i].asked = d.asked }
                 }
             }
-            a.drives = move list
+            a.base_drives = move list
+            a.rebuild_drives()
+            if a.weigh_again {
+                a.weigh_again = false
+                a.weigh()
+            }
+            true
+        }
+        .GvfsShares { gen, list } => {
+            if gen > 0u64 && gen < a.gvfs_gen { return false }
+            if gen > a.gvfs_gen { a.gvfs_gen = gen }
+            for g in list { a.unmounted_shares.retain({ u => u != g.path }) }
+            a.gvfs_drives = move list
+            a.rebuild_drives()
+            true
+        }
+        .AuthPrompt { id, round, request } => a.open_auth(id, round, move request)
+        .Connected { id, uri, path } => {
+            let _ = uri
+            if a.mode is .Auth { auth } && auth.id == id { a.dismiss_auth() }
+            a.unmounted_shares.retain({ u => !is_under(path.view_of(), u.view_of()) })
+            a.weigh()
+            if a.connecting is .Some(c) && c.id == id {
+                let pending = a.connecting.take()
+                if pending is .Some(p) {
+                    if p.right == a.right && p.turn == a.pane.turn {
+                        a.go(path)
+                    } else {
+                        a.tell(fill(a.t.remote.connected, [p.label]), false)
+                    }
+                }
+            }
+            true
+        }
+        .ConnectFailed { id, uri, why } => {
+            let _ = uri
+            if a.mode is .Auth { auth } && auth.id == id { a.dismiss_auth() }
+            if a.connecting is .Some(c) && c.id == id {
+                let pending = a.connecting.take()
+                if pending is .Some(p) && !(why is .Cancelled) {
+                    a.tell(fill(a.t.remote.cannot_connect, [p.label, a.t.remote_reason(why)]), true)
+                }
+                a.weigh()
+                return true
+            }
+            false
+        }
+        .Unmounted { path, why, gen } => {
+            let label = if a.gvfs_drive(path) is .Some(d) { d.label(a.t) } else { gvfs_label(leaf(path)) }
+            a.unmounting.retain({ p => p != path })
+            a.weigh()
+            match why {
+                .None => {
+                    if gen > a.gvfs_gen { a.gvfs_gen = gen }
+                    a.gvfs_drives.retain({ d => d.path != path })
+                    a.rebuild_drives()
+                    let seen = false
+                    for u in a.unmounted_shares { if u == path { seen = true } }
+                    if !seen { a.unmounted_shares.push(path.clone()) }
+                    a.tell(fill(a.t.remote.unmounted, [label]), false)
+                    a.leave_unmounted(path)
+                    a.memory.retain({ p => !is_under(p.path.view_of(), path.view_of()) })
+                }
+                .Some(err) => {
+                    a.tell(fill(a.t.remote.cannot_unmount, [label, a.t.remote_reason(err)]), true)
+                }
+            }
             true
         }
         .Weighed { path, space } => {
+            for i in 0u64..a.base_drives.len() {
+                if a.base_drives[i].path != path { continue }
+                a.base_drives[i].asked = if space is .Some(_) { 0u64 } else { 1u64 }
+                if space is .Some((used, free)) {
+                    a.base_drives[i].used = used
+                    a.base_drives[i].free = free
+                }
+            }
             for i in 0u64..a.drives.len() {
                 if a.drives[i].path != path { continue }
                 // One that answers with an error is not there either.
@@ -1093,6 +1208,7 @@ priv fn App.finished(mut a: App, id: u64, move o: Outcome) {
     let errand = Errand {}
     for e in a.errands { if e.id == id { errand = e } }
     a.errands.retain({ e => e.id != id })
+    a.errand_nets.retain({ pair => pair.0 != id })
     let Outcome { text, bad, undo, dir, names } = move o
     let changed = !(undo is .Nothing)
     // What was cut is no longer where the clipboard says, unless something else was copied since.
@@ -1142,18 +1258,158 @@ pub fn App.let_go(mut a: App) {
 
 /// Asks how full the disks are, and which there are.
 pub fn App.weigh(mut a: App) {
-    if a.weighing { return }
+    if a.weighing {
+        a.weigh_again = true
+        return
+    }
     a.weighing = true
     a.wants.push(.Ask { what: .Drives })
 }
 
+priv fn App.rebuild_drives(mut a: App) {
+    let out: Vec<Drive> = []
+    for d in a.base_drives { out.push(d.clone()) }
+    for g in a.gvfs_drives {
+        let seen = false
+        for d in out { if d.path == g.path { seen = true } }
+        if !seen { out.push(g.clone()) }
+    }
+    a.drives = move out
+}
+
+pub fn App.gvfs_drive(a: App, path: std.path.OsPath) -> Option<Drive> {
+    for d in a.drives { if d.gvfs && d.path == path { return .Some(d.clone()) } }
+    .None
+}
+
+pub fn App.is_unmounting(a: App, path: std.path.OsPath) -> bool {
+    for p in a.unmounting { if p == path { return true } }
+    false
+}
+
+priv fn App.busy_on_share(a: App, path: std.path.OsPath) -> bool {
+    for pair in a.errand_nets {
+        for net in pair.1 {
+            let nb = net.view_of()
+            if is_under(nb, path.view_of()) || is_under(path.view_of(), nb) || std.bytes.eq(nb, b"?") { return true }
+        }
+    }
+    false
+}
+
+/// Every remote mount root touched by `paths`, for symmetric unmount exclusion.
+/// Only paths inside a remote pane that match no known remote drive receive the `?` wildcard.
+priv fn App.shares_of(a: App, paths: Vec<std.path.OsPath>) -> Vec<std.bytes.Bytes> {
+    let out: Vec<std.bytes.Bytes> = []
+    for p in paths {
+        let matched = false
+        for d in a.drives {
+            if !d.far { continue }
+            if is_under(p.view_of(), d.path.view_of()) {
+                matched = true
+                if !holds_name(out, d.path.view_of()) { out.push(bytes_of(d.path.view_of())) }
+            }
+        }
+        if matched || holds_name(out, b"?") { continue }
+        if a.pane.page.list.guard.far && is_under(p.view_of(), a.pane.page.path.view_of())
+            || a.other is .Some(o) && o.page.list.guard.far && is_under(p.view_of(), o.page.path.view_of())
+        {
+            out.push(bytes_of(b"?"))
+        }
+    }
+    out
+}
+
+priv fn App.touches_unmounting(a: App, nets: Vec<std.bytes.Bytes>) -> bool {
+    if a.unmounting.len() == 0u64 { return false }
+    for net in nets {
+        let nb = net.view_of()
+        if std.bytes.eq(nb, b"?") { return true }
+        for u in a.unmounting {
+            if is_under(nb, u.view_of()) || is_under(u.view_of(), nb) { return true }
+        }
+    }
+    false
+}
+
+/// Starts mounting a validated remote URI through the dedicated connector worker.
+pub fn App.connect(mut a: App, uri: str) {
+    if a.mode is .Auth { .. } { a.auth_cancel() }
+    if a.connecting is .Some(old) { a.wants.push(.CancelConnect { id: old.id }) }
+    a.connect_seq += 1u64
+    let id = a.connect_seq
+    let label = safe_uri_label(uri)
+    a.connecting = .Some(PendingConnect { id, uri: uri.clone(), label, began: a.now, right: a.right, turn: a.pane.turn })
+    a.wants.push(.Connect { id, uri: uri.clone() })
+}
+
+/// Cancels an in-flight connection and refreshes discovery in case the daemon finished mounting.
+pub fn App.cancel_connect(mut a: App) {
+    let .Some(c) = a.connecting.take() else { return }
+    if a.mode is .Auth { auth } && auth.id == c.id {
+        let round = auth.round
+        a.dismiss_auth()
+        a.wants.push(.AuthReply { answer: .Abort { id: c.id, round } })
+    }
+    a.wants.push(.CancelConnect { id: c.id })
+    a.weigh()
+}
+
+/// Unmounts a verified GVfs share from the side bar.
+pub fn App.unmount(mut a: App, path: std.path.OsPath) {
+    let .Some(d) = a.gvfs_drive(path) else { return }
+    if a.is_unmounting(path) { return }
+    let label = d.label(a.t)
+    if a.busy_on_share(path) {
+        a.tell(fill(a.t.remote.cannot_unmount, [label, a.t.in_use.clone()]), true)
+        return
+    }
+    a.unmounting.push(path.clone())
+    a.tell(fill(a.t.remote.unmounting, [label]), false)
+    a.wants.push(.Ask { what: .Unmount { path: path.clone() } })
+}
+
+/// Moves visible panes and inactive tabs out of an unmounted GVfs share so recovery stays clean.
+priv fn App.leave_unmounted(mut a: App, path: std.path.OsPath) {
+    let home = a.home.clone()
+    a.in_both({ mut a =>
+        for i in 0u64..a.pane.tabs.len() {
+            if i != a.pane.tab && is_under(a.pane.tabs[i].stop.path.view_of(), path.view_of()) {
+                a.pane.tabs[i] = Tab.at(home.clone())
+            }
+        }
+        let going_in = if a.pane.trip is .Some(t) { is_under(t.path.view_of(), path.view_of()) } else { false }
+        let here_in = is_under(a.pane.page.path.view_of(), path.view_of())
+        if going_in || here_in {
+            if here_in {
+                // Prevent asynchronous arrival of `home` from logging or re-caching the unmounted page.
+                a.forget_hunt()
+                a.pane.opened = false
+            }
+            a.travel(Trip { path: home.clone() })
+        }
+    })
+}
+
 pub fn App.start(mut a: App, move job: Job, errand: Errand) {
+    let _ = a.try_start(move job, errand)
+}
+
+/// Starts a job unless it touches a share currently being unmounted. Returns false when rejected.
+pub fn App.try_start(mut a: App, move job: Job, errand: Errand) -> bool {
+    let task = Task.new(a.jobs + 1u64, std.bytes.Bytes.new(), move job)
+    let nets = a.shares_of(task.claim.touch)
+    if a.touches_unmounting(nets) {
+        a.tell(a.t.in_use.clone(), true)
+        return false
+    }
     a.jobs += 1u64
-    a.errands.push(Errand { id: a.jobs, began: a.now, what: job.doing(), ..errand })
-    let task = Task.new(a.jobs, std.bytes.Bytes.new(), move job)
+    a.errands.push(Errand { id: a.jobs, began: a.now, what: task.job.doing(), ..errand })
     task.tongue = a.tongue
     task.claim.net = a.server_of(task.claim.touch)
+    if nets.len() > 0u64 { a.errand_nets.push((a.jobs, move nets)) }
     a.wants.push(.Do { task: move task })
+    true
 }
 
 /// The server some of these are in, or nothing.

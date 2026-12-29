@@ -12,7 +12,7 @@ impl ui.App<Msg> for App {
             .Keep => ()
             .List => cmds.focus(list_id(a.right))
             .Query => cmds.focus(query_id())
-            .Field => cmds.focus(if a.mode is .Path { path_id() } else if a.mode is .Pack { .. } { crate_field_id() } else if a.mode is .Batch { batch } { batch_field_id(batch.at_second) } else { name_id(a.right) })
+            .Field => cmds.focus(if a.mode is .Path { path_id() } else if a.mode is .Auth { auth } { auth_field_id(auth.at) } else if a.mode is .Pack { .. } { crate_field_id() } else if a.mode is .Batch { batch } { batch_field_id(batch.at_second) } else { name_id(a.right) })
             .Over => cmds.focus(over_id(a))
         }
         a.focus = .Keep
@@ -277,6 +277,19 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
                 .Rest { quest } => l.tell_finder(asker(quest), .Rest)
                 .Print { models } => l.want(models)
                 .Keep { change } => l.keep(change)
+                .Connect { id, uri } => {
+                    l.connect_id.store(id, .Release)
+                    let _ = l.connects.send(ConnectAsk { id, uri })
+                }
+                .CancelConnect { id } => {
+                    if l.connect_id.load(.Acquire) == id {
+                        l.connect_id.store(0u64, .Release)
+                        l.cancel_gio_active()
+                    }
+                }
+                .AuthReply { answer } => {
+                    let _ = l.auth_replies.send(move answer)
+                }
             }
         }
     }
@@ -345,11 +358,24 @@ pub fn main() -> u8 {
         let l = Line.new(move bin)
         l.config = config.clone()
         l.home = home.clone()
+        l.gio_env = gio_env_map()
         a.places = places(home_text, l.net_list())
         a.add_favourites()
         a.now = began
         a.zone = Zone.load(std.sys.Clock.wall().ns / 1_000_000_000)
-        if std.sys.Env.arg_bytes(0u64) is .Some(given) { a.go(path_from(shown_name(given.view_of()), home, working_dir())) }
+        if std.sys.Env.arg_bytes(0u64) is .Some(given) {
+            match parse_path_input(shown_name(given.view_of()), home, working_dir()) {
+                .Local { path } => a.go(path)
+                .Remote { uri } => {
+                    a.go(home)
+                    a.connect(uri)
+                }
+                .BadUri { why } => {
+                    a.go(home)
+                    a.tell(a.t.remote_problem(why), true)
+                }
+            }
+        }
         else if a.settings.resume { a.resume() } else { a.go(home) }
         a.weigh()
         if a.settings.theme is .System {
@@ -360,7 +386,16 @@ pub fn main() -> u8 {
 
         scope {
             // Reading starts before there is a window to show it in.
-            for want in std.mem.replace(mut a.wants, []) { if want is .Ask { what } { let _ = l.send(what) } }
+            for want in std.mem.replace(mut a.wants, []) {
+                match want {
+                    .Ask { what } => { let _ = l.send(what) }
+                    .Connect { id, uri } => {
+                        l.connect_id.store(id, .Release)
+                        let _ = l.connects.send(ConnectAsk { id, uri: uri.clone() })
+                    }
+                    _ => ()
+                }
+            }
             let one = fork { reader(l) }
             let two = fork { reader(l) }
             let three = fork { reader(l) }
@@ -373,6 +408,7 @@ pub fn main() -> u8 {
             let eleven = fork { printer(l) }
             let twelve = fork { printer(l) }
             let thirteen = fork { finder(l, 1u64) }
+            let fourteen = fork { connector(l) }
             // The window needs the list of the system's fonts, which takes a while to load.
             let five = fork { let _ = Fonts.load() }
 
@@ -404,6 +440,7 @@ pub fn main() -> u8 {
             if trace { st.sum_up() }
             sh.close()
             l.look_away()
+            l.stop_gio()
             if a.settings.resume { for c in a.farewell() { l.keep(c) } }
             // Nobody is left to say it to if this goes wrong.
             let _ = l.write_kept()
@@ -433,6 +470,7 @@ pub fn main() -> u8 {
             eleven.join_ok()
             twelve.join_ok()
             thirteen.join_ok()
+            fourteen.join_ok()
         }
         Line.release(move l)
     }

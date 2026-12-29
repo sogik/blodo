@@ -17,6 +17,7 @@ Package {
             "access"
             "faccessat"
             "blood_codec_*"
+            "blood_gio_*"
             "blood_linux_files_held"
             "blood_linux_files_read"
             "blood_linux_stage_files"
@@ -45,7 +46,7 @@ Package {
             "unlink"
         ]
         linux: Link {
-            c_sources: ["codec_linux.c"]
+            c_sources: ["codec_linux.c", "gio_linux.c"]
             c_flags: ["-std=c23"]
             libs: ["deflate", "z", "zstd", "lzma"]
         }

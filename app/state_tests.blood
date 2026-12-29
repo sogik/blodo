@@ -60,7 +60,8 @@ priv fn wishes(mut a: App) -> str {
                 .Drives => "discos"
                 .Open { path: p } => "abre ${p.to_str_lossy()}"
                 .Terminal { path: p } => "terminal ${p.to_str_lossy()}"
-                .Weigh { .. } | .DiskBin { .. } | .Links { .. } => "servidor"
+                .Weigh { .. } | .DiskBin { .. } | .Links { .. } | .ScanGvfs { .. } => "servidor"
+                .Unmount { path: p } => "desmonta ${p.to_str_lossy()}"
                 .Colours => "mira los colores"
                 .Keep => "escribe los ajustes"
                 .View { path: p, page, .. } => "mira ${p.to_str_lossy()}${if page > 0u64 { " por la ${page + 1u64}" } else { "" }}"
@@ -89,6 +90,13 @@ priv fn wishes(mut a: App) -> str {
             .Rest { .. } => "deja de buscar"
             .Print { models } => "fotos de ${paths_text(Vec.from_fn<std.path.OsPath>(models.len(), { i => models[i].path.clone() }))}"
             .Keep { change } => "ajusta ${change.key}${if change.word is .Some(on) { if on { " +" } else { " -" } } else { "" }} = ${change.value}"
+            .Connect { uri, .. } => "conecta $uri"
+            .CancelConnect { .. } => "cancela conexión"
+            .AuthReply { answer } => match answer {
+                .Password { anonymous, .. } => if anonymous { "responde anónimo" } else { "responde credenciales" }
+                .Question { choice, .. } => "responde opción $choice"
+                .Abort { .. } => "aborta autenticación"
+            }
         })
     }
     out

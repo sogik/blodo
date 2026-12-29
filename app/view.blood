@@ -32,6 +32,14 @@ pub enum Msg {
     Answer { yes: bool }
     Undo
     StopJob { id: u64 }
+    CancelConnect
+    /// Interactive remote authentication / host-key verification card actions.
+    AuthWrite { which: AuthField, change: ui.FieldChange }
+    AuthTab { back: bool }
+    AuthAnon
+    AuthRemember
+    AuthChoice { ix: u64 }
+    AuthStep { back: bool }
     /// The format of the archive that is being named: a certain one, or the next.
     PackAs { form: Form }
     NextFormat { back: bool }
@@ -80,7 +88,7 @@ pub fn query_id() -> ui.Id { ui.Id.root().child("root").child("all").child("bar"
 pub fn path_id() -> ui.Id { ui.Id.root().child("root").child("all").child("bar").child("path") }
 pub fn name_id(right: bool) -> ui.Id { list_id(right).child("name").child("field") }
 /// The menu, the question, the settings or the preview, which take the keyboard while they cover the list.
-pub fn over_id(a: App) -> ui.Id { ui.Id.root().child("root").child(match a.mode { .Menu { .. } => "menu", .Settings { .. } => "settings", .Help => "help", .Preview => "preview", _ => "confirm" }) }
+pub fn over_id(a: App) -> ui.Id { ui.Id.root().child("root").child(match a.mode { .Menu { .. } => "menu", .Auth { .. } => "auth", .Settings { .. } => "settings", .Help => "help", .Preview => "preview", _ => "confirm" }) }
 
 priv fn fixed(w: f32, h: f32, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style } }
 
@@ -146,6 +154,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         match a.mode {
             .Menu { x, y, items, at, .. } => menu(look, x, y, items, at, mut v)
             .Confirm { paths, yes } => confirm(a, look, paths, yes, mut v)
+            .Auth { auth } => auth_card(a, look, auth, mut v)
             .Pack { ways, .. } => crate_card(a, look, ways, mut v)
             .Batch { batch } => batch_card(a, look, batch, mut v)
             .Settings { at } => sheet(a, look, at, mut v)
@@ -203,7 +212,8 @@ priv fn bar(a: App, look: Look, mut v: ui.View<Msg>) {
         arrow(look, "up", "↑", 17.0, a.can_go_up(), .Up, mut v)
         v.spacer("s1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
         if a.mode is .Path {
-            v.text_field("path", a.t.path_hint, a.field, field_look(look, .Fill, look.blood, a.field.value.len == 0u64, mut v), { move c => .Written { change: move c } })
+            let hint = if a.connect_hint { a.t.remote.connect_hint } else { a.t.path_hint }
+            v.text_field("path", hint, a.field, field_look(look, .Fill, look.blood, a.field.value.len == 0u64, mut v), { move c => .Written { change: move c } })
             v.on_key(.Enter, ui.Mods {}, .Accept)
         } else { crumbs_row(a, look, mut v) }
         v.spacer("s2", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
@@ -297,7 +307,10 @@ pub fn crumbs_that_fit(list: Vec<Crumb>, room: f32) -> (bool, u64) {
 priv fn crumbs_row(a: App, look: Look, mut v: ui.View<Msg>) {
     let pill = v.style(ui.Style { bg: .Some(look.paper), border_w: 1.0, border: .Some(look.line), hover_border: .Some(look.edge), radius: 3.0, clip_children: true })
     let rev = ui.Stamp.stamp((a.chrome_stamp(), a.pane.page.path.view_of(), a.home.view_of(), a.drives.len()))
-    for d in a.drives { rev = ui.stamp_mix(rev, ui.Stamp.stamp(d.path.view_of())) }
+    for d in a.drives {
+        let nb: [u8] = d.name
+        rev = ui.stamp_mix(rev, ui.Stamp.stamp((d.path.view_of(), nb)))
+    }
     v.row_rev("crumbs", rev, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: pill }) { mut v =>
         let list = a.crumbs()
         let n = list.len()
@@ -339,7 +352,9 @@ priv fn side(a: App, look: Look, mut v: ui.View<Msg>) {
     }
     for d in a.drives {
         // The text changes when an outstanding request crosses the timeout, even without a reply.
+        let nb: [u8] = d.name
         rev = ui.stamp_mix(rev, ui.Stamp.stamp((d.path.view_of(), d.used, d.free, d.silent(a.now))))
+        rev = ui.stamp_mix(rev, ui.Stamp.stamp(nb))
     }
     v.col_rev("side", rev, ui.Box { w: .Fixed { pt: SIDE }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         block(mut v, SIDE - 1.0, 0.0, 1.0, a.size.h, look.line)
@@ -601,8 +616,8 @@ priv fn void(look: Look, what: str, how: str, w: f32, h: f32, mut v: ui.View<Msg
 priv fn foot(a: App, look: Look, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(look.panel), clip_children: true })
     let box = ui.Box { h: .Fixed { pt: FOOT }, align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0), style: ground }
-    // Trips, notices, job progress and hunts have their own time- or input-dependent text.
-    if a.pane.trip is .Some(_) || a.note is .Some(_) || a.errands.len() > 0u64 || a.pane.hunt.on {
+    // Trips, notices, job progress, connections and hunts have their own time- or input-dependent text.
+    if a.pane.trip is .Some(_) || a.connecting is .Some(_) || a.note is .Some(_) || a.errands.len() > 0u64 || a.pane.hunt.on {
         v.row("foot", box) { mut v => foot_contents(a, look, mut v) }
         return
     }
@@ -626,6 +641,9 @@ priv fn foot_contents(a: App, look: Look, mut v: ui.View<Msg>) {
     let text = if a.pane.trip is .Some(t) && a.now >= a.pane.asked_at + SLOW_AFTER {
             fill(if a.now < a.pane.asked_at + LATE_AFTER { a.t.reading } else { a.t.late }, [if t.path.is_empty() { a.t.the_bin.clone() } else { line_of(leaf(t.path)) }])
         }
+        else if a.connecting is .Some(c) {
+            fill(a.t.remote.connecting, [c.label.clone()])
+        }
         else if a.note is .Some(n) {
             undo = n.undo
             color = if n.bad { look.bright } else { look.text }
@@ -633,8 +651,9 @@ priv fn foot_contents(a: App, look: Look, mut v: ui.View<Msg>) {
         } else if job is .Some(e) { a.progress_text(e) } else { a.summary() }
     v.stack("say", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => say(mut v, text, 0.0, 0.0, 4_000.0, FOOT - 1.0, color, font(SMALL)) }
     if undo { small_button(look, "undo", a.t.undo, .Undo, mut v) }
+    if a.connecting is .Some(_) { small_button(look, "cancel_connect", a.t.cancel, .CancelConnect, mut v) }
     if job is .Some(e) { small_button(look, "stop", a.t.stop, .StopJob { id: e.id }, mut v) }
-    if undo || job is .Some(_) { () } else if a.pane.hunt.on { small_button(look, "dig", a.t.this_folder, .Dig { on: false }, mut v) }
+    if undo || job is .Some(_) || a.connecting is .Some(_) { () } else if a.pane.hunt.on { small_button(look, "dig", a.t.this_folder, .Dig { on: false }, mut v) }
     else if a.pane.query.value.len > 0u64 && !a.in_bin() { small_button(look, "dig", a.t.subfolders, .Dig { on: true }, mut v) }
     quiet_button(look, "view", if a.settings.grid { a.t.as_list } else { a.t.as_grid }, .ShowAs { grid: !a.settings.grid }, mut v)
     v.spacer("s1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
@@ -800,6 +819,24 @@ priv fn choice(look: Look, label: str, x: f32, y: f32, w: f32, on: bool, mut v: 
 // What each message does
 
 pub fn App.take(mut a: App, move msg: Msg) {
+    if a.mode is .Auth { .. } {
+        match move msg {
+            .Start => ()
+            .Key { key, mods } => a.key(key, mods)
+            .Accept => a.accept()
+            .Cancel => a.cancel()
+            .KeepWriting => { a.focus = .Field }
+            .CancelConnect => a.auth_cancel()
+            .AuthWrite { which, change } => a.auth_write(which, change)
+            .AuthTab { back } => a.auth_tab(back)
+            .AuthAnon => a.auth_toggle_anon()
+            .AuthRemember => a.auth_toggle_remember()
+            .AuthChoice { ix } => a.auth_pick(ix)
+            .AuthStep { back } => a.auth_step(back)
+            _ => ()
+        }
+        return
+    }
     match move msg {
         // It also stands for a change of focus the loop could not make on its own.
         .Start => { if a.focus is .Keep { a.focus = .List } }
@@ -878,6 +915,16 @@ pub fn App.take(mut a: App, move msg: Msg) {
             a.focus = .List
             a.wants.push(.Stop { id })
         }
+        .CancelConnect => {
+            a.focus = .List
+            a.cancel_connect()
+        }
+        .AuthWrite { which, change } => a.auth_write(which, change)
+        .AuthTab { back } => a.auth_tab(back)
+        .AuthAnon => a.auth_toggle_anon()
+        .AuthRemember => a.auth_toggle_remember()
+        .AuthChoice { ix } => a.auth_pick(ix)
+        .AuthStep { back } => a.auth_step(back)
         .Dig { on } => {
             if on { a.dig() } else { a.stop_hunt(true) }
             a.focus = .Query

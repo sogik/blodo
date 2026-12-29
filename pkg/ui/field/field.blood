@@ -28,6 +28,10 @@ struct FieldStack {
 
 pub struct TextField {
     read_only: bool = false
+    /// Masks rendered text as bullets and blocks clipboard copy/cut, undo retention and IME preedit.
+    /// Word navigation and word deletion intentionally operate on the uniform bullet mask so they
+    /// never reveal word boundaries inside a secret.
+    secret: bool = false
     // AppKit may send a preedit clear immediately before the commit.
     ended_preedit: bool = false
     value: str = ""
@@ -106,6 +110,59 @@ pub fn TextField.selected(f: TextField) -> str {
     f.value[f.selection.start()..f.selection.end()].clone()
 }
 
+/// Bullet mask (`•`, 3 UTF-8 bytes per grapheme cluster) so cleartext never enters scene buffers.
+pub fn TextField.masked_value(f: TextField) -> str {
+    let out = ""
+    let at: u64 = 0u64
+    while at < f.value.len {
+        at = f.value.next_grapheme(at)
+        out.push("•")
+    }
+    out
+}
+
+/// Maps a UTF-8 byte offset in `f.value` to the corresponding byte offset in `f.masked_value()`.
+@budget(max_heap_allocs: 0)
+pub fn TextField.mask_offset(f: TextField, raw_byte: u64) -> u64 {
+    let limit = if raw_byte < f.value.len { raw_byte } else { f.value.len }
+    let at: u64 = 0u64
+    let count: u64 = 0u64
+    while at < limit {
+        at = f.value.next_grapheme(at)
+        count += 1u64
+    }
+    count * 3u64
+}
+
+/// Maps a UTF-8 byte offset in `f.masked_value()` back to the grapheme byte offset in `f.value`.
+@budget(max_heap_allocs: 0)
+pub fn TextField.unmask_offset(f: TextField, masked_byte: u64) -> u64 {
+    let target = masked_byte / 3u64
+    let at: u64 = 0u64
+    let count: u64 = 0u64
+    while count < target && at < f.value.len {
+        at = f.value.next_grapheme(at)
+        count += 1u64
+    }
+    at
+}
+
+@budget(max_heap_allocs: 0)
+pub fn TextField.mask_selection(f: TextField) -> ui.doc.Selection {
+    ui.doc.Selection {
+        anchor: f.mask_offset(f.selection.anchor)
+        caret: f.mask_offset(f.selection.caret)
+    }
+}
+
+pub fn TextField.unmask_change(f: TextField, move change: FieldChange) -> FieldChange {
+    let sel = ui.doc.Selection {
+        anchor: f.unmask_offset(change.selection.anchor)
+        caret: f.unmask_offset(change.selection.caret)
+    }
+    FieldChange { selection: sel, ..move change }
+}
+
 @budget(max_heap_allocs: 0)
 fn field_boundary(s: str, at: u64, forward: bool) -> u64 {
     ui.doc.boundary(s, at, if forward { .After } else { .Before })
@@ -156,7 +213,7 @@ fn field_splice(s: str, lo: u64, hi: u64, text: str) -> str {
 }
 
 pub fn TextField.preedit(mut f: TextField, text: str, start: u64, end: u64) {
-    if f.read_only { return }
+    if f.read_only || f.secret { return }
     f.ended_preedit = f.marked_line.len > 0
     f.unmark()
     f.group = .Separate
@@ -183,7 +240,7 @@ fn field_edit(mut f: TextField, lo: u64, hi: u64, text: str, kind: FieldEdit, ns
     }
     let merge = kind != .Separate && f.group == kind && f.selection.is_empty()
         && ns >= f.last_edit_ns && ns - f.last_edit_ns <= FIELD_GROUP_NS
-    if !merge { f.undo_stack.remember(f.value, f.selection) }
+    if !f.secret && !merge { f.undo_stack.remember(f.value, f.selection) }
     f.redo_stack = FieldStack {}
     f.group = kind
     f.last_edit_ns = ns
@@ -213,6 +270,7 @@ pub fn TextField.paste(mut f: TextField, text: str) -> FieldAction {
 
 /// Call only after the host successfully copies `selected()` to the clipboard.
 pub fn TextField.cut(mut f: TextField) -> FieldAction {
+    if f.secret { return .Handled }
     let s = f.selection
     field_edit(mut f, s.start(), s.end(), "", .Separate, 0)
 }
@@ -240,7 +298,7 @@ pub fn TextField.commit_ime(mut f: TextField, text: str, ns: u64) -> FieldAction
 }
 
 fn field_history(mut f: TextField, redo: bool) -> FieldAction {
-    if f.read_only { return .Handled }
+    if f.read_only || f.secret { return .Handled }
     f.blur()
     let item = if redo { f.redo_stack.take() } else { f.undo_stack.take() }
     let .Some(snapshot) = item else { return .Handled }

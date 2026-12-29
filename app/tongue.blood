@@ -53,6 +53,47 @@ pub struct UndoTexts {
     copies_left: str
 }
 
+/// What connecting to or unmounting a network server says.
+@derive(std.Json)
+pub struct RemoteTexts {
+    connect: str
+    connect_hint: str
+    unmount: str
+    /// 0: the server label.
+    connecting: str
+    connected: str
+    unmounting: str
+    unmounted: str
+    /// 0: the server label, 1: why.
+    cannot_connect: str
+    cannot_unmount: str
+    bad_scheme: str
+    bad_host: str
+    has_password: str
+    bad_chars: str
+    auth_required: str
+    auth_failed: str
+    unsupported: str
+    no_fuse: str
+    unreachable: str
+    failed: str
+}
+
+/// What the remote authentication and host-key verification card says.
+@derive(std.Json)
+pub struct AuthTexts {
+    /// 0: the server label.
+    title: str
+    verify: str
+    domain: str
+    user: str
+    password: str
+    anonymous: str
+    remember: str
+    connect: str
+    too_long: str
+}
+
 /// Everything the window says, but for the names of files. `{0}`, `{1}`… stand for what `fill` puts
 /// there.
 @derive(std.Json)
@@ -408,6 +449,8 @@ pub struct Texts {
     item_erased: Noun
     item_gone: Noun
     undoing: UndoTexts
+    remote: RemoteTexts
+    auth: AuthTexts
     /// 0: the archive, 1: how much there was, 2: how much it takes, 3: `except`.
     packed: str
     pack_stopped: str
@@ -442,4 +485,28 @@ pub fn fill(text: str, with: [str]) -> str {
         }
     }
     out
+}
+
+pub fn Texts.remote_problem(t: Texts, why: RemoteProblem) -> str {
+    match why {
+        .Unsupported => t.remote.bad_scheme.clone()
+        .BadHost => t.remote.bad_host.clone()
+        .HasPassword => t.remote.has_password.clone()
+        .BadChars => t.remote.bad_chars.clone()
+    }
+}
+
+pub fn Texts.remote_reason(t: Texts, why: RemoteError) -> str {
+    match why {
+        .MissingProgram => fill(t.no_program, ["gio"])
+        .AuthRequired => t.remote.auth_required.clone()
+        .AuthFailed => t.remote.auth_failed.clone()
+        .Unsupported => t.remote.unsupported.clone()
+        .NoFuse => t.remote.no_fuse.clone()
+        .Busy => t.in_use.clone()
+        .Unreachable => t.remote.unreachable.clone()
+        .TimedOut => t.too_long.clone()
+        .Cancelled => t.stopped.clone()
+        .Failed => t.remote.failed.clone()
+    }
 }
