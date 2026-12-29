@@ -68,34 +68,36 @@ prof_dir="$tmp/prof"
 mkdir -p "$prof_dir" "$tmp/bin" "$tmp/shots-out" "$tmp/home" "$tmp/work" "$tmp/trash"
 ln -s "$root/app/assets" "$tmp/bin/assets"
 
-# 1. Instrumented build in an isolated cache so the normal Blood cache stays clean.
-#    Only the downloaded packages are copied over.
-for cache in cache-gen cache-use; do
-    mkdir -p "$tmp/$cache/blood/v1"
-    cp -a "${XDG_CACHE_HOME:-$HOME/.cache}/blood/v1/pkgs" "$tmp/$cache/blood/v1/pkgs"
-done
-XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
-    blood build explorer.shots.main --opt 2 -o "$tmp/bin/shots"
-XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
-    blood build explorer.optest.main --opt 2 -o "$tmp/bin/optest"
+# 1. Instrumented build in an isolated Blood DB so the normal workspace cache stays clean.
+#    CI can point EXPLORER_PGO_GEN_DB at a cached directory to reuse unchanged instrumented units.
+gen_db="${EXPLORER_PGO_GEN_DB:-$tmp/gen-db}"
+mkdir -p "$gen_db" "$tmp/use-db"
+EXPLORER_PGO_GEN=1 \
+    blood build --db "$gen_db" explorer.shots.main --opt 2 -o "$tmp/bin/shots"
+EXPLORER_PGO_GEN=1 \
+    blood build --db "$gen_db" explorer.optest.main --opt 2 -o "$tmp/bin/optest"
 
 # 2. Headless PGO training: real UI scenes + archive compression/extraction/copy.
 python3 "$root/tools/tests/demo.py" "$tmp/home" >/dev/null
-"$tmp/bin/shots" "$tmp/shots-out" "$tmp/home" >/dev/null 2>&1
+LLVM_PROFILE_FILE="$prof_dir/default_%m_%p.profraw" \
+    "$tmp/bin/shots" "$tmp/shots-out" "$tmp/home" >/dev/null 2>&1
 
 cp -a "$root/app" "$tmp/work/sample"
 for ext in zip tar tar.gz tar.zst tar.xz; do
-    "$tmp/bin/optest" "$tmp/trash" pack - "$tmp/work" "train.$ext" sample >/dev/null 2>&1
-    "$tmp/bin/optest" "$tmp/trash" unpack - - "$tmp/work/train.$ext" >/dev/null 2>&1
+    LLVM_PROFILE_FILE="$prof_dir/default_%m_%p.profraw" \
+        "$tmp/bin/optest" "$tmp/trash" pack - "$tmp/work" "train.$ext" sample >/dev/null 2>&1
+    LLVM_PROFILE_FILE="$prof_dir/default_%m_%p.profraw" \
+        "$tmp/bin/optest" "$tmp/trash" unpack - - "$tmp/work/train.$ext" >/dev/null 2>&1
     rm -f "$tmp/work/train.$ext"
 done
 mkdir -p "$tmp/work/copied"
-"$tmp/bin/optest" "$tmp/trash" copy - "$tmp/work/copied" "$tmp/work/sample" >/dev/null 2>&1
+LLVM_PROFILE_FILE="$prof_dir/default_%m_%p.profraw" \
+    "$tmp/bin/optest" "$tmp/trash" copy - "$tmp/work/copied" "$tmp/work/sample" >/dev/null 2>&1
 
 # 3. Merge profiles and run the final Full-LTO + PGO build.
 llvm-profdata merge -output="$tmp/explorer.profdata" "$prof_dir"/*.profraw
 
-XDG_CACHE_HOME="$tmp/cache-use" EXPLORER_PGO_USE="$tmp/explorer.profdata" \
-    blood build explorer.main --opt "$opt" --lto full -o "$out"
+EXPLORER_PGO_USE="$tmp/explorer.profdata" \
+    blood build --db "$tmp/use-db" explorer.main --opt "$opt" --lto full -o "$out"
 
 ls -lh "$out"

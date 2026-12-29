@@ -12,7 +12,9 @@ for arg in "$@"; do
         -c|-E) is_compile=1; break ;;
     esac
 done
-if [ -n "$EXPLORER_PGO_GEN" ]; then
+if [ "$EXPLORER_PGO_GEN" = "1" ]; then
+    set -- "-fprofile-generate" "$@"
+elif [ -n "$EXPLORER_PGO_GEN" ]; then
     set -- "-fprofile-generate=$EXPLORER_PGO_GEN" "$@"
 elif [ -n "$EXPLORER_PGO_USE" ]; then
     set -- "-fprofile-use=$EXPLORER_PGO_USE" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date "$@"

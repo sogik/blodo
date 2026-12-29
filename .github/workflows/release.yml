@@ -67,11 +67,21 @@ jobs:
           # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
           cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
 
+      - name: Cache Blood PGO-gen build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/blood/v1/pkgs
+            ~/.cache/explorer-pgo-gen
+          key: blood-pgo-gen-${{ matrix.arch }}-${{ env.BLOOD }}-generic-${{ hashFiles('workspace.blood', 'package.lock', 'clang-wgpu', 'app/**/*.blood', 'pkg/**/*.blood', 'pkg/**/*.c', 'pkg/**/*.h') }}
+          restore-keys: |
+            blood-pgo-gen-${{ matrix.arch }}-${{ env.BLOOD }}-generic-
+
       - name: Build
         env:
           # For any processor, not only the one of this machine.
           BLOOD_CPU: generic
-        run: ./tools/build.sh
+        run: EXPLORER_PGO_GEN_DB="$HOME/.cache/explorer-pgo-gen" ./tools/build.sh
 
       - name: Pack
         run: ./tools/appimage.sh "${GITHUB_REF_NAME//\//-}"
