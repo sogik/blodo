@@ -136,6 +136,7 @@ if [ "$fresh" -eq 1 ]; then
 
     install -m644 "$src/ffi/webgpu-headers/webgpu.h" "$src/ffi/wgpu.h" "$dist/include/webgpu/"
     install -m644 "$src/ffi/webgpu-headers/webgpu.yml" "$dist/wgpu-native-meta/"
+    install -m644 "$src"/LICENSE.* "$dist/wgpu-native-meta/"
     echo "$tag" > "$dist/wgpu-native-meta/wgpu-native-git-tag"
     install -m755 "$cache/target/release/libwgpu_native.so" "$dist/lib/"
     install -m644 "$cache/target/release/libwgpu_native.a" "$dist/lib/"

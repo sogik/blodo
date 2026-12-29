@@ -46,6 +46,18 @@ for f in "$app/usr/bin/blodo" "$app"/usr/lib/*; do
     fi
 done
 
+# The licences of all that goes inside: this program, Blood's code, wgpu-native and the system's
+# libraries. The font has its own next to it.
+notices="$app/usr/share/licenses/blodo"
+install -Dm644 "$root/LICENSE" "$notices/LICENSE"
+install -Dm644 "$root/pkg/LICENSE" "$notices/blood/LICENSE"
+wgpu="$(ldd "$root/blodo" | awk '$1 == "libwgpu_native.so" { print $3 }')"
+mkdir "$notices/wgpu-native"
+install -m644 "${wgpu%/*}"/../wgpu-native-meta/LICENSE.* "$notices/wgpu-native"
+for package in libdeflate-dev zlib1g-dev libzstd-dev liblzma-dev libxcb-randr0-dev libxkbcommon0; do
+    install -Dm644 "/usr/share/doc/$package/copyright" "$notices/$package/copyright"
+done
+
 rm "$app/usr/share/applications/blodo.desktop"
 { cat "$root/tools/blodo.desktop"; echo "X-AppImage-Version=$version"; } > "$app/blodo.desktop"
 cp "$root/design/blodo-brisa.svg" "$app/blodo.svg"
