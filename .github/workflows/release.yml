@@ -17,7 +17,6 @@ concurrency:
 
 env:
   BLOOD: 0.0.26
-  WGPU: 29.0.1.1
 
 jobs:
   build:
@@ -49,14 +48,12 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Its key changes with the version and the script, so a new build starts on its own.
+      # Its key changes with the script (which pins the version), so a new build starts on its own.
       - name: Cache wgpu-native
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/wgpu-native-build
-            ~/.local/wgpu-native
-          key: wgpu-native-${{ matrix.arch }}-${{ env.WGPU }}-${{ hashFiles('tools/wgpu.sh') }}
+          path: ~/.cache/wgpu-native-build/dist
+          key: wgpu-native-dist-${{ matrix.arch }}-${{ hashFiles('tools/wgpu.sh') }}
 
       - name: Install Blood and wgpu-native
         run: |
@@ -64,6 +61,8 @@ jobs:
           # Built here, in the container that the AppImage is packed in, and with the small
           # GPU allocations: see pkg/ui/README.md.
           ./tools/wgpu.sh
+          # Only libwgpu_native.so is linked; drop the 17 MB static archive before caching dist/.
+          rm -f ~/.cache/wgpu-native-build/dist/*/*/lib/libwgpu_native.a
           # clang-wgpu looks here first, so these go inside the program instead of being asked of the system.
           cp /usr/lib/*-linux-gnu/lib{deflate,z,zstd,lzma,xcb-randr}.a ~/.local/wgpu-native/lib/
 

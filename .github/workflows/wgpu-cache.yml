@@ -1,0 +1,51 @@
+# Seeds the slim wgpu-native cache on dev and main so PRs and release tags hit cache instead of
+# compiling wgpu-native from Rust source.
+name: Seed wgpu-native cache
+
+on:
+  push:
+    branches: [main, dev]
+    paths: [tools/wgpu.sh, .github/workflows/wgpu-cache.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wgpu-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    name: Cache wgpu-native for ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:12
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache wgpu-native
+        id: cache-wgpu
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/wgpu-native-build/dist
+          key: wgpu-native-dist-${{ matrix.arch }}-${{ hashFiles('tools/wgpu.sh') }}
+
+      - name: Build wgpu-native
+        if: steps.cache-wgpu.outputs.cache-hit != 'true'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl clang-19 libclang-19-dev lld-19 binutils
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          ./tools/wgpu.sh
+          rm -f ~/.cache/wgpu-native-build/dist/*/*/lib/libwgpu_native.a
