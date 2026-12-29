@@ -44,6 +44,12 @@ for f in "$app/usr/bin/blodo" "$app"/usr/lib/*; do
         echo "${f##*/} needs glibc ${needs#GLIBC_}, newer than $oldest" >&2
         exit 1
     fi
+    # DT_RELR and GLIBC_ABI_DT_RELR are not GLIBC_2.x symbols, but need glibc 2.36+.
+    if readelf -dW "$f" | grep -F '(RELR)' >/dev/null \
+        || readelf -VW "$f" | grep -F 'GLIBC_ABI_DT_RELR' >/dev/null; then
+        echo "${f##*/} uses DT_RELR (needs glibc 2.36, newer than $oldest; build with BLOOD_NO_RELR=1)" >&2
+        exit 1
+    fi
 done
 
 # The licences of all that goes inside: this program, Blood's code, wgpu-native and the system's
