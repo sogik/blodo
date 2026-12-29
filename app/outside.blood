@@ -254,6 +254,65 @@ fn stamp_of(film: Film, room: (u64, u64), wanted: || -> bool from { wanted }) ->
     .None
 }
 
+/// A small picture of each of these, or nothing if any of them has none. A single program makes them
+/// all. They come one above another, each in the corner of a space as large as `room` with nothing
+/// else in it.
+fn reel_of(films: Vec<Film>, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Vec<image.Image>> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
+    let (w, h) = room
+    if w == 0u64 || h == 0u64 { return .None }
+    let w1 = w + 1u64
+    let h1 = h + 1u64
+    let n = films.len()
+    let none = std.path.OsPath.new()
+    let argv = words(["ffmpeg", "-v", "error", "-nostdin", "-filter_complex_threads", "1"], none)
+    let plan = ""
+    let all = ""
+    for i in 0u64..n {
+        for part in films[i].words() { argv.push(part.clone()) }
+        // A one-point opaque edge to the right and below marks where the frame ends, even when the
+        // video itself is transparent there.
+        plan.push("[$i:v:0]${made_to_fit(room)},format=rgba,setsar=1,pad=iw+1:ih+1:0:0:black@1,pad=$w1:$h1:0:0:black@0[p$i];")
+        all.push("[p$i]")
+    }
+    for part in words(["-filter_complex", "$plan${all}vstack=$n[all]", "-map", "[all]", "-frames:v", "1", "-f", "image2pipe", "-c:v", "qoi", "-"], none) { argv.push(part.clone()) }
+    let told = Order { argv: move argv, missing: NO_FFMPEG }.run(wanted)?
+    let strip = try { image.decode(told.text.view_of(), image.Caps { max_pixels: POINTS_MOST })? } catch { image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => return .None }
+    if strip.w.to_u64() != w1 || strip.h.to_u64() != h1 * n { return .None }
+    let out: Vec<image.Image> = []
+    for i in 0u64..n {
+        let .Some(im) = corner_of(strip, i * h1, room) else { return .None }
+        out.push(move im)
+    }
+    .Some(move out)
+}
+
+/// What there is in the space that begins at row `top`, up to the opaque mark to its right and below.
+priv fn corner_of(strip: image.Image, top: u64, room: (u64, u64)) -> Option<image.Image> {
+    let (most_w, most_h) = room
+    let cell_w = most_w + 1u64
+    let w: u64 = 0u64
+    let x = most_w
+    while x > 0u64 {
+        if strip.pixels[(top * cell_w + x) * 4u64 + 3u64] != 0u8 { w = x; break }
+        x -= 1u64
+    }
+    let h: u64 = 0u64
+    let y = most_h
+    while y > 0u64 {
+        if strip.pixels[((top + y) * cell_w) * 4u64 + 3u64] != 0u8 { h = y; break }
+        y -= 1u64
+    }
+    if w == 0u64 || h == 0u64 { return .None }
+    let points = std.bytes.Bytes.with_capacity(w * h * 4u64)
+    for row in 0u64..h {
+        let from = (top + row) * cell_w * 4u64
+        points.push_bytes(strip.pixels[from..from + w * 4u64])
+    }
+    let im = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: std.bytes.Bytes.into_vec(move points) }
+    over_squares(mut im)
+    .Some(move im)
+}
+
 /// A photo of a kind that is not opened here. Nothing if it is not one.
 fn photo_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { wanted }) -> Option<Picture> needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let whole = by_ffmpeg(path, [], [], wanted)?

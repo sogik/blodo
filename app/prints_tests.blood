@@ -237,20 +237,89 @@ test "one that is wanted again while it was being left is made" {
         let one = Model { path: std.path.OsPath.from_str("/uno"), mtime: 1, size: 1u64, room: (8u64, 8u64) }
         let two = Model { path: std.path.OsPath.from_str("/dos"), mtime: 1, size: 1u64, room: (8u64, 8u64) }
         l.want([one.clone(), two.clone()])
-        assert l.take_model() == .Some(one.clone())
-        assert l.take_model() == .Some(two.clone())
-        assert l.take_model() is .None
+        assert l.take_models() == [one.clone()]
+        assert l.take_models() == [two.clone()]
+        assert l.take_models().is_empty()
         // Nobody wants the first any more, and then somebody does, before it was left.
         l.want([])
         l.want([one.clone()])
-        assert l.take_model() is .None
+        assert l.take_models().is_empty()
         l.leave_model(one, false)
-        assert l.take_model() == .Some(one.clone())
+        assert l.take_models() == [one.clone()]
         // Once it is made it is not made again.
         l.leave_model(one, true)
         l.leave_model(two, true)
-        assert l.take_model() is .None
+        assert l.take_models().is_empty()
         l.hang_up()
+    }
+}
+
+/// One that was asked for, for a screen of a density or another.
+priv fn asked(name: str, side: u64) -> Model { Model { path: std.path.OsPath.from_str("/$name"), mtime: 1, size: 1u64, room: (side, 8u64) } }
+
+test "videos are taken together, as many as fit, and the rest one by one" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/no/existe"))
+        defer Line.release(move l)
+        // The photo between them goes by itself, and one for another screen does not go with them.
+        l.want([asked("a.mp4", 8u64), asked("b.png", 8u64), asked("c.mkv", 8u64), asked("d.webm", 9u64), asked("e.mov", 8u64)])
+        assert l.take_models() == [asked("a.mp4", 8u64), asked("c.mkv", 8u64), asked("e.mov", 8u64)]
+        assert l.take_models() == [asked("b.png", 8u64)]
+        assert l.take_models() == [asked("d.webm", 9u64)]
+        assert l.take_models().is_empty()
+        // No more than go in one reel.
+        l.want(Vec.from_fn<Model>(REEL + 3u64, { i => asked("f$i.mp4", 8u64) }))
+        assert l.take_models().len() == REEL
+        assert l.take_models().len() == 3u64
+        l.hang_up()
+    }
+}
+
+test "a reel gives every picture, though one of them is broken" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        if !has_program("ffmpeg") { return }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=320x160:rate=5:duration=1", "-c:v", "mpeg4", "-movflags", "+faststart", "$root/f0.mp4"]) { return }
+        let good = std.sys.Fs.read("$root/f0.mp4")?
+        for i in 1u64..4u64 { std.sys.Fs.write("$root/f$i.mp4", good)? }
+        std.sys.Fs.write("$root/f4.mp4", b"\0\0\0\x10ftypisom\0\0\0\0\0\x01\0\0mdat0123456789abcdef0123456789abcdef0123456789abcdef")?
+        std.sys.Fs.write("$root/f5.mp4", b"no es un video\n")?
+        // Whole but for its pictures, which is not known until they are looked at.
+        let from: u64 = 0u64
+        while !std.bytes.starts_with(good[from..good.len()], b"mdat") { from += 1u64 }
+        let bad = good.clone()
+        for i in from + 4u64..bad.len() { bad[i] = 0u8 }
+        std.sys.Fs.write("$root/f6.mp4", bad)?
+        let rounds: Vec<(Vec<u64>, str)> = [
+            ([0u64, 1u64, 2u64, 3u64], "f0 60x30 f1 60x30 f2 60x30 f3 60x30"),
+            ([0u64, 4u64, 2u64, 5u64, 3u64], "f0 60x30 f2 60x30 f3 60x30 f4 nada f5 nada"),
+            ([0u64, 6u64, 2u64], "f0 60x30 f2 60x30 f6 nada"),
+        ]
+        for (names, all) in rounds {
+            let l = Line.new(at(root, "Trash"))
+            defer Line.release(move l)
+            scope {
+                l.want(Vec.from_fn<Model>(names.len(), { i => Model { path: at(root, "f${names[i]}.mp4"), mtime: 0, size: 1u64, room: (60u64, 60u64) } }))
+                let a = fork { printer(l) }
+                let b = fork { printer(l) }
+                defer {
+                    l.hang_up()
+                    a.join_ok()
+                    b.join_ok()
+                }
+                let seen: Vec<str> = []
+                for _i in 0u64..names.len() {
+                    match move hear(l) {
+                        .Printed { model: m, made } => { seen.push("f${shown_name(leaf(m.path))[1u64..2u64]} ${if made is .Some(im) { "${im.w}x${im.h}" } else { "nada" }}") }
+                        _ => { assert false }
+                    }
+                }
+                seen.sort()
+                assert spaced(seen) == all
+            }
+        }
     }
 }
 

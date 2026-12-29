@@ -175,28 +175,45 @@ fn hang_prints(mut sh: ui.Window, mut a: App) needs { ui.WindowHost } {
 
 // Making them
 
-/// How many are made at once.
+/// How many are at work at once, and how many videos each of them takes together.
 pub const PRINTERS: u64 = 3u64
+priv const REEL: u64 = 8u64
 
-/// What the window wants now, and what is being made of it.
-struct Wall { wanted: Vec<Model> = [], making: Vec<Model> = [] }
+/// What the window wants now, and what is being made of it. Those that are `alone` could not be made
+/// along with others.
+struct Wall { wanted: Vec<Model> = [], making: Vec<Model> = [], alone: Vec<Model> = [] }
+
+priv fn Wall.wants_any(w: Wall, some: Vec<Model>) -> bool {
+    for m in some { if w.wanted.contains(m) { return true } }
+    false
+}
 
 /// Takes what is wanted from now on. What was wanted and no longer is stops, even if it had begun.
 fn Line.want(l: Line, move models: Vec<Model>) {
-    let n = std.num.min(models.len(), PRINTERS)
-    l.wall.with({ mut w => w.wanted = models.clone() })
-    for _i in 0u64..n { let _ = l.rings.send(true) }
+    let n = models.len()
+    l.wall.with({ mut w =>
+        w.wanted = models.clone()
+        w.alone = []
+    })
+    l.ring(n)
 }
 
-/// The next one that nobody is making.
-fn Line.take_model(l: Line) -> Option<Model> {
+/// Wakes those who make them, for `n` of them.
+priv fn Line.ring(l: Line, n: u64) { for _i in 0u64..std.num.min(n, PRINTERS) { let _ = l.rings.send(true) } }
+
+/// The next one that nobody is making. If it is a video, also those after it, as many as go together.
+fn Line.take_models(l: Line) -> Vec<Model> {
     l.wall.with({ mut w =>
-        for i in 0u64..w.wanted.len() {
-            if w.making.contains(w.wanted[i]) { continue }
-            w.making.push(w.wanted[i].clone())
-            return .Some(w.wanted[i].clone())
+        let out: Vec<Model> = []
+        for m in w.wanted {
+            if w.making.contains(m) { continue }
+            let film = file_icon(leaf(m.path), 0u8) == ICON_VIDEO && !w.alone.contains(m)
+            if out.len() > 0u64 && !(film && m.room == out[0u64].room) { continue }
+            out.push(m.clone())
+            if !film || out.len() == REEL { break }
         }
-        .None
+        for m in out { w.making.push(m.clone()) }
+        out
     })
 }
 
@@ -220,27 +237,69 @@ priv fn poor_way(s: Sight) -> bool {
 pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
     while true {
         let _ = try { l.rings.recv()? } catch { _ => return }
-        while l.take_model() is .Some(m) {
+        loop {
+            let some = l.take_models()
+            if some.is_empty() { break }
             // In this order, so that `look_away` never misses one that has just begun.
             let _ = l.looking.fetch_add(1u64, .SeqCst)
-            let nets = l.net_list()
-            // The way there may go through a link to a server.
-            let got: Option<Sight> = if far_net(m.path, nets) is .Some(_) { .Some(.Nothing { code: 0 }) }
-                else { see(m.path, 0u64, m.room, nets, false, true, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
+            if some.len() > 1u64 { l.print_reel(some) } else { l.print_one(some[0u64]) }
             let _ = l.looking.fetch_sub(1u64, .SeqCst)
-            let done = got is .Some(_)
-            if move got is .Some(sight) {
-                let poor = poor_way(sight)
-                if move sight is .Picture { pic } {
-                    l.say(.Printed { model: m.clone(), made: .Some(move pic.image) })
-                } else if poor {
-                    // Its program is not there, or it took too long. It may be made now.
-                    l.say(.NotMade { model: m.clone() })
-                } else {
-                    l.say(.Printed { model: m.clone(), made: .None })
-                }
-            }
-            l.leave_model(m, done)
         }
     }
+}
+
+priv fn Line.print_one(l: Line, m: Model) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
+    let nets = l.net_list()
+    // The way there may go through a link to a server.
+    let got: Option<Sight> = if far_net(m.path, nets) is .Some(_) { .Some(.Nothing { code: 0 }) }
+        else { see(m.path, 0u64, m.room, nets, false, true, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
+    let done = got is .Some(_)
+    if move got is .Some(sight) {
+        let poor = poor_way(sight)
+        if move sight is .Picture { pic } {
+            l.say(.Printed { model: m.clone(), made: .Some(move pic.image) })
+        } else if poor {
+            // Its program is not there, or it took too long. It may be made now.
+            l.say(.NotMade { model: m.clone() })
+        } else {
+            l.say(.Printed { model: m.clone(), made: .None })
+        }
+    }
+    l.leave_model(m, done)
+}
+
+/// Makes several videos together. The ones that do not come out so are left to be made one by one.
+priv fn Line.print_reel(l: Line, some: Vec<Model>) needs { Sys, Wake, std.os.Libc, std.sys.Process } {
+    let nets = l.net_list()
+    let reel: Vec<Model> = []
+    let films: Vec<Film> = []
+    let rest: Vec<Model> = []
+    for m in some {
+        let film: Option<Film> = if far_net(m.path, nets) is .Some(_) { .None } else { film_at(m.path) }
+        if move film is .Some(f) {
+            films.push(move f)
+            reel.push(m.clone())
+        } else { rest.push(m.clone()) }
+    }
+    let made: Vec<image.Image> = []
+    let stopped = false
+    if films.len() > 1u64 {
+        made = try { reel_of(films, reel[0u64].room, { => l.wall.with({ mut w => w.wants_any(reel) }) })? ?? [] } catch {
+            std.os.Errno { .. } => []
+            Stopped {} => {
+                stopped = true
+                []
+            }
+        }
+    }
+    let k: u64 = 0u64
+    for im in move made {
+        l.say(.Printed { model: reel[k].clone(), made: .Some(move im) })
+        l.leave_model(reel[k], true)
+        k += 1u64
+    }
+    for i in k..reel.len() { rest.push(reel[i].clone()) }
+    if !stopped { l.wall.with({ mut w => for m in rest { w.alone.push(m.clone()) } }) }
+    for m in rest { l.leave_model(m, false) }
+    l.ring(rest.len())
 }

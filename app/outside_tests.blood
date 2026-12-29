@@ -273,6 +273,47 @@ test "a small picture of a video, whatever its shape and wherever it is looked a
             .Some(.Picture { pic }) => { assert colour_at(pic, 32u64, 16u64) == "b" }
             _ => { assert false }
         }
+
+        // Several at once, each with its own shape and place, and with nothing of the space that is left.
+        let .Some(all) = reel_of([film_in(root, "v.mp4", 200.0), film_in(root, "ancho.mkv", 0.0), film_in(root, "alto.mpg", 0.0), film_in(root, "v.mp4", 0.0)], (64u64, 64u64), { => true })? else { assert false; return }
+        let seen = ""
+        for im in all { seen.push("${im.w}x${im.h} ${colour_at(Picture { image: im.clone(), w: 0u64, h: 0u64 }, 10u64, 10u64)} ") }
+        assert seen == "64x32 b 64x34 r 21x64 b 64x32 r "
+        // One that gives nothing spoils all of them, and that is known.
+        assert reel_of([film_in(root, "v.mp4", 0.0), film_in(root, "sin.flac", 0.0)], (64u64, 64u64), { => true })? is .None
+    }
+}
+
+test "a video with clear edges keeps its whole size when several are made at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        if !must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=black@0:s=80x48:d=0.2,format=rgba,geq=r='if(lt(X,40)*lt(Y,24),255,0)':g=0:b=0:a='if(lt(X,40)*lt(Y,24),255,0)'", "-c:v", "qtrle", "$root/claro.mov"]) { return }
+        assert must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=black@0:s=64x48:d=0.2,format=rgba", "-c:v", "qtrle", "$root/vacio.mov"])
+        let .Some(solo) = stamp_of(film_in(root, "claro.mov", 0.0), (100u64, 100u64), { => true })? else { assert false; return }
+        let .Some(all) = reel_of([film_in(root, "claro.mov", 0.0), film_in(root, "vacio.mov", 0.0)], (100u64, 100u64), { => true })? else { assert false; return }
+        assert (all[0u64].w, all[0u64].h) == (80u32, 48u32)
+        assert (all[1u64].w, all[1u64].h) == (64u32, 48u32)
+        assert (all[0u64].w, all[0u64].h) == (solo.image.w, solo.image.h) && all[0u64].pixels == solo.image.pixels
+    }
+}
+
+test "only what is a video inside goes with others" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/v.mp4", b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41")?
+        std.sys.Fs.write("$root/lista.mp4", b"#EXTM3U\n#EXTINF:1,\nhttp://127.0.0.1/a.ts\n")?
+        std.sys.Fs.write("$root/foto.mp4", b"\x89PNG\r\n\x1A\n\0\0\0\rIHDR")?
+        std.sys.Fs.write("$root/zip.mp4", b"PK\x03\x04\0\0\0\0\0\0")?
+        std.sys.Fs.create_dir("$root/dir.mp4")?
+        // One that began to come and did not end.
+        std.sys.Fs.write("$root/corto.mp4", b"\0\0\0\x10ftypisom\0\0\0\0\0\x01\0\0mdat0123456789abcdef0123456789abcdef0123456789abcdef")?
+        assert film_at(at(root, "v.mp4")) is .Some(_)
+        for name in ["lista.mp4", "foto.mp4", "zip.mp4", "dir.mp4", "corto.mp4", "no hay.mp4"] { assert film_at(at(root, name)) is .None }
     }
 }
 

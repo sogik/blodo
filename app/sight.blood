@@ -141,6 +141,26 @@ priv fn look_into(path: std.path.OsPath, page: u64, room: (u64, u64), nets: Vec<
     }
 }
 
+/// What to look at in a video to make a small picture of it along with others. Nothing if what is in
+/// the file is something else, whatever its name says, or has not come whole: then it is seen like
+/// any other.
+fn film_at(path: std.path.OsPath) -> Option<Film> needs { Sys, std.os.Libc } {
+    let .Some(stx) = look(path.view_of(), true) else { return .None }
+    if (stx.mode.to_u32() & S_IFMT) != S_IFREG { return .None }
+    let name = leaf(path)
+    try {
+        let home = std.os.DirFd.open_dir_bytes(parent_of(path).view_of())?
+        defer std.os.DirFd.close_quiet(move home)
+        let file = home.open_at_bytes(name, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK, 0u32)?
+        defer std.os.close_quiet(move file)
+        let .Some(head) = read_start(file, HEAD_MOST, { => true })? else { return .None }
+        let first = head.view_of()
+        if is_picture(first) || is_drawing(first, name) || is_document(first, name) || !(kind_of(first, name) is .Other) || text_in(first, stx.size > HEAD_MOST) is .Some(_) { return .None }
+        let .Some(on) = far_on(file, first, stx.size) else { return .None }
+        .Some(Film { path: path.clone(), on })
+    } catch { _ => .None }
+}
+
 /// The first `most` bytes of a file, or as many as it has.
 priv fn read_start(file: std.os.Fd, most: u64, wanted: || -> bool from { wanted }) -> Option<std.bytes.Bytes> needs { std.os.Libc } fails { std.os.Errno } {
     let out = std.bytes.Bytes.zeroed(most)
