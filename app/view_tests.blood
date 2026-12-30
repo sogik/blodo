@@ -536,11 +536,11 @@ test "the new keys do what they say, and none takes the letters of a field" {
     w.input(mut a, .Key { key: .Char { ch: 49u32 }, mods: ui.Mods { opt: true } })
     assert !a.settings.grid
     // The pictures as large as the wheel makes them.
-    let before = a.grid_scale
+    let before = a.settings.grid_scale
     w.input(mut a, .Key { key: .Char { ch: 61u32 }, mods: ui.Mods { cmd: true } })
-    assert a.grid_scale > before
+    assert a.settings.grid_scale > before
     w.input(mut a, .Key { key: .Char { ch: 45u32 }, mods: ui.Mods { cmd: true } })
-    assert a.grid_scale == before
+    assert a.settings.grid_scale == before
     // The panel on the right.
     w.input(mut a, .Key { key: .Char { ch: 105u32 }, mods: ui.Mods { cmd: true } })
     assert a.panel

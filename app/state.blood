@@ -262,7 +262,6 @@ pub struct App {
     zone: Zone = Zone { since: [std.i64.MIN], offset: [0] }
     size: ui.Size = ui.Size { w: 1_180.0, h: 760.0 }
     settings: Settings = Settings {}
-    grid_scale: f32 = 1.0
     grid_pull: f32 = 0.0
     /// The panel on the right is asked for, which it shows when there is room for it.
     panel: bool = false

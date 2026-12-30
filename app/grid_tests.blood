@@ -304,3 +304,22 @@ test "the rows of both panes are where they are drawn, with an unequal split" {
         }
     }
 }
+
+test "grid zoom survives reopening the window" {
+    let a = laid(many(10u64))
+    a.zoom_grid(-1.0, false)
+    let b = laid(many(10u64))
+    for want in a.wants {
+        if want is .Keep { change } {
+            let text = with_value("view = grid\n", change.key, change.value)
+            b.adopt(settings_in(text.view_of()), .Spanish)
+        }
+    }
+    assert b.settings.grid_scale == 1.125
+    assert settings_in("grid_eighths = 6").grid_scale == 0.75
+    assert settings_in("grid_eighths = 16").grid_scale == 2.0
+    assert settings_in("grid_eighths = 5").grid_scale == 1.0
+    assert settings_in("grid_eighths = bad").grid_scale == 1.0
+    assert settings_in("view = grid").grid_scale == 1.0
+    assert settings_in("grid_eighths = 17").grid_scale == 1.0
+}

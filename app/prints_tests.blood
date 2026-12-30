@@ -488,7 +488,8 @@ test "the wheel is waited for before larger pictures are asked for" {
     a.wants.clear()
     // A notch in: the pictures on screen are scaled as they are for a moment.
     a.zoom_grid(-1.0, false)
-    assert a.zoom_at == a.now + ZOOM_WAIT && a.grid_scale > 1.0
+    assert a.zoom_at == a.now + ZOOM_WAIT && a.settings.grid_scale > 1.0
+    assert wishes(mut a) == "ajusta grid_eighths = 9"
     a.want_prints()
     assert wishes(mut a) == "" && due(a) == ""
     // The window is to wake once the waiting is over.
@@ -508,7 +509,8 @@ test "zooming out reuses the picture that is already larger" {
     let _ = a.resize(FIVE)
     // Two notches in, as a trackpad says.
     a.zoom_grid(-480.0, true)
-    assert a.grid_scale == 2.0
+    assert a.settings.grid_scale == 2.0
+    assert wishes(mut a) == "ajusta grid_eighths = 16"
     a.now = a.zoom_at
     a.want_prints()
     assert due(a) == "a.png"
@@ -519,7 +521,8 @@ test "zooming out reuses the picture that is already larger" {
     a.wants.clear()
     // Back out to where it began: the larger one shows as well, without making another.
     a.zoom_grid(480.0, true)
-    assert a.grid_scale == 1.0
+    assert a.settings.grid_scale == 1.0
+    assert wishes(mut a) == "ajusta grid_eighths = 8"
     a.now = a.zoom_at
     a.want_prints()
     assert due(a) == "" && wishes(mut a) == ""

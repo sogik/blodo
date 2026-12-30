@@ -34,6 +34,8 @@ pub struct Settings {
     side_width: f32 = SIDE
     split: f32 = 0.5
     panel_width: f32 = PANEL_DEFAULT
+    /// Thumbnail scale, saved in eighths to match the wheel steps.
+    grid_scale: f32 = 1.0
 }
 
 /// A row of the card, and a line of the file. Another one needs a case in each function that has
@@ -125,6 +127,13 @@ pub fn settings_in(text: [u8]) -> Settings {
     // The share of the left pane is kept per mille, and every share leaves a pane on each side.
     if value_in(text, "", "split") is .Some(said) && whole_of(said) is .Some(n) && n <= 1_000u64 {
         s.split = std.num.min(std.num.max(n.to_f64().to_f32() / 1_000.0, 0.05), 0.95)
+    }
+    if value_in(text, "", "grid_eighths") is .Some(said) {
+        let n = 6u64
+        while n <= 16u64 {
+            if std.bytes.eq(said, "$n") { s.grid_scale = n.to_f32() / 8.0 }
+            n += 1u64
+        }
     }
     if value_in(text, "", "folder") is .Some(said) && folder_at(said) is .Some(path) { s.folder = path }
     if value_in(text, "", "beside") is .Some(said) && folder_at(said) is .Some(path) { s.beside = path }

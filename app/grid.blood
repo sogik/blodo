@@ -29,13 +29,15 @@ fn App.zoom_grid(mut a: App, dy: f32, precise: bool) {
         a.grid_pull = 0.0
         if dy < 0.0 { -1.0 } else { 1.0 }
     }
-    let scale = std.num.max(0.75, std.num.min(2.0, a.grid_scale - steps / 8.0))
+    let scale = std.num.max(0.75, std.num.min(2.0, a.settings.grid_scale - steps / 8.0))
     // Discard only movement past a limit so reversing direction takes one step.
     if (scale == 2.0 && a.grid_pull < 0.0) || (scale == 0.75 && a.grid_pull > 0.0) { a.grid_pull = 0.0 }
-    if scale != a.grid_scale {
+    if scale != a.settings.grid_scale {
         // The pictures of the new scale are wanted once the wheel stops.
         a.zoom_at = a.now + ZOOM_WAIT
-        a.keep_place({ mut a => a.grid_scale = scale })
+        a.keep_place({ mut a => a.settings.grid_scale = scale })
+        let n = (scale * 8.0).to_u64()
+        a.wants.push(.Keep { change: Change { key: "grid_eighths", value: "$n" } })
     }
 }
 
@@ -46,7 +48,7 @@ pub fn App.plan_in(a: App, right: bool) -> Plan {
     let w = a.pane_w(right)
     if !a.settings.grid { return Plan { across: 1u64, left: 0.0, top: 0.0, w: std.num.max(w - EDGE, 0.0), h: ROW, gap: 0.0 } }
     let room = std.num.max(w - GRID_PAD - THUMB_ROOM, TILE_LEAST * 0.75)
-    let across = std.num.max(1u64, (room / (TILE_LEAST * a.grid_scale)).to_u64())
+    let across = std.num.max(1u64, (room / (TILE_LEAST * a.settings.grid_scale)).to_u64())
     Plan { across, left: GRID_PAD, top: GRID_PAD, w: (room / across.to_f32()).floor(), h: TILE_H - SHOT_H + a.shot_h(), gap: 4.0 }
 }
 
@@ -159,7 +161,7 @@ pub const SHOT_W: f32 = 172.0
 pub const SHOT_H: f32 = 108.0
 /// Where the picture goes in a box, and where the name starts under it.
 priv const SHOT_Y: f32 = 10.0
-fn App.shot_h(a: App) -> f32 { (SHOT_H * a.grid_scale).round() }
+fn App.shot_h(a: App) -> f32 { (SHOT_H * a.settings.grid_scale).round() }
 priv fn App.name_y(a: App) -> f32 { SHOT_Y + a.shot_h() + 8.0 }
 priv const NAME_LINE: f32 = 17.0
 /// What is left at each side of a name.

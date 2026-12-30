@@ -58,7 +58,7 @@ fn App.model(a: App, e: u64) -> Option<Model> {
 }
 
 /// How many dots of the screen there are for each.
-priv fn App.print_room(a: App) -> (u64, u64) { ((SHOT_W * a.grid_scale * a.lens.density).to_u64(), (a.shot_h() * a.lens.density).to_u64()) }
+priv fn App.print_room(a: App) -> (u64, u64) { ((SHOT_W * a.settings.grid_scale * a.lens.density).to_u64(), (a.shot_h() * a.lens.density).to_u64()) }
 
 /// Whether an entry can have a picture.
 priv fn App.can_show(a: App, e: u64) -> bool {
