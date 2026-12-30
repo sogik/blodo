@@ -15,6 +15,15 @@ background, so you can keep moving around meanwhile.
 
 ## Performance
 
+On a [GVfs SMB share with 4,853 entries](https://github.com/sogik/blodo/pull/61),
+Blodo 0.2.0 read all sizes and dates in **298 ms**, down from **37.79 seconds** before
+the change. These are medians of three runs on a home network with the share already
+mounted. Connection time is excluded.
+
+### Earlier desktop benchmarks
+
+The charts and tables below predate 0.2.0.
+
 <picture>
   <source media="(max-width: 600px)" srcset="design/readme/performance-narrow.svg">
   <img src="design/readme/performance.svg" alt="Blodo against five other fast file managers. Start: 84 ms, the next one 132. A folder with 100,000 files: 93 ms, the next one 131. Processor time for it: 0.09 s, the next one 0.21. Memory with it: 37 MB, the next one 53." width="100%">
@@ -107,7 +116,8 @@ Where the speed comes from:
 - **Search as you type** in the folder, and in its subfolders with **Ctrl+F**.
 - **Quick Look** with **Space**: photographs, drawings, PDFs, videos, song covers, code,
   text, and what is inside a folder or an archive.
-- **Grid view** with thumbnails.
+- **Grid view** with thumbnails. Hold **Ctrl** and scroll to resize them.
+- **Connect to SMB, SFTP, NFS, WebDAV, and FTP servers** from the path bar.
 - **Bulk rename** with a live preview.
 - **Archives**: compresses to and extracts from ZIP, TAR, TAR.GZ, TAR.ZST, and TAR.XZ on
   its own.
@@ -123,9 +133,8 @@ Where the speed comes from:
 |---|---|---|
 | ![Two panes, side by side](design/readme/panes.webp) | ![A photograph seen over the list](design/readme/look.webp) | ![Numbering photographs, with a preview of their names](design/readme/rename.webp) |
 
-**What it does not do yet:** dragging files, changing permissions, choosing which program
-opens a file, and connecting to servers. It does open network folders that are already
-mounted.
+**What it does not do yet:** dragging files, changing permissions, and choosing which
+program opens a file.
 
 ## Installation
 
@@ -159,6 +168,10 @@ Blodo starts in your home folder, or in the one you give it:
 ```sh
 ./Blodo-x86_64.AppImage ~/Downloads
 ```
+
+To open a server, press **Ctrl+L**, type an address such as `smb://nas.local/media`
+or `sftp://alice@server/home/alice`, and press **Enter**. Leave passwords out of
+the address. Remote connections need the corresponding GVfs backend on your desktop.
 
 **F1** shows all the shortcuts. The ones used most:
 
