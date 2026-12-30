@@ -338,3 +338,37 @@ test "the filters of a type have their word in each language" {
         assert seen == 2u64
     }
 }
+
+test "SMB enumeration supplies sortable metadata without losing hidden and executable flags" {
+    let l = Listing {}
+    l.push_smb(b".dir", SmbEntry { kind: 2, known: 1, executable: 1, modified: 8u64 })
+    l.push_smb(b"a", SmbEntry { kind: 1, known: 1, size: 9_000_000_000u64, modified: 1u64, executable: 1 })
+    l.push_smb(b"b", SmbEntry { kind: 1, known: 1, size: 0u64, modified: 5_000_000_000u64 })
+    l.sort()
+    assert all_known(l.meta)
+    assert l.meta[0u64].flags == (IS_DIR | IS_HIDDEN)
+    assert l.meta[1u64].flags == IS_EXEC
+    assert l.meta[2u64].flags == 0u8
+    assert shown(l, view_order(l, Sort { by: .Size }, true, "")) == ".dir b a"
+    assert shown(l, view_order(l, Sort { by: .Time }, false, "")) == "a b"
+}
+
+test "SMB links, unknown types and partial replies still need stat" {
+    let l = Listing {}
+    l.push_smb(b"dir", SmbEntry { kind: 2, known: 1 })
+    l.push_smb(b"link", SmbEntry { kind: 3, known: 1 })
+    l.push_smb(b".file", SmbEntry { kind: 1 })
+    l.push_smb(b"other", SmbEntry { kind: 4, known: 1 })
+    assert l.blind
+    assert l.meta[1u64].flags == IS_LINK
+    assert l.meta[2u64].flags == IS_HIDDEN
+    let left = l.missing()
+    assert left.len() == 3u64
+    for i in 0u64..3u64 { assert left[i].to_u64() == i + 1u64 }
+}
+
+test "ordinary paths never start an SMB enumeration" {
+    provide { Sys } {
+        assert Sys.gio_smb_open(c_path(b"/tmp/smb-share:server=local").view_of()) == 0u64
+    }
+}

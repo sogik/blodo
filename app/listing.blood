@@ -107,6 +107,38 @@ pub fn Listing.find(l: Listing, name: [u8]) -> Option<u64> {
     .None
 }
 
+/// GFileType values for files, directories and links. Uncertain entries still go through statx.
+fn Listing.push_smb(mut l: Listing, name: [u8], entry: SmbEntry) {
+    let dtype = match entry.kind { 1 => DT_REG, 2 => DT_DIR, 3 => DT_LNK, _ => 0u8 }
+    let i = l.len()
+    l.push(name, dtype)
+    l.spot.push(i.to_u32())
+    if dtype == 0u8 { l.blind = true }
+    if entry.known != 0 && (dtype == DT_REG || dtype == DT_DIR) {
+        let exec = if dtype == DT_REG && entry.executable != 0 { IS_EXEC } else { 0u8 }
+        l.meta[i] = Meta { size: entry.size, mtime: entry.modified.to_i64(), flags: l.meta[i].flags | exec, known: true }
+    }
+}
+
+/// SMB directory replies already carry the details. Reading through FUSE loses them.
+fn read_smb(dir: std.os.DirFd, keep_going: || -> bool from { keep_going }) -> Option<Listing> needs { Sys } {
+    let path = whereabouts(dir)
+    if std.bytes.find(path.view_of(), 0u64, path.len(), b"/smb-share:") == path.len() { return .None }
+    let it = Sys.gio_smb_open(c_path(path.view_of()).view_of())
+    if it == 0u64 { return .None }
+    defer Sys.gio_smb_close(it)
+    let out = Listing {}
+    let name = std.bytes.Bytes.zeroed(256u64)
+    let entry = SmbEntry {}
+    while keep_going() {
+        let n = Sys.gio_smb_next(it, mut name.slice_mut(0u64, 256u64), mut entry)
+        if n < 0 { return .None }
+        if n == 0 { break }
+        out.push_smb(name.view_range(0u64, n.to_u64()), entry)
+    }
+    .Some(move out)
+}
+
 /// Reads the names in `dir`. `keep_going` is asked now and then, so a folder nobody waits for
 /// any more stops early.
 pub fn read_names(dir: std.os.DirFd, keep_going: || -> bool from { keep_going }) -> Listing
@@ -146,6 +178,7 @@ priv struct Probe { stx: std.os.StatxBuf = std.os.zero_statx(), feeler: Feeler =
 priv fn stat_one(dir: std.os.BorrowedDirFd, names: std.bytes.Bytes, at: u64, len: u64, had: Meta, guard: Guard, mut p: Probe) -> Meta
     needs { Sys, std.os.Libc }
 {
+    if had.known { return had }
     let mask = std.os.STATX_TYPE | MODE_BITS | std.os.STATX_SIZE | std.os.STATX_MTIME
     // Where a server hangs, what memory has of it is enough: it may not be there any more.
     let how = if guard.far { 0 } else { std.os.AT_STATX_DONT_SYNC | NO_AUTOMOUNT }

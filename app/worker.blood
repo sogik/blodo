@@ -540,7 +540,8 @@ priv fn read_folder(l: Line, turn: u64, path: std.path.OsPath, all: bool, far: b
     let code = try {
         let dir = std.os.DirFd.open_dir_bytes(path.view_of())?
         defer std.os.DirFd.close_quiet(move dir)
-        let list = read_names(dir, { => !l.turn.past(turn) })?
+        let batch: Option<Listing> = if far { read_smb(dir, { => !l.turn.past(turn) }) } else { .None }
+        let list = batch ?? read_names(dir, { => !l.turn.past(turn) })?
         entries = list.len()
         list.guard = l.guard(dir, far)
         let loose = !all && read_first(l, turn, mut list, dir)
@@ -610,7 +611,9 @@ priv fn read_details(l: Line, turn: u64, began: u64, mut list: Listing, dir: std
     let step = if n < STAT_PARALLEL_MIN { STEP_ALONE } else { STEP }
     let told = false
     let quick = true
-    let at: u64 = 0u64
+    // A complete SMB reply needs only sorting, with no intermediate copy for the window.
+    if l.turn.past(turn) { return false }
+    let at = if list.guard.far && all_known(list.meta) { n } else { 0u64 }
     while at < n && quick {
         if l.turn.past(turn) { return false }
         if !told && !path.is_empty() && std.perf.now_ns() - began > NAMES_AFTER {

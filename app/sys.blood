@@ -63,6 +63,9 @@ shareable extern service Sys {
     fn codec_xz_free(h: u64) = "blood_codec_xz_free"
     fn codec_xz_code(h: u64, data: [u8], mut out: [u8], finish: i32, mut step: CodecStep) -> i32 = "blood_codec_xz_code"
     fn gio_available() -> i32 = "blood_gio_available"
+    fn gio_smb_open(@ptr path: [u8]) -> u64 = "blood_gio_smb_open"
+    fn gio_smb_next(handle: u64, mut name: [u8], mut entry: SmbEntry) -> i32 = "blood_gio_smb_next"
+    fn gio_smb_close(handle: u64) = "blood_gio_smb_close"
     fn gio_start(uri: [u8]) -> u64 = "blood_gio_start"
     fn gio_poll(handle: u64, timeout_ms: u32) -> i32 = "blood_gio_poll"
     fn gio_prompt_flags(handle: u64) -> u32 = "blood_gio_prompt_flags"
@@ -77,6 +80,15 @@ shareable extern service Sys {
     fn gio_test_prompt(mode: i32, expected_choice: i32, safety_ms: u32) -> u64 = "blood_gio_test_prompt"
     fn gio_test_trigger_abort(handle: u64) = "blood_gio_test_trigger_abort"
     fn gio_test_share_live(path: [u8]) -> i32 = "blood_gio_test_share_live"
+}
+
+@repr(C)
+struct SmbEntry {
+    size: u64 = 0u64
+    modified: u64 = 0u64
+    kind: i32 = 0
+    known: i32 = 0
+    executable: i32 = 0
 }
 
 @derive(Copy)

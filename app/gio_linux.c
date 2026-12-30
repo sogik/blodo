@@ -132,6 +132,15 @@ typedef struct {
 
     GQuark (*g_io_error_quark)(void);
     void *(*g_file_new_for_uri)(const char *uri);
+    void *(*g_file_new_for_path)(const char *path);
+    gboolean (*g_file_has_uri_scheme)(void *file, const char *scheme);
+    void *(*g_file_enumerate_children)(void *file, const char *attrs, int flags, void *cancel, GError **err);
+    void *(*g_file_enumerator_next_file)(void *enumerator, void *cancel, GError **err);
+    const char *(*g_file_info_get_name)(void *info);
+    int (*g_file_info_get_file_type)(void *info);
+    gboolean (*g_file_info_has_attribute)(void *info, const char *attr);
+    uint64_t (*g_file_info_get_attribute_uint64)(void *info, const char *attr);
+    gboolean (*g_file_info_get_attribute_boolean)(void *info, const char *attr);
     char *(*g_file_get_path)(void *file);
     void (*g_file_mount_enclosing_volume)(void *loc, int flags, void *mount_op, void *cancellable,
                                           GAsyncReadyCallback cb, void *user_data);
@@ -191,6 +200,15 @@ static void gio_load_once(void) {
 
     LOAD_SYM(h_gio, g_io_error_quark);
     LOAD_SYM(h_gio, g_file_new_for_uri);
+    LOAD_SYM(h_gio, g_file_new_for_path);
+    LOAD_SYM(h_gio, g_file_has_uri_scheme);
+    LOAD_SYM(h_gio, g_file_enumerate_children);
+    LOAD_SYM(h_gio, g_file_enumerator_next_file);
+    LOAD_SYM(h_gio, g_file_info_get_name);
+    LOAD_SYM(h_gio, g_file_info_get_file_type);
+    LOAD_SYM(h_gio, g_file_info_has_attribute);
+    LOAD_SYM(h_gio, g_file_info_get_attribute_uint64);
+    LOAD_SYM(h_gio, g_file_info_get_attribute_boolean);
     LOAD_SYM(h_gio, g_file_get_path);
     LOAD_SYM(h_gio, g_file_mount_enclosing_volume);
     LOAD_SYM(h_gio, g_file_mount_enclosing_volume_finish);
@@ -832,6 +850,62 @@ static GioSession *gio_session_alloc(void) {
 int32_t blood_gio_available(void) {
     pthread_once(&g_init_once, gio_load_once);
     return g_api_ready;
+}
+
+// Let GVfs resolve its own FUSE path, including the mounted user's session and port.
+// Never turn an ordinary path into a new connection.
+uint64_t blood_gio_smb_open(const char *path) {
+    if (!blood_gio_available()) return 0;
+    void *file = g_api.g_file_new_for_path(path);
+    if (!file) return 0;
+    void *it = NULL;
+    if (g_api.g_file_has_uri_scheme(file, "smb")) {
+        const int nofollow = 1; // G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS
+        it = g_api.g_file_enumerate_children(file,
+            "standard::name,standard::type,standard::size,time::modified,access::can-execute",
+            nofollow, NULL, NULL);
+    }
+    g_api.g_object_unref(file);
+    return (uintptr_t)it;
+}
+
+typedef struct {
+    uint64_t size, modified;
+    int32_t type, known, executable;
+} SmbEntry;
+
+// Positive name length, zero at EOF, negative to discard the entire enumeration.
+int32_t blood_gio_smb_next(uint64_t handle, char *name, size_t cap, SmbEntry *out) {
+    GError *err = NULL;
+    void *info = g_api.g_file_enumerator_next_file((void *)(uintptr_t)handle, NULL, &err);
+    if (err) {
+        g_api.g_error_free(err);
+        return -1;
+    }
+    if (!info) return 0;
+    const char *leaf = g_api.g_file_info_get_name(info);
+    size_t n = leaf ? strlen(leaf) : 0;
+    if (!n || n > cap || strchr(leaf, '/') || !strcmp(leaf, ".") || !strcmp(leaf, "..")) {
+        g_api.g_object_unref(info);
+        return -1;
+    }
+    memcpy(name, leaf, n);
+    *out = (SmbEntry){ .type = g_api.g_file_info_get_file_type(info) };
+    if (g_api.g_file_info_has_attribute(info, "time::modified") &&
+        g_api.g_file_info_has_attribute(info, "standard::size")) {
+        out->known = 1;
+        out->size = g_api.g_file_info_get_attribute_uint64(info, "standard::size");
+        out->modified = g_api.g_file_info_get_attribute_uint64(info, "time::modified");
+        // gvfsd-fuse grants owner execute permission unless explicitly denied.
+        out->executable = !g_api.g_file_info_has_attribute(info, "access::can-execute") ||
+                          g_api.g_file_info_get_attribute_boolean(info, "access::can-execute");
+    }
+    g_api.g_object_unref(info);
+    return (int32_t)n;
+}
+
+void blood_gio_smb_close(uint64_t handle) {
+    g_api.g_object_unref((void *)(uintptr_t)handle);
 }
 
 uint64_t blood_gio_start(const uint8_t *uri, size_t uri_len) {
