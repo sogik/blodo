@@ -128,10 +128,12 @@ fn read_smb(dir: std.os.DirFd, keep_going: || -> bool from { keep_going }) -> Op
     if it == 0u64 { return .None }
     defer Sys.gio_smb_close(it)
     let out = Listing {}
-    let name = std.bytes.Bytes.zeroed(256u64)
+    // A single UTF-8 name can exceed 255 bytes on SMB. Allow a full FUSE name.
+    let capacity = 1_024u64
+    let name = std.bytes.Bytes.zeroed(capacity)
     let entry = SmbEntry {}
     while keep_going() {
-        let n = Sys.gio_smb_next(it, mut name.slice_mut(0u64, 256u64), mut entry)
+        let n = Sys.gio_smb_next(it, mut name.slice_mut(0u64, capacity), mut entry)
         if n < 0 { return .None }
         if n == 0 { break }
         out.push_smb(name.view_range(0u64, n.to_u64()), entry)
