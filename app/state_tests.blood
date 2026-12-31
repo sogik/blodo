@@ -1116,7 +1116,7 @@ test "the menu goes round with the arrows and skips what is off" {
 
 priv fn trail(a: App) -> str {
     let out = ""
-    for c in a.crumbs(a.pane) { out.push("${c.label}=${c.path.to_str_lossy()} ") }
+    for c in a.crumbs(a.pane) { out.push("${c.label}=${c.path(a.pane).to_str_lossy()} ") }
     out
 }
 
@@ -1144,6 +1144,27 @@ test "what the filter found is marked where it is" {
     assert hit("ab", "b").from == 1u64
 }
 
+test "deep breadcrumbs keep the original Unicode path behind cleaned labels" {
+    let a = opened([])
+    let deep = "/casa"
+    for _ in 0u64..800u64 { deep.push("/日") }
+    let folder = path(deep)
+    deep.push("/e\u{301}👩‍🚀\u{2028}x")
+    a.pane.page.path = path(deep)
+    let list = a.crumbs(a.pane)
+    assert list.len() == 802u64
+    assert list[800u64].path(a.pane) == folder
+    assert list[801u64].path(a.pane) == a.pane.page.path
+    assert list[801u64].label == "e\u{301}👩‍🚀?x"
+    a.take(.Crumb { ix: 800u64 })
+    assert a.pane.trip is .Some(t) && t.path == folder && std.bytes.eq(t.name.view_of(), "e\u{301}👩‍🚀\u{2028}x")
+}
+
+test "Unicode line breaks stay on one line in file labels" {
+    assert line_of("a\u{85}b\u{2028}c\u{2029}d\ne") == "a?b?c?d?e"
+    assert line_of("日本語 👩‍🚀 e\u{301}") == "日本語 👩‍🚀 e\u{301}"
+}
+
 test "a name with a line break stays on its line" {
     assert line_of(b"uno\ndos") == "uno?dos"
     assert line_of(b"normal") == "normal"
@@ -1169,7 +1190,7 @@ test "resizing keeps the list inside" {
 /// The steps on screen when the bar has `room`, as they are written.
 priv fn steps(names: Vec<str>, room: f32) -> str {
     let list: Vec<Crumb> = []
-    for n in names { list.push(Crumb { label: n.clone(), path: path("/") }) }
+    for n in names { list.push(Crumb { label: n.clone(), end: 1u64 }) }
     let (first, from) = crumbs_that_fit(list, room)
     let out = if first { list[0u64].label.clone() } else { "" }
     if from > (if first { 1u64 } else { 0u64 }) { out.push("…") }

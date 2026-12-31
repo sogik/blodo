@@ -320,23 +320,28 @@ priv fn arrow(look: Look, key: str, sign: str, size: f32, on: bool, move msg: Ms
     if on { v.on_click(move msg) }
 }
 
-/// A step of the path on screen.
-pub struct Crumb { label: str, path: std.path.OsPath }
+/// Keep byte offsets into the original path so hidden steps need no prefix copies.
+pub struct Crumb { label: str, end: u64 }
+
+fn Crumb.path(c: Crumb, p: Pane) -> std.path.OsPath {
+    if c.end == 1u64 { return std.path.OsPath.from_str("/") }
+    std.path.OsPath.from_bytes(p.page.path.view_of()[0u64..c.end])
+}
 
 /// The way to the folder on screen in one pane, from the closest place that has a name.
 pub fn App.crumbs(a: App, p: Pane) -> Vec<Crumb> {
-    if p.in_bin() { return [Crumb { label: a.t.bin.clone(), path: std.path.OsPath.new() }] }
+    if p.in_bin() { return [Crumb { label: a.t.bin.clone(), end: 0u64 }] }
     let path = p.page.path.view_of()
-    let root = Crumb { label: a.t.system.clone(), path: std.path.OsPath.from_str("/") }
+    let root = Crumb { label: a.t.system.clone(), end: 1u64 }
     for d in a.drives {
-        if d.path.len() > root.path.len() && is_under(path, d.path.view_of()) { root = Crumb { label: d.label(a.t), path: d.path.clone() } }
+        if d.path.len() > root.end && is_under(path, d.path.view_of()) { root = Crumb { label: d.label(a.t), end: d.path.len() } }
     }
-    if a.home.len() > root.path.len() && is_under(path, a.home.view_of()) { root = Crumb { label: a.t.home.clone(), path: a.home.clone() } }
-    let i = if root.path.len() == 1u64 { 1u64 } else { root.path.len() + 1u64 }
+    if a.home.len() > root.end && is_under(path, a.home.view_of()) { root = Crumb { label: a.t.home.clone(), end: a.home.len() } }
+    let i = if root.end == 1u64 { 1u64 } else { root.end + 1u64 }
     let out: Vec<Crumb> = [move root]
     while i < path.len {
         let end = std.bytes.find_byte(path, i, path.len, '/')
-        out.push(Crumb { label: line_of(path[i..end]), path: std.path.OsPath.from_bytes(path[0u64..end]) })
+        out.push(Crumb { label: line_of(path[i..end]), end })
         i = end + 1u64
     }
     out
@@ -350,15 +355,25 @@ pub fn is_under(path: [u8], dir: [u8]) -> bool {
 /// A name on one line: a name may hold a line break, and would then draw over its neighbours.
 pub fn line_of(name: [u8]) -> str {
     // Only what the window says itself can ask to be read from right to left, not a name.
-    if std.bytes.starts_with(name, "\u{200F}") { return line_of(name[3u64..name.len]) }
-    for i in 0u64..name.len {
-        if name[i] < 32u8 || name[i] == 127u8 {
-            let clean = name.to_vec()
-            for k in i..clean.len() { if clean[k] < 32u8 || clean[k] == 127u8 { clean[k] = '?' } }
-            return shown_name(clean[0u64..clean.len()])
-        }
+    let from = 0u64
+    while std.bytes.starts_with(name[from..name.len], "\u{200F}") { from += 3u64 }
+    let clean = std.bytes.Bytes.new()
+    let i = from
+    while i < name.len {
+        let b = name[i]
+        let skip = if b < 32u8 || b == 127u8 { 1u64 }
+            else if b == 0xC2u8 && std.bytes.starts_with(name[i..name.len], "\u{85}") { 2u64 }
+            else if b == 0xE2u8 && (std.bytes.starts_with(name[i..name.len], "\u{2028}") || std.bytes.starts_with(name[i..name.len], "\u{2029}")) { 3u64 }
+            else { 0u64 }
+        if skip == 0u64 { i += 1u64; continue }
+        clean.push_bytes(name[from..i])
+        clean.push_byte('?')
+        i += skip
+        from = i
     }
-    shown_name(name)
+    if clean.len() == 0u64 { return shown_name(name[from..name.len]) }
+    clean.push_bytes(name[from..name.len])
+    shown_name(clean.view_of())
 }
 
 /// The most letters of a step that show.
@@ -424,7 +439,7 @@ priv fn crumbs_row(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>
                 say(mut v, text, 6.0, 0.0, w, 25.0, if last { look.text } else { look.soft }, font(TEXT))
             }
             v.on_click(a.from(right, .Crumb { ix: i }))
-            other_buttons(list[i].path, false, mut v)
+            other_buttons(list[i].path(p), false, mut v)
         }
     }
     v.on_click(a.from(right, .WritePath))
@@ -1230,5 +1245,8 @@ pub fn App.take(mut a: App, move msg: Msg) {
 
 /// Goes up to a step of the path, with the way back selected.
 priv fn App.go_to_crumb(mut a: App, list: Vec<Crumb>, ix: u64) {
-    a.travel(Trip { path: list[ix].path.clone(), name: bytes_of(leaf(list[ix + 1u64].path)) })
+    let dest = list[ix].path(a.pane)
+    let start = if list[ix].end == 1u64 { 1u64 } else { list[ix].end + 1u64 }
+    let name = bytes_of(a.pane.page.path.view_of()[start..list[ix + 1u64].end])
+    a.travel(Trip { path: move dest, name: move name })
 }
