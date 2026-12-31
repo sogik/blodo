@@ -72,6 +72,7 @@ depend = wayland
 depend = xz
 depend = zlib
 depend = zstd
+optdepend = vulkan-driver: required to open a window, choose the driver for your GPU or vulkan-swrast for software rendering
 optdepend = xdg-utils: open a file with the program of the desktop
 optdepend = ffmpeg: pictures of videos and of song covers
 optdepend = poppler: look at PDFs

@@ -167,7 +167,7 @@ It is a single file, so there is nothing to install. Blodo never looks for updat
 such as [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) can update the
 file and download only what changed.
 
-It needs a graphics card with Vulkan and
+Blodo needs a Vulkan loader and a working Vulkan driver (ICD), as well as
 a system with glibc 2.35 or newer, such as Ubuntu 22.04, Debian 12, Fedora 36, or anything
 later. It is tested on Wayland, with KDE Plasma and with Hyprland.
 
@@ -178,6 +178,15 @@ For Arch Linux, CachyOS, EndeavourOS, and Manjaro there is a package, which puts
 sudo pacman -U blodo-0.1.0-1-x86_64.pkg.tar.zst
 sudo pacman -R blodo
 ```
+
+On Arch, `vulkan-icd-loader` alone cannot draw a window. If Blodo reports
+`no Vulkan graphics adapter`, install the Vulkan driver for your GPU, such as
+`vulkan-radeon` for AMD or `vulkan-intel` for Intel. In a VM without Vulkan support,
+install `vulkan-swrast` to draw with the CPU. OpenGL alone is insufficient.
+
+The Arch package lists `vulkan-driver` as optional so pacman leaves the choice to you.
+Its default provider can be `nvidia-utils` even on a machine without an NVIDIA GPU.
+The same applies when packaging Blodo for Omarchy or the AUR.
 
 Some things need other programs: `xdg-open` and `setsid` to open files, `ffmpeg` for videos
 and song covers, `pdftoppm` and `pdfinfo` for PDFs, and `7z`, `bsdtar`, `bzip2`, `gzip`, or
