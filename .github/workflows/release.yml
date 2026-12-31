@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BLOOD: 0.0.26
+  BLOOD: 0.0.28
 
 jobs:
   build:

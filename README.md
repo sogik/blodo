@@ -373,11 +373,11 @@ sudo apt install clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 pyth
 export PATH="/usr/lib/llvm-19/bin:$PATH"
 ```
 
-**2. Blood 0.0.26**, the version this project uses. With another one already installed, Blood
+**2. Blood 0.0.28**, the version this project uses. With another one already installed, Blood
 offers to download this one:
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 

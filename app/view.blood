@@ -1109,7 +1109,7 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .DragTo { x, y, mods } => a.drag_to(x, y, mods)
         .Release { done, mods } => a.release(done, mods)
         .Hover { row } => a.hover(row)
-        .Wheel { dy, precise } => a.wheel(dy, precise)
+        .Wheel { dy, precise } => a.wheel(wheel_points(dy, precise), precise)
         .ZoomGrid { dy, precise } => a.zoom_grid(dy, precise)
         .Back => a.go_back()
         .Ahead => a.go_ahead()
@@ -1212,7 +1212,7 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .SideMenu { path, x, y } => a.side_menu(path, x, y)
         .Split => a.split()
         .Panel => a.toggle_panel()
-        .PanelWheel { dy, precise } => a.panel_wheel(dy, precise)
+        .PanelWheel { dy, precise } => a.panel_wheel(wheel_points(dy, precise), precise)
         .Grip { line, clicks, x } => { let _ = x; a.grab_line(line, clicks) }
         .GripTo { x } => a.grip_to(x)
         .GripOver { on } => a.grip_over(on)

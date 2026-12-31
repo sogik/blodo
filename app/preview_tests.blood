@@ -509,13 +509,25 @@ test "pages asked for in a hurry are counted, and only the last one is awaited" 
     assert std.text.starts_with(in_card(a), "page 6 of 20")
 }
 
+test "the panel turns one page per notch and keeps precise wheel deltas" {
+    let a = opened(["a.pdf"])
+    a.take(.Panel)
+    a.pick_only(0u64)
+    assert a.look_closer()
+    assert show(mut a, "a.pdf", page_for(a, 0u64, 9u64))
+    a.take(.PanelWheel { dy: 120.0, precise: false })
+    assert a.lens.page == 1u64
+    a.take(.PanelWheel { dy: -60.0, precise: true })
+    assert a.lens.page == 0u64
+}
+
 test "the wheel turns a page with each notch" {
     let a = reading(9u64)
-    a.wheel(24.0, false)
+    a.take(.Wheel { dy: 120.0, precise: false })
     assert a.lens.page == 1u64
-    a.wheel(48.0, false)
+    a.take(.Wheel { dy: 240.0, precise: false })
     assert a.lens.page == 3u64
-    a.wheel(-24.0, false)
+    a.take(.Wheel { dy: -120.0, precise: false })
     assert a.lens.page == 2u64
     a.wheel(-999.0, false)
     assert a.lens.page == 0u64

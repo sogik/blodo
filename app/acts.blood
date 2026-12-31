@@ -815,6 +815,10 @@ pub fn App.drag_to(mut a: App, x: f32, y: f32, mods: ui.Mods) {
     }
 }
 
+/// Linux sends 120 points per notch. Keep the 24-point step used by the list and both
+/// previews, and pass touchpad movement through in screen points.
+fn wheel_points(dy: f32, precise: bool) -> f32 { if precise { dy } else { dy / 5.0 } }
+
 pub fn App.wheel(mut a: App, dy: f32, precise: bool) {
     if a.mode is .Preview {
         if a.sheets() > 1u64 {

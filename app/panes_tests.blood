@@ -454,7 +454,7 @@ test "the wheel turns the list that is under the pointer" {
     let a = opened(many(200u64))
     a.take(.Split)
     answer(mut a, "/casa", many(200u64), 1)
-    a.take(.At { right: false, msg: .Wheel { dy: 24.0, precise: false } })
+    a.take(.At { right: false, msg: .Wheel { dy: 120.0, precise: false } })
     assert a.right && a.pane.goal == 0.0 && a.moving() && a.due() == 0u64
     for _i in 0u64..400u64 { if a.moving() { let _ = a.tick(5u64 * MS) } }
     let .Some(p) = a.other else { return }

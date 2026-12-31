@@ -381,10 +381,10 @@ test "the wheel over either one while it is carried still scrolls, and keeps it"
     a.drag_to(tx - a.list_x(), ty - a.list_y(), ui.Mods {})
     assert a.carrying()
     // The wheel over the one it was taken from.
-    a.take(.Wheel { dy: 4.0, precise: false })
+    a.take(.Wheel { dy: 20.0, precise: false })
     assert a.pane.goal > 0.0 && a.carrying()
     // And over the other one, which is not the one with the focus.
-    a.take(.At { right: true, msg: .Wheel { dy: 4.0, precise: false } })
+    a.take(.At { right: true, msg: .Wheel { dy: 20.0, precise: false } })
     assert a.carrying() && a.carry_pane(true)
 }
 
@@ -431,7 +431,7 @@ test "a list that moves under a still pointer changes what takes it" {
     a.take(.At { right: true, msg: .Wheel { dy: ROW * 2.0, precise: true } })
     assert a.carry_row(true) == 3u64 && a.carry.into == path("/fuera/03")
     // One notch gets there little by little, and it follows.
-    a.take(.At { right: true, msg: .Wheel { dy: 15.0, precise: false } })
+    a.take(.At { right: true, msg: .Wheel { dy: 75.0, precise: false } })
     let _ = a.tick(10_000_000_000u64)
     assert a.carry_row(true) == 5u64 && a.carry.into == path("/fuera/05")
 }

@@ -222,7 +222,7 @@ test "Ctrl wheel resizes the grid and its requested pictures" {
     let sh = ChromeCapture {}
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
     w.input(mut a, .Move { x: a.list_x() + 50.0, y: a.list_y() + 50.0 })
-    let up = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 1u32, a: 0, b: 384, t_ns: 0u64 }
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_NOTCH | 1u32, a: 0, b: 1920, t_ns: 0u64 }
     let before = a.plan()
     let goal = a.pane.goal
     let (width, height) = a.prints.due[0].room
@@ -234,10 +234,10 @@ test "Ctrl wheel resizes the grid and its requested pictures" {
     a.want_prints()
     let (wide, high) = a.prints.due[0].room
     assert wide > width && high > height
-    assert ui.engine.dispatch_host_event(ui.engine.HostEvent { b: -384, ..up }, mut w, mut a)
+    assert ui.engine.dispatch_host_event(ui.engine.HostEvent { b: -1920, ..up }, mut w, mut a)
     assert a.plan() == before && a.pane.goal == goal
-    assert ui.engine.dispatch_host_event(ui.engine.HostEvent { mods: 0u32, b: -384, ..up }, mut w, mut a)
-    assert a.plan() == before && a.pane.goal > goal
+    assert ui.engine.dispatch_host_event(ui.engine.HostEvent { mods: ui.engine.WHEEL_NOTCH, b: -1920, ..up }, mut w, mut a)
+    assert a.plan() == before && a.pane.goal == goal + 96.0
 }
 
 test "alt with 1 or 2 changes the view, and the digit alone filters" {
