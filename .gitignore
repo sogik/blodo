@@ -13,3 +13,4 @@ __pycache__/
 /skills-lock.json
 /Blodo-*.AppImage
 /Blodo-*.AppImage.zsync
+/blodo-*.pkg.tar.zst

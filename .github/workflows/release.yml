@@ -1,4 +1,4 @@
-# A tag such as v0.1.0 builds the AppImages and leaves them in a draft release, to look at and publish by hand.
+# A tag such as v0.1.0 builds the AppImages and Arch packages and leaves them in a draft release, to look at and publish by hand.
 name: Release
 
 on:
@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
   # Changes to the packaging are built too, without a release.
   pull_request:
-    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/build.sh, tools/install.sh, tools/wgpu.sh, clang-wgpu]
+    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/arch.sh, tools/blodo.desktop, tools/build.sh, tools/install.sh, tools/wgpu.sh, clang-wgpu]
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    name: AppImage for ${{ matrix.arch }}
+    name: Blodo for ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     # Old on purpose: what is built here opens on any system at least as new.
     container: debian:12
@@ -46,7 +46,7 @@ jobs:
                 clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 binutils patchelf squashfs-tools zsync mesa-vulkan-drivers \
                 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
                 libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
-                libzstd-dev liblzma-dev
+                libzstd-dev liblzma-dev zstd libarchive-tools
               echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
 
           # Its key changes with the script (which pins the version), so a new build starts on its own.
@@ -78,8 +78,11 @@ jobs:
           BLOOD_NO_RELR: "1"
         run: ./tools/build.sh
 
-      - name: Pack
+      - name: Pack the AppImage
         run: ./tools/appimage.sh "${GITHUB_REF_NAME//\//-}"
+
+      - name: Pack the Arch package
+        run: ./tools/arch.sh "${GITHUB_REF_NAME//\//-}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -87,6 +90,7 @@ jobs:
           path: |
             Blodo-${{ matrix.arch }}.AppImage
             Blodo-${{ matrix.arch }}.AppImage.zsync
+            blodo-*-${{ matrix.arch }}.pkg.tar.zst
           if-no-files-found: error
 
   release:
@@ -107,12 +111,12 @@ jobs:
 
       - name: Leave a draft release
         run: |
-          sha256sum Blodo-*.AppImage > SHA256SUMS.txt
+          sha256sum Blodo-*.AppImage *.pkg.tar.zst > SHA256SUMS.txt
           # Run again for the same tag, it only changes the files.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync SHA256SUMS.txt
+            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst SHA256SUMS.txt
           else
             pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" --draft --verify-tag "${pre[@]}" --title "Blodo ${TAG#v}" \
-              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync SHA256SUMS.txt
+              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst SHA256SUMS.txt
           fi

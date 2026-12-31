@@ -153,6 +153,8 @@ Download the file for your computer from the
 |---|---|
 | `Blodo-x86_64.AppImage` | PCs with Intel or AMD |
 | `Blodo-aarch64.AppImage` | 64-bit ARM |
+| `blodo-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its family, on Intel or AMD |
+| `blodo-<version>-1-aarch64.pkg.tar.zst` | Arch Linux and its family, on 64-bit ARM |
 
 Allow it to run, and open it:
 
@@ -168,6 +170,14 @@ file and download only what changed.
 It needs a graphics card with Vulkan and
 a system with glibc 2.35 or newer, such as Ubuntu 22.04, Debian 12, Fedora 36, or anything
 later. It is tested on Wayland, with KDE Plasma and with Hyprland.
+
+For Arch Linux, CachyOS, EndeavourOS, and Manjaro there is a package, which puts Blodo in
+`/usr/bin` with its menu entry, and takes it away when you say so:
+
+```sh
+sudo pacman -U blodo-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -R blodo
+```
 
 Some things need other programs: `xdg-open` and `setsid` to open files, `ffmpeg` for videos
 and song covers, `pdftoppm` and `pdfinfo` for PDFs, and `7z`, `bsdtar`, `bzip2`, `gzip`, or
@@ -416,13 +426,16 @@ xdg-mime default blodo.desktop inode/directory
 
 ### Releases
 
-A tag with the version builds both AppImages on GitHub and leaves them in a draft release,
-with the list of changes, ready to look at and publish:
+A tag with the version builds the AppImages and the packages of Arch on GitHub, and leaves
+them in a draft release, with the list of changes, ready to look at and publish:
 
 ```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
+
+`tools/appimage.sh` and `tools/arch.sh` make each one of them. After `tools/build.sh` they run
+by hand too, anywhere with `bsdtar`, `patchelf`, and `zstd`.
 
 ### Development
 
