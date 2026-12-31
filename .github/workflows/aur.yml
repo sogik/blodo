@@ -1,0 +1,105 @@
+# When a release is published, blodo-bin in the AUR follows it with the new AppImages.
+# The AUR account, the SSH key and the secrets are a one-time setup: packaging/aur/README.md.
+name: AUR
+
+on:
+  release:
+    types: [published]
+  # Or by hand with a tag: the one-time setup can publish v0.4.0 without a new release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to the AUR, e.g. v0.4.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'sogik/blodo' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    # makepkg lives here and nowhere else, and .SRCINFO should come from it, not from hand edits.
+    container: archlinux:latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+      AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+    steps:
+      - name: Update blodo-bin in the AUR
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ]; then
+            echo "::notice::AUR_SSH_PRIVATE_KEY is not set, so there is nothing to publish yet."
+            echo "::notice::Do the one-time setup in packaging/aur/README.md and re-run this workflow."
+            exit 0
+          fi
+          tag="$TAG"
+          [ -n "$tag" ] || { echo "::error::no release tag"; exit 1; }
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#v}"
+
+          pacman -Syu --noconfirm --quiet git openssh curl jq base-devel
+
+          # The hashes the release already computed for the AppImages.
+          sums_url="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            | jq -r '.assets[] | select(.name == "SHA256SUMS.txt") | .browser_download_url')"
+          [ -n "$sums_url" ] || { echo "::error::no SHA256SUMS.txt in $tag"; exit 1; }
+          curl -fsSL -o SHA256SUMS.txt "$sums_url"
+          git clone --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" repo
+          cp repo/packaging/aur/PKGBUILD PKGBUILD
+          bash repo/packaging/aur/update.sh "$tag"
+
+          # The AUR reads .SRCINFO, not the PKGBUILD.
+          # makepkg refuses to run as root, which is what the container runs as.
+          srcinfo="$(mktemp -d)"
+          cp PKGBUILD "$srcinfo/" && chown -R nobody "$srcinfo"
+          (cd "$srcinfo" && runuser -u nobody -- makepkg --printsrcinfo) > .SRCINFO
+
+          # The deploy key, and only the host keys whose fingerprints the AUR publishes. Their paths
+          # are explicit: in a container job ~ is not the home that ssh looks in.
+          keys="$(mktemp -d)"
+          (umask 077 && printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$keys/id")
+          ssh-keyscan aur.archlinux.org 2>/dev/null > "$keys/scanned"
+          : > "$keys/known_hosts"
+          while IFS= read -r line; do
+            case "$(ssh-keygen -lf - <<< "$line" 2>/dev/null | awk '{print $2}')" in
+              SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4 | \
+              SHA256:uTa/0PndEgPZTf76e1DFqXKJEXKsn7m9ivhLQtzGOCI | \
+              SHA256:5s5cIyReIfNNVGRFdDbe3hdYiI5OelHGpw2rOUud3Q8)
+                printf '%s\n' "$line" >> "$keys/known_hosts" ;;
+            esac
+          done < "$keys/scanned"
+          [ -s "$keys/known_hosts" ] || { echo "::error::aur.archlinux.org host key did not match the published fingerprints"; exit 1; }
+          export GIT_SSH_COMMAND="ssh -i $keys/id -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$keys/known_hosts"
+
+          git config --global user.name "$AUR_USERNAME"
+          git config --global user.email "$AUR_EMAIL"
+          # The AUR creates the repository with the first push; cloning a missing one fails, and a
+          # repository started by hand needs the remote that a clone would have set for it.
+          remote="ssh://aur@aur.archlinux.org/blodo-bin.git"
+          if ! git clone "$remote" aur; then
+            rm -rf aur
+            git init -q -b master aur
+            git -C aur remote add origin "$remote"
+          fi
+          cp PKGBUILD .SRCINFO aur/
+          git -C aur add PKGBUILD .SRCINFO
+          if git -C aur rev-parse --verify HEAD >/dev/null 2>&1 && git -C aur diff --cached --quiet; then
+            echo "blodo-bin is already at $version."
+          else
+            git -C aur commit -m "blodo-bin $version"
+            git -C aur push origin master
+          fi

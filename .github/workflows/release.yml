@@ -1,4 +1,4 @@
-# A tag such as v0.1.0 builds the AppImages and Arch packages and leaves them in a draft release, to look at and publish by hand.
+# A tag such as v0.1.0 builds the AppImages, the Arch package and the .deb/.rpm, and leaves them in a draft release, to look at and publish by hand.
 name: Release
 
 on:
@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
   # Changes to the packaging are built too, without a release.
   pull_request:
-    paths: [.github/workflows/release.yml, tools/appimage.sh, tools/arch.sh, tools/blodo.desktop, tools/build.sh, tools/install.sh, tools/wgpu.sh, clang-wgpu]
+    paths: [packaging/**, .github/workflows/aur.yml, .github/workflows/copr.yml, .github/workflows/release.yml, tools/appimage.sh, tools/arch.sh, tools/blodo.desktop, tools/build.sh, tools/install.sh, tools/wgpu.sh, clang-wgpu]
 
 permissions:
   contents: read
@@ -84,18 +84,49 @@ jobs:
       - name: Pack the Arch package
         run: ./tools/arch.sh "${GITHUB_REF_NAME//\//-}"
 
+      - name: Test release versions and AUR checksums
+        run: bash packaging/test.sh
+
+      - name: Pack Debian and Ubuntu
+        run: packaging/deb/build.sh "Blodo-${{ matrix.arch }}.AppImage" "$(bash packaging/version.sh)"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Blodo-${{ matrix.arch }}
           path: |
             Blodo-${{ matrix.arch }}.AppImage
             Blodo-${{ matrix.arch }}.AppImage.zsync
+            blodo_*.deb
             blodo-*-${{ matrix.arch }}.pkg.tar.zst
+          if-no-files-found: error
+
+  rpm:
+    needs: build
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: fedora:44
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install rpm-build
+        run: dnf install -y rpm-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Blodo-*
+          merge-multiple: true
+      - name: Build the .rpm
+        run: packaging/rpm/build.sh "$(bash packaging/version.sh)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blodo-rpm-${{ matrix.runner }}
+          path: blodo-*.rpm
           if-no-files-found: error
 
   release:
     if: github.event_name == 'push'
-    needs: build
+    needs: [build, rpm]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -118,14 +149,20 @@ jobs:
 
       - name: Leave a draft release
         run: |
-          sha256sum Blodo-*.AppImage *.pkg.tar.zst > SHA256SUMS.txt
+          for pattern in 'Blodo-*.AppImage' 'Blodo-*.AppImage.zsync' '*.pkg.tar.zst' 'blodo_*.deb' '*.x86_64.rpm' '*.aarch64.rpm' '*.src.rpm'; do
+            files=( $pattern )
+            expected=2
+            [[ $pattern == *.rpm ]] && expected=1
+            [[ -f ${files[0]} && ${#files[@]} == "$expected" ]] || { echo "Unexpected assets for $pattern"; exit 1; }
+          done
+          sha256sum Blodo-*.AppImage *.pkg.tar.zst blodo_*.deb blodo-*.rpm > SHA256SUMS.txt
           # Run again for the same tag, it only changes the files.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst SHA256SUMS.txt
+            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb blodo-*.rpm SHA256SUMS.txt
           else
             pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" --draft --verify-tag "${pre[@]}" --title "Blodo ${TAG#v}" \
-              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst SHA256SUMS.txt
+              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb blodo-*.rpm SHA256SUMS.txt
             # GitHub's own notes stay first and as they are: the download block goes below them.
             notes=$(mktemp)
             gh release view "$TAG" --json body -q .body > "$notes"

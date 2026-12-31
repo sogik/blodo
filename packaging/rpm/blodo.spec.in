@@ -1,0 +1,42 @@
+Name:           blodo
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Look at your files, find them and move them around
+License:        MIT
+URL:            https://github.com/sogik/blodo
+Source0:        Blodo-x86_64.AppImage
+Source1:        Blodo-aarch64.AppImage
+ExclusiveArch:  x86_64 aarch64
+%global debug_package %{nil}
+
+%description
+Blodo is a fast file manager for Linux written in Blood: tabs, split
+panes, file previews and bulk rename, with search and file operations
+running in the background.
+
+%prep
+
+%install
+%ifarch x86_64
+AI=%{SOURCE0}
+%else
+AI=%{SOURCE1}
+%endif
+mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/lib/blodo/{bin,lib,share} %{buildroot}/usr/share/applications
+chmod +x "$AI"
+"$AI" --appimage-extract >/dev/null
+cp -a squashfs-root/usr/bin/blodo %{buildroot}/usr/lib/blodo/bin/
+cp -a squashfs-root/usr/lib/. %{buildroot}/usr/lib/blodo/lib/
+cp -a squashfs-root/usr/share/blodo squashfs-root/usr/share/icons squashfs-root/usr/share/licenses %{buildroot}/usr/share/
+ln -s /usr/share/blodo %{buildroot}/usr/lib/blodo/share/blodo
+grep -v X-AppImage squashfs-root/blodo.desktop > %{buildroot}/usr/share/applications/blodo.desktop
+printf '#!/bin/sh\nexec /usr/lib/blodo/bin/blodo "$@"\n' > %{buildroot}/usr/bin/blodo
+chmod 755 %{buildroot}/usr/bin/blodo
+
+%files
+/usr/bin/blodo
+/usr/lib/blodo
+/usr/share/blodo
+/usr/share/icons
+/usr/share/applications/blodo.desktop
+/usr/share/licenses/blodo

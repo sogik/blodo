@@ -1,0 +1,47 @@
+name: Fedora COPR
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag, e.g. v0.4.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'sogik/blodo' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Fetch and verify the release SRPM
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          dnf install -y copr-cli
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          curl -fsSL --retry 3 "$base/SHA256SUMS.txt" -o sums
+          mapfile -t sources < <(awk '$2 ~ /^blodo-[0-9.]+-[0-9.]+fc[0-9]+\.src\.rpm$/ {print $2}' sums)
+          [[ ${#sources[@]} == 1 && ${sources[0]} == blodo-"${TAG#v}"-*.src.rpm ]]
+          curl -fsSL --retry 3 "$base/${sources[0]}" -o "${sources[0]}"
+          awk -v file="${sources[0]}" '$2 == file' sums | sha256sum -c -
+      - name: Build on the enabled Fedora chroots
+        shell: bash
+        env:
+          LOGIN: ${{ secrets.COPR_API_LOGIN }}
+          TOKEN: ${{ secrets.COPR_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${LOGIN:?Missing COPR_API_LOGIN}" "${TOKEN:?Missing COPR_API_TOKEN}"
+          config=$(mktemp)
+          trap 'rm -f "$config"' EXIT
+          printf '[copr-cli]\nlogin = %s\nusername = sogik\ntoken = %s\ncopr_url = https://copr.fedorainfracloud.org\n' "$LOGIN" "$TOKEN" > "$config"
+          copr-cli --config "$config" build sogik/blodo ./*.src.rpm
