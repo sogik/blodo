@@ -19,8 +19,13 @@ if grep -Fq 'no Wayland' "$tmp/log"; then
     exit 1
 fi
 
-# The same display must present two frames with the real driver.
-timeout 20 "$app" --frames 2
+# A rejected shader used to leave a blank window even with a successful exit.
+# Set VK_ICD_FILENAMES to the Mesa 22.3.6 Lavapipe ICD to exercise the fallback.
+timeout 20 "$app" --frames 2 2>&1 | tee "$tmp/log"
+if grep -Eq 'Validation Error|Shader validation error' "$tmp/log"; then
+    echo "Vulkan rejected the UI shader or pipeline." >&2
+    exit 1
+fi
 
 # Keep the display diagnostic when there is genuinely no display configured.
 status=0

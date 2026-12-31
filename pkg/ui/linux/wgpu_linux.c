@@ -489,14 +489,47 @@ static bool configure_targets(UiGpu *g) {
     return true;
 }
 
-// The shader, its bind group layouts and its pipeline layouts: the same for every window format.
-static bool make_shader(UiGpu *g) {
+// A rejected shader can still have a non-null handle. Never build pipelines from it.
+static WGPUShaderModule checked_shader(UiGpu *g, const char *code, size_t length) {
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
-    wgsl.code = (WGPUStringView){ .data = ui_shaders_wgsl, .length = sizeof(ui_shaders_wgsl) - 1 };
+    wgsl.code = (WGPUStringView){ .data = code, .length = length };
     WGPUShaderModuleDescriptor smd = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     smd.nextInChain = &wgsl.chain;
-    g->shader = wgpuDeviceCreateShaderModule(g->device, &smd);
-    if (!g->shader) return false;
+    bool failed = false;
+    push_scopes(g);
+    WGPUShaderModule module = wgpuDeviceCreateShaderModule(g->device, &smd);
+    pop_scopes(g, &failed);
+    if (!failed) return module;
+    if (module) wgpuShaderModuleRelease(module);
+    return NULL;
+}
+
+// Older Lavapipe lacks SHADER_FLOAT16_IN_FLOAT32. Keep native unpacking on
+// capable adapters and retry with a WGSL implementation only when necessary.
+static WGPUShaderModule load_shader(UiGpu *g) {
+    const size_t len = sizeof(ui_shaders_wgsl) - 1;
+    WGPUShaderModule module = checked_shader(g, ui_shaders_wgsl, len);
+    if (module || is_device_lost(g)) return module;
+    static const char unpack[] = {
+#embed "unpack.wgsl.inc" suffix(,)
+        0
+    };
+    char *code = malloc(sizeof(unpack) + len);
+    if (!code) return NULL;
+    memcpy(code, unpack, sizeof(unpack) - 1);
+    memcpy(code + sizeof(unpack) - 1, ui_shaders_wgsl, len + 1);
+    module = checked_shader(g, code, sizeof(unpack) - 1 + len);
+    free(code);
+    return module;
+}
+
+// The shader, its bind group layouts and its pipeline layouts: the same for every window format.
+static bool make_shader(UiGpu *g) {
+    g->shader = load_shader(g);
+    if (!g->shader) {
+        fprintf(stderr, "ui wgpu: could not create the UI shader; update Mesa or select another Vulkan driver\n");
+        return false;
+    }
 
     // Group 0, every pipeline: uniforms, the six instance/clip buffers, glyph atlas, target size.
     WGPUBindGroupLayoutEntry fe[10];
