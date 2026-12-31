@@ -119,4 +119,11 @@ jobs:
             pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" --draft --verify-tag "${pre[@]}" --title "Blodo ${TAG#v}" \
               --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst SHA256SUMS.txt
+            # GitHub's own notes stay first and as they are: the download block goes below them.
+            notes=$(mktemp)
+            gh release view "$TAG" --json body -q .body > "$notes"
+            printf '\n' >> "$notes"
+            cat .github/release-template.md >> "$notes"
+            gh release edit "$TAG" --notes-file "$notes"
+            rm -f "$notes"
           fi

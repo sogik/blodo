@@ -436,7 +436,8 @@ xdg-mime default blodo.desktop inode/directory
 ### Releases
 
 A tag with the version builds the AppImages and the packages of Arch on GitHub, and leaves
-them in a draft release, with the list of changes, ready to look at and publish:
+them in a draft release, with the list of changes, ready to look at and publish. GitHub writes
+the list of changes; the [download block](.github/release-template.md) goes below it:
 
 ```sh
 git tag v0.1.0
