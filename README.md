@@ -156,7 +156,7 @@ Download the file for your computer from the
 | `blodo-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its family, on Intel or AMD |
 | `blodo-<version>-1-aarch64.pkg.tar.zst` | Arch Linux and its family, on 64-bit ARM |
 
-Allow it to run, and open it:
+For an AppImage, make the file executable and open it:
 
 ```sh
 chmod +x Blodo-x86_64.AppImage
@@ -175,7 +175,7 @@ For Arch Linux, CachyOS, EndeavourOS, and Manjaro there is a package, which puts
 `/usr/bin` with its menu entry, and takes it away when you say so:
 
 ```sh
-sudo pacman -U blodo-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U blodo-0.4.0-1-x86_64.pkg.tar.zst
 sudo pacman -R blodo
 ```
 
@@ -445,8 +445,8 @@ them in a draft release, with the list of changes, ready to look at and publish.
 the list of changes; the [download block](.github/release-template.md) goes below it:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 `tools/appimage.sh` and `tools/arch.sh` make each one of them. After `tools/build.sh` they run
