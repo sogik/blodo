@@ -532,9 +532,9 @@ test "the wheel turns a page with each notch" {
     a.wheel(-999.0, false)
     assert a.lens.page == 0u64
     // Two fingers go little by little.
-    for _i in 0u64..5u64 { a.wheel(10.0, true) }
+    for _i in 0u64..5u64 { a.take(.Wheel { dy: 10.0, precise: true }) }
     assert a.lens.page == 0u64
-    a.wheel(10.0, true)
+    a.take(.Wheel { dy: 10.0, precise: true })
     assert a.lens.page == 1u64
     a.wheel(-59.0, true)
     assert a.lens.page == 1u64

@@ -270,6 +270,11 @@ They also work in Spanish, French, Portuguese, Italian, German, and Catalan, as 
 `trips/beach.JPG` as well. To look for the filter itself, put a backslash before it:
 `\ext:pdf`.
 
+### Quick Look
+
+Select a local video and press **Space** to play it without sound at up to 30 fps.
+Playback uses `ffmpeg`. Press **Esc** to close the preview. Videos on servers keep a still image.
+
 ### Grid view
 
 **Ctrl+G** shows a thumbnail of each photograph, drawing, video, song cover, and PDF. They
