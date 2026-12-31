@@ -447,6 +447,18 @@ git push origin v0.1.0
 `tools/appimage.sh` and `tools/arch.sh` make each one of them. After `tools/build.sh` they run
 by hand too, anywhere with `bsdtar`, `patchelf`, and `zstd`.
 
+A release covers only some of what is in `dev`, so its branch is made by copying those
+commits. GitHub names the people of a release by the pull requests merged into the released
+branch, which leaves out everyone whose pull request went to `dev`. Two tools keep that
+honest:
+
+```sh
+tools/copy-commits.sh v0.2.0..v0.3.0   # copies, without becoming the committer of anything
+tools/release-notes.sh v0.2.0 v0.3.0 sogik/blodo notes.md  # credits whoever is new
+```
+
+The release job runs the second one by itself, so nobody has to remember.
+
 ### Development
 
 ```sh

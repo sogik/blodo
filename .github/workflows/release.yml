@@ -105,6 +105,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The notes name the people who contributed between the last tag and this one.
+          fetch-depth: 0
+          fetch-tags: true
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
@@ -122,6 +129,12 @@ jobs:
             # GitHub's own notes stay first and as they are: the download block goes below them.
             notes=$(mktemp)
             gh release view "$TAG" --json body -q .body > "$notes"
+            # A release cut by copying commits from dev leaves their pull requests out of the
+            # notes, and with them the credit of whoever is new. This puts them back.
+            previous=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
+            if [ -n "$previous" ]; then
+              tools/release-notes.sh "$previous" "$TAG" "$GH_REPO" "$notes"
+            fi
             printf '\n' >> "$notes"
             cat .github/release-template.md >> "$notes"
             gh release edit "$TAG" --notes-file "$notes"
