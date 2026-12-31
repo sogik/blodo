@@ -529,6 +529,36 @@ test "zooming out reuses the picture that is already larger" {
     assert a.shot_of(a.pane.page, 0u64) is .Some(s) && s.w == room.0 && s.h == room.1
 }
 
+test "trimming keeps the nearer view of a picture and skips filtered rows" {
+    let a = laid(photos(200u64))
+    let _ = a.resize(FIVE)
+    a.take(.Split)
+    answer(mut a, "/casa", photos(200u64), 2)
+    a.pane.scroll = a.furthest()
+    a.prints.looked = 100u64
+    // One picture at either end, one in the middle and one still wanted.
+    for r in [5u64, 100u64, 195u64, 110u64] {
+        let path = a.pane.page.entry(a.pane.rows[r].to_u64())
+        let model = Model { path: path.clone(), mtime: 0, size: 1u64, room: (8u64, 8u64) }
+        let used = if r == 110u64 { a.prints.looked } else { 1u64 }
+        a.prints.made.insert(path, Print { model, used, w: 2_500u64, h: 2_000u64 })
+        a.prints.held += 20_000_000u64
+    }
+    let middle = a.pane.page.entry(a.pane.rows[100u64].to_u64())
+    let near = a.pane.page.entry(a.pane.rows[5u64].to_u64())
+    let filtered = a.clone()
+    a.trim_prints()
+    assert a.prints.made.len() == 3u64 && a.prints.made.get_view(middle) is .None
+    // Only the second pane now shows the middle picture. Neither shows the first.
+    filtered.trade()
+    filtered.pane.rows = [filtered.pane.rows[100u64]]
+    filtered.trade()
+    filtered.pane.rows = [filtered.pane.rows[195u64]]
+    filtered.trim_prints()
+    assert filtered.prints.held == 60_000_000u64
+    assert filtered.prints.made.get_view(near) is .None
+}
+
 test "the pictures farthest from what is on screen are let go first" {
     let a = laid(photos(200u64))
     let _ = a.resize(FIVE)

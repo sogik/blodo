@@ -199,68 +199,28 @@ priv fn Prints.drop(mut p: Prints, path: std.path.OsPath) {
     if !old.id.is_none() { p.gone.push(old.id) }
 }
 
-/// Where an entry of the grid is: which pane shows its folder, and how far it is from that pane.
-/// `group` is 0 for one no pane shows, which goes first, and 1 for one that is on screen.
-priv struct PrintSpot { group: u64, key: u64 }
-
-/// The spots of the pictures that are kept, in the order of `made`. A pane that shows the folder of
-/// one gives its place there: the farther from the middle of what is on screen, the sooner it goes.
-priv fn App.print_spots(a: App) -> Vec<PrintSpot> {
-    let n = a.prints.made.len()
-    let spots: Vec<PrintSpot> = Vec.with_capacity(n)
-    if n == 0u64 { return spots }
-    let sight1 = a.sight_of(a.pane, a.right)
-    let rows1: Vec<u32> = []
-    let has1 = a.pane.opened && a.pane.page.roots.len() == 1u64
-    let sight2 = match a.other { .Some(o) => a.sight_of(o, !a.right), .None => (0u64, 0u64) }
-    let rows2: Vec<u32> = []
-    let has2 = match a.other { .Some(o) => o.opened && o.page.roots.len() == 1u64, .None => false }
-    let vals = a.prints.made.values_view()
-    for i in 0u64..n {
-        // What is still wanted will never be let go, so its place does not matter.
-        if vals[i].used >= a.prints.looked {
-            spots.push(PrintSpot { group: 1u64, key: std.u64.MAX })
-            continue
-        }
-        let path = vals[i].model.path
-        let best: Option<u64> = .None
-        if has1 && is_under(path.view_of(), a.pane.page.path.view_of()) {
-            if rows1.len() == 0u64 { rows1 = pane_row_map(a.pane) }
-            if print_near_in(a.pane, rows1, path, sight1) is .Some(d) { best = .Some(d) }
-        }
-        if has2 && a.other is .Some(o) && is_under(path.view_of(), o.page.path.view_of()) {
-            if rows2.len() == 0u64 { rows2 = pane_row_map(o) }
-            if print_near_in(o, rows2, path, sight2) is .Some(d) {
-                best = match best { .Some(prev) => .Some(std.num.min(prev, d)), .None => .Some(d) }
-            }
-        }
-        match best {
-            .Some(d) => spots.push(PrintSpot { group: 1u64, key: std.u64.MAX - d })
-            .None => spots.push(PrintSpot { group: 0u64, key: 0u64 })
-        }
+/// Rank cached pictures in one pass over the rows. Zero means absent from both panes.
+/// A picture in both keeps the better rank, closest to the middle of either view.
+priv fn App.rank_prints(a: App, pane: Pane, right: bool, mut ranks: [u64]) {
+    if !pane.opened || pane.page.roots.len() != 1u64 { return }
+    let root = pane.page.path.view_of()
+    let left = 0u64
+    for pic in a.prints.made.values_view() {
+        if pic.used < a.prints.looked && is_under(pic.model.path.view_of(), root) { left += 1u64 }
     }
-    spots
-}
-
-/// Maps each entry of a pane to its row, once, so many lookups take one pass instead of many.
-priv fn pane_row_map(p: Pane) -> Vec<u32> {
-    let map = Vec.filled<u32>(p.page.list.len(), std.u32.MAX)
-    for r in 0u64..p.rows.len() { map[p.rows[r].to_u64()] = r.to_u32() }
-    map
-}
-
-/// How far the entry of `path` is from the middle of what a pane shows, if it is in its folder.
-priv fn print_near_in(p: Pane, row_map: Vec<u32>, path: std.path.OsPath, sight: (u64, u64)) -> Option<u64> {
-    let from = if p.page.path.len() == 1u64 { 1u64 } else { p.page.path.len() + 1u64 }
-    if from > path.len() { return .None }
-    let .Some(e) = p.page.list.find(path.view_of()[from..path.len()]) else { return .None }
-    if e >= row_map.len() || row_map[e] == std.u32.MAX { return .None }
-    let row = row_map[e].to_u64()
-    let (first, last) = sight
-    // Twice the distance from the middle, so that no half gets lost.
+    if left == 0u64 { return }
+    let (first, last) = a.sight_of(pane, right)
     let middle = first + last
-    let twice = if row * 2u64 > middle { row * 2u64 - middle } else { middle - row * 2u64 }
-    .Some(twice)
+    for row in 0u64..pane.rows.len() {
+        let name = pane.page.list.name(pane.rows[row].to_u64())
+        let .Some(i) = a.prints.find(root, name) else { continue }
+        if a.prints.made.values_view()[i].used >= a.prints.looked { continue }
+        let twice = row * 2u64
+        let distance = if twice > middle { twice - middle } else { middle - twice }
+        ranks[i] = std.num.max(ranks[i], std.u64.MAX - distance)
+        left -= 1u64
+        if left == 0u64 { break }
+    }
 }
 
 /// Whether any picture could be let go: one that nobody wants any more.
@@ -272,24 +232,21 @@ priv fn Prints.any_old(p: Prints) -> bool {
 /// Lets go of a quarter of them once there are too many, the ones farthest from what is on screen
 /// first and then those wanted longest ago. Those that are wanted now stay, however many they are:
 /// they would be asked for again.
-fn Prints.trim(mut p: Prints, spots: Vec<PrintSpot>) {
+fn Prints.trim(mut p: Prints, ranks: Vec<u64>) {
     if p.made.len() <= PRINTS_MOST && p.held <= PRINTS_BYTES { return }
-    // Sorting is only worth it when something can go at all.
-    if !p.any_old() { return }
-    let order: Vec<(u64, u64, u64, u64)> = []
+    let order: Vec<(u64, u64, u64)> = []
     for i in 0u64..p.made.len() {
-        let spot = if i < spots.len() { spots[i] } else { PrintSpot { group: 0u64, key: 0u64 } }
-        order.push((spot.group, spot.key, p.made.values_view()[i].used, i))
+        let used = p.made.values_view()[i].used
+        if used >= p.looked { continue }
+        order.push((if i < ranks.len() { ranks[i] } else { 0u64 }, used, i))
     }
-    order.sort_by({ a, b =>
-        if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { a.2.cmp(b.2) }
-    })
+    order.sort_by({ a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } })
     let quota = p.made.len() / 4u64
     // Their paths first: the places change once one of them is out.
     let old: Vec<std.path.OsPath> = []
     for k in 0u64..order.len() {
         if old.len() == quota { break }
-        if order[k].2 < p.looked { old.push(p.made.values_view()[order[k].3].model.path.clone()) }
+        old.push(p.made.values_view()[order[k].2].model.path.clone())
     }
     for path in old { p.drop(path) }
 }
@@ -299,8 +256,11 @@ fn App.trim_prints(mut a: App) {
     if a.prints.made.len() <= PRINTS_MOST && a.prints.held <= PRINTS_BYTES { return }
     // Sorting is only worth it when something can go at all.
     if !a.prints.any_old() { return }
-    let spots = a.print_spots()
-    a.prints.trim(spots)
+    let ranks = Vec.filled<u64>(a.prints.made.len(), 0u64)
+    let n = ranks.len()
+    a.rank_prints(a.pane, a.right, mut ranks[0u64..n])
+    if a.other is .Some(o) { a.rank_prints(o, !a.right, mut ranks[0u64..n]) }
+    a.prints.trim(ranks)
 }
 
 /// Takes to the graphics card what has come, and out of it what nobody keeps.
