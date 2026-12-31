@@ -155,6 +155,14 @@ Download the file for your computer from the
 | `Blodo-aarch64.AppImage` | 64-bit ARM |
 | `blodo-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its family, on Intel or AMD |
 | `blodo-<version>-1-aarch64.pkg.tar.zst` | Arch Linux and its family, on 64-bit ARM |
+| `blodo_<version>_amd64.deb` / `arm64.deb` | Debian and Ubuntu |
+| `blodo-*.x86_64.rpm` / `*.aarch64.rpm` | Fedora |
+| `blodo-*.src.rpm` | Rebuild the RPM from the release AppImages |
+
+For a direct install, download the package for your architecture and run the matching command from the download folder. Use the exact filename you downloaded if the folder contains several versions.
+
+- Debian and Ubuntu — `sudo apt install ./blodo_*.deb`
+- Fedora — `sudo dnf install ./blodo-*.x86_64.rpm` (use `*.aarch64.rpm` on ARM64)
 
 For an AppImage, make the file executable and open it:
 
@@ -187,6 +195,27 @@ install `vulkan-swrast` to draw with the CPU. OpenGL alone is insufficient.
 The Arch package lists `vulkan-driver` as optional so pacman leaves the choice to you.
 Its default provider can be `nvidia-utils` even on a machine without an NVIDIA GPU.
 The same applies when packaging Blodo for Omarchy or the AUR.
+
+### Ubuntu · Enable the PPA
+
+To receive updates through APT, add the [Blodo PPA](https://launchpad.net/~sogik/+archive/ubuntu/blodo) once on Ubuntu.
+
+```sh
+sudo add-apt-repository ppa:sogik/blodo
+sudo apt update
+sudo apt install blodo
+```
+
+### Fedora · Enable COPR
+
+To receive updates through DNF, enable [sogik/blodo on COPR](https://copr.fedorainfracloud.org/coprs/sogik/blodo/) once on Fedora.
+
+```sh
+sudo dnf copr enable sogik/blodo
+sudo dnf install blodo
+```
+
+These repositories install the latest build available for your distribution. Repository updates can arrive after the GitHub release.
 
 Some things need other programs: `xdg-open` and `setsid` to open files, `ffmpeg` for videos
 and song covers, `pdftoppm` and `pdfinfo` for PDFs, and `7z`, `bsdtar`, `bzip2`, `gzip`, or
