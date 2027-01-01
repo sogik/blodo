@@ -30,20 +30,15 @@ priv fn grips(a: App, mut v: ui.View<Msg>) {
                     v.on_input { move e => match e.kind {
                         .Down { button: .Left, clicks } => .Send(.Grip { line, clicks, x: e.rect.x + e.x }),
                         .Move => .Send(.GripTo { x: e.rect.x + e.x }),
-                        .Leave => .Send(.GripOver { on: false }),
                         .Up { .. } => .Send(.GripRelease { done: true }),
                         .Cancel => .Send(.GripRelease { done: false }),
                         _ => .Pass
                     } }
+                    v.cursor(.ResizeEW)
                 }
             }
         }
     }
-}
-
-/// The pointer is over a line: it has another shape to say it can be moved.
-pub fn App.pointer(a: App) -> ui.PointerCursor {
-    if a.drag is .Line { .. } || a.line_hot { .ResizeEW } else { .Default }
 }
 
 /// The line is held.
@@ -59,10 +54,7 @@ pub fn App.grab_line(mut a: App, line: Edge, clicks: u32) {
 
 /// The pointer moved while a line is held, `x` being its place in the window.
 pub fn App.grip_to(mut a: App, x: f32) {
-    let .Line { line } = a.drag else {
-        a.line_hot = true
-        return
-    }
+    let .Line { line } = a.drag else { return }
     // What was on screen in either list stays where it is.
     a.keep_place({ mut a => a.move_line(line, x) })
 }
@@ -75,12 +67,6 @@ pub fn App.grip_release(mut a: App, done: bool) {
     a.hold_line(line)
     let change = a.line_change(line)
     a.wants.push(.Keep { change })
-}
-
-/// Says the pointer is on a line, or is not.
-pub fn App.grip_over(mut a: App, on: bool) {
-    if !on && (a.drag is .Line { .. }) { return }
-    a.line_hot = on
 }
 
 /// Puts a line where `x` of the window is, as far as it may go.

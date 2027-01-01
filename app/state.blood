@@ -270,8 +270,6 @@ pub struct App {
     side_size: f32 = SIDE
     split: f32 = 0.5
     panel_size: f32 = PANEL_DEFAULT
-    /// The pointer is over a line that can be moved, or holds one.
-    line_hot: bool = false
     /// When the scale of the grid stops changing and its pictures are wanted again, or 0.
     zoom_at: u64 = 0u64
     /// The desktop has light windows, and the watch that says when that changes.
