@@ -920,9 +920,22 @@ static uint32_t shape_stretch(UiShaper *sh, uint32_t n, hb_font_t *own, FT_Face 
             }
             continue;
         }
-        // What is missing in a row goes together, so that its letters can join.
+        // What is missing in a row goes together, so that its letters can join, stopping
+        // before any pending emoji span so color shaping is attempted on the full span first.
         uint32_t first = i;
-        while (i < count && cluster_lacks(info, count, i, &end, s, len)) i = end;
+        while (i < count && cluster_lacks(info, count, i, &end, s, len)) {
+            if (i > first && !FT_HAS_COLOR(ft)) {
+                uint32_t c0 = info[i].cluster;
+                if (back) {
+                    if (rtl_sp > 0u && c0 < rtl_spans[rtl_sp - 1u].b1) break;
+                } else if (c0 >= from && c0 < to &&
+                           !(c0 >= failed_emoji_start && c0 < failed_emoji_end) &&
+                           ui_emoji_span_end(s, to, c0, true) > c0) {
+                    break;
+                }
+            }
+            i = end;
+        }
         uint32_t a = back ? info[i - 1u].cluster : info[first].cluster;
         uint32_t b = back ? (first > 0u ? info[first - 1u].cluster : to) : (i < count ? info[i].cluster : to);
         n = shape_lacking(sh, n, own, open, who, s, len, a, b, back);
@@ -1598,22 +1611,6 @@ bool ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1) {
     (void)t; (void)y0; (void)y1;
     errno = ENOSYS;
     return false;
-}
-
-uint32_t ui_text_shape_px(
-    UiText *t, const TextRun *runs, uint32_t run_count,
-    const uint8_t *text_bytes, uint32_t text_len, float px_scale,
-    GlyphInst *out, uint32_t out_base, uint32_t out_cap,
-    ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap,
-    uint32_t frame_clips
-) {
-    if (!t || !isfinite(px_scale) || px_scale < 0.25f) return 0u;
-    float saved = t->scale;
-    t->scale = px_scale;
-    uint32_t n = ui_text_shape(t, runs, run_count, text_bytes, text_len, false,
-                               out, out_base, out_cap, clips, clip_count, clip_cap, frame_clips);
-    t->scale = saved;
-    return n;
 }
 
 const uint8_t *ui_text_atlas(const UiText *t) {
