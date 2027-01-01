@@ -1,0 +1,59 @@
+name: Windows portability
+
+on:
+  pull_request:
+    paths: ['app/**', 'pkg/**', 'workspace.blood', 'package.lock', 'tools/tests/windows*', '.github/workflows/windows.yml']
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD: 0.0.28
+
+jobs:
+  ir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz" -o blood.tar.gz
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz" | sha256sum -c -
+          mkdir toolchain
+          tar xzf blood.tar.gz -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Check Windows x64 imports from Linux
+        run: |
+          blood pkg fetch
+          python3 tools/tests/windows.py
+
+  core:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Keep source and locked packages on LF
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          Invoke-WebRequest "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD/blood-$env:BLOOD-windows-x86_64.zip" -OutFile blood.zip
+          if ((Get-FileHash blood.zip).Hash -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') { throw 'Unexpected Blood archive' }
+          Expand-Archive blood.zip toolchain
+          "$env:RUNNER_TEMP\toolchain\bin" >> $env:GITHUB_PATH
+      - name: Build and run the shared folder workload
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "BLOOD_CC=%ProgramFiles%\LLVM\bin\clang.exe"
+          blood pkg fetch || exit /b 1
+          blood build explorer.browse.main -o browse.exe || exit /b 1
+          browse.exe
