@@ -2284,8 +2284,14 @@ void ui_gpu_destroy(UiGpu *g) {
             g->shared = NULL;
         }
     } else {
-        // Live device failed to drain: free CPU-only metadata and keep live
-        // D3D12 COM references (and the shared queue) alive rather than risking GPU UAF.
+        // Live device failed to drain: detach it from g_current so future windows do not inherit
+        // a wedged queue, and keep live COM refs alive rather than risking GPU UAF.
+        if (g->shared) {
+            uint32_t idx = g->surf.prefer_warp ? 1u : 0u;
+            AcquireSRWLockExclusive(&g_dev_lock);
+            if (g_current[idx] == g->shared) g_current[idx] = NULL;
+            ReleaseSRWLockExclusive(&g_dev_lock);
+        }
         for (uint32_t i = 0u; i < MAX_IMAGES; i++) free(g->images[i].shadow);
         shader_blobs_release(&g->override_blobs);
         free(g->retired_res);
@@ -4341,7 +4347,11 @@ uint64_t ui_gpu_render(
     }
 
     if (!use_offscreen && g->swapchain) {
-        HRESULT phr = IDXGISwapChain3_Present(g->swapchain, 1u, 0u);
+        // If wait_frame_latency timed out (occluded, minimized, or unbound composition swapchain),
+        // present non-blocking so DXGI cannot stall the shared D3D12 command queue.
+        UINT sync = (g->swapchain_waitable && !g->frame_latency_ready) ? 0u : 1u;
+        UINT pflags = (sync == 0u) ? DXGI_PRESENT_DO_NOT_WAIT : 0u;
+        HRESULT phr = IDXGISwapChain3_Present(g->swapchain, sync, pflags);
         if (phr == DXGI_ERROR_DEVICE_REMOVED || phr == DXGI_ERROR_DEVICE_RESET) {
             g->frame_latency_ready = false;
             g->device_lost = true;
