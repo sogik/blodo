@@ -345,7 +345,7 @@ pub const ARABIC: Texts = Texts {
     no_fonts: "\u{200F}الخطوط مفقودة: يجب أن يكون مجلد assets بجانب البرنامج"
 }
 
-pub const ARABIC_KEYS: [str; 55] = [
+pub const ARABIC_KEYS: [str; 56] = [
     "التنقل"
     "enter = فتح"
     "alt ← = رجوع"
@@ -382,6 +382,7 @@ pub const ARABIC_KEYS: [str; 55] = [
     "f2 = تسمية عنصر أو أكثر"
     "del = النقل إلى المهملات"
     "ctrl z = تراجع"
+    "ctrl n = ملف جديد"
     "ctrl shift n = مجلد جديد"
     "ctrl shift e = ضغط"
     "ctrl e = استخراج"

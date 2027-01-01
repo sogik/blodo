@@ -345,7 +345,7 @@ pub const PORTUGUESE: Texts = Texts {
     no_fonts: "faltam as fontes: a pasta assets tem que ficar ao lado do programa"
 }
 
-pub const PORTUGUESE_KEYS: [str; 55] = [
+pub const PORTUGUESE_KEYS: [str; 56] = [
     "navegar"
     "enter = abrir"
     "alt ← = voltar"
@@ -382,6 +382,7 @@ pub const PORTUGUESE_KEYS: [str; 55] = [
     "f2 = renomear, um ou vários"
     "del = mover para a lixeira"
     "ctrl z = desfazer"
+    "ctrl n = um novo arquivo"
     "ctrl shift n = uma nova pasta"
     "ctrl shift e = compactar"
     "ctrl e = extrair"
