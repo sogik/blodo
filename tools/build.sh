@@ -45,6 +45,16 @@ export PATH="$HOME/.blood/bin:$PATH"
 export BLOOD_CC="$root/clang-wgpu"
 export BLOOD_CPU="${BLOOD_CPU:-native}"
 
+if ! command -v clang >/dev/null 2>&1; then
+    echo "error: clang is not in PATH (required by clang-wgpu)" >&2
+    if [ -x /usr/lib/llvm-19/bin/clang ]; then
+        echo "hint: export PATH=\"/usr/lib/llvm-19/bin:\$PATH\"" >&2
+    else
+        echo "hint: install clang (Clang 18+ on Linux ARM64; on Debian 12: export PATH=\"/usr/lib/llvm-19/bin:\$PATH\")" >&2
+    fi
+    exit 1
+fi
+
 if [ "$use_pgo" -eq 1 ] && ! command -v llvm-profdata >/dev/null 2>&1; then
     echo "warning: llvm-profdata is not installed; building with Full-LTO only" >&2
     use_pgo=0

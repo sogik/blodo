@@ -110,8 +110,7 @@ Windows x64 LLVM IR. It compares their combined app-level FFI imports with
 `windows-imports.txt`. Remove entries as their last use disappears. The list includes
 Linux desktop calls that currently resolve to no-ops, and excludes Blood runtime and
 UI internals. It is not a linker report. The folder workload must use none of these
-imports. The Windows jobs use an x64 Visual Studio developer shell with Clang and
-the Windows SDK. Blood 0.0.28 builds and runs the shared workload. A separate
-Blood 0.0.30 job runs a fresh `blood new probe` program outside the pinned workspace
-to check the candidate compiler and linker before migration. The full app still needs native
-filesystem, desktop, network and codec support before it can run on Windows.
+imports. The Windows job uses an x64 Visual Studio developer shell with Clang and the
+Windows SDK. Blood 0.0.30 builds and runs the shared workload. The full app
+still needs native filesystem, desktop, network and codec support before it
+can run on Windows.
