@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   publish:
@@ -21,18 +22,35 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-      - name: Fetch and verify the release SRPM
+      - name: Fetch the SRPM from the release build
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          dnf install -y copr-cli
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          curl -fsSL --retry 3 "$base/SHA256SUMS.txt" -o sums
-          mapfile -t sources < <(awk '$2 ~ /^blodo-[0-9.]+-[0-9.]+fc[0-9]+\.src\.rpm$/ {print $2}' sums)
-          [[ ${#sources[@]} == 1 && ${sources[0]} == blodo-"${TAG#v}"-*.src.rpm ]]
-          curl -fsSL --retry 3 "$base/${sources[0]}" -o "${sources[0]}"
-          awk -v file="${sources[0]}" '$2 == file' sums | sha256sum -c -
+          dnf install -y copr-cli unzip
+          # The release run of the tag keeps the SRPM as an artifact, so the release itself only
+          # carries what a person installs. Artifacts expire with the Actions retention: a
+          # dispatch over an old tag fails here and the Release workflow must be run again.
+          obj=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | .type + " " + .sha')
+          read -r otype osha <<<"$obj"
+          [ "$otype" = tag ] && osha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$osha" --jq .object.sha)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&per_page=100" \
+            --jq "[.workflow_runs[] | select(.name == \"Release\" and .head_sha == \"$osha\") | .id] | .[0] // empty")
+          [ -n "$run" ] || { echo "::error::no Release run for $TAG"; exit 1; }
+          mapfile -t urls < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+            --jq '[.artifacts[] | select(.name | startswith("blodo-rpm-")) | .archive_download_url] | .[]')
+          [[ ${#urls[@]} -gt 0 ]] || { echo "::error::no rpm artifact in the run for $TAG"; exit 1; }
+          i=0
+          for url in "${urls[@]}"; do
+            i=$((i+1))
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -L -o "a$i.zip" "$url"
+            mkdir -p "a$i"
+            unzip -q -o "a$i.zip" -d "a$i"
+          done
+          mapfile -t sources < <(find a* -name '*.src.rpm')
+          [[ ${#sources[@]} == 1 ]] || { echo "::error::expected one SRPM in the artifacts, found ${#sources[@]}"; exit 1; }
       - name: Build on the enabled Fedora chroots
         shell: bash
         env:
