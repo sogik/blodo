@@ -1,0 +1,32 @@
+/// A repeatable folder workload for allocation profiles, PGO and the Windows core check.
+/// No disk, desktop or clock input. A different order or filter result fails the run.
+namespace explorer.browse
+
+pub fn main() -> u8 {
+    let list = explorer.Listing {}
+    // Permute the numbers so the input is neither sorted nor reversed.
+    for i in 0u64..25_000u64 {
+        let n = (i * 7_919u64) % 25_000u64
+        list.push("Album $n", 4u8)
+        list.push("Canción $n.flac", 8u8)
+        list.push("Photo $n.jpg", 8u8)
+        list.push(".draft $n.txt", 8u8)
+    }
+    list.sort()
+    let visible = explorer.view_order(list, explorer.Sort {}, false, "")
+    let songs = explorer.view_order(list, explorer.Sort { down: true }, false, "cancion flac")
+    if !list.order_holds() || visible.len() != 75_000u64 || songs.len() != 25_000u64 { return 1u8 }
+    for i in 0u64..25_000u64 {
+        let album = visible[i]
+        if (album.to_u64() / 4u64 * 7_919u64) % 25_000u64 != i { return 1u8 }
+        if visible[i + 25_000u64] != album + 1u32 || visible[i + 50_000u64] != album + 2u32 { return 1u8 }
+        if songs[24_999u64 - i] != album + 1u32 { return 1u8 }
+    }
+    // Blood compares stdout across profile runs. An empty stream has no checksum.
+    provide { std.sys.SystemStdio } {
+        try {
+            std.sys.Stdio.write_out("${list.len()} entries, ${visible.len()} visible, ${songs.len()} matches\n")?
+            0u8
+        } catch { std.sys.IoError { .. } => 1u8 }
+    }
+}
