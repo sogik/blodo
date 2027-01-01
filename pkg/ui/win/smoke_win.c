@@ -2714,6 +2714,11 @@ static bool test_cleartype_render(bool prefer_warp) {
         dcomp_ok = tr_zero && drd && tr_lit > 50u && tr_ch == 0u
                 && op_rb > 20u && op_a255 && hv_rb > 20u && hv_a255
                 && vb_ch == 0u && k7_ch == 0u && n254_ch == 0u && cn_ch == 0u && bb_ok && dc_4k_ok;
+        if (!os_off_ok || !dcomp_ok) {
+            fprintf(stderr, "smoke_win[cleartype_dcomp_diag]: oo_rd=%d oo_lit=%u oo_ch=%u tr_zero=%d drd=%d tr_lit=%u tr_ch=%u op_rb=%u op_a255=%d hv_rb=%u hv_a255=%d vb=%u k7=%u n254=%u cn=%u bb=%d dc4k=%d\n",
+                    oo_rd, oo_lit, oo_ch, tr_zero, drd, tr_lit, tr_ch, op_rb, op_a255, hv_rb, hv_a255,
+                    vb_ch, k7_ch, n254_ch, cn_ch, bb_ok, dc_4k_ok);
+        }
         errs += ui_gpu_debug_error_count(dg);
         ui_gpu_destroy(dg);
     }

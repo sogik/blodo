@@ -4346,9 +4346,7 @@ uint64_t ui_gpu_render(
         g->ring_psos[ri][i] = psos.owned[i] ? psos.pso[i] : NULL;
     }
 
-    // Skip Present when a waitable swapchain has no frame-latency token (occluded, minimized, or
-    // unbound composition swapchain) so DXGI cannot stall the shared D3D12 command queue.
-    if (!use_offscreen && g->swapchain && !(g->swapchain_waitable && !g->frame_latency_ready)) {
+    if (!use_offscreen && g->swapchain) {
         HRESULT phr = IDXGISwapChain3_Present(g->swapchain, 1u, 0u);
         if (phr == DXGI_ERROR_DEVICE_REMOVED || phr == DXGI_ERROR_DEVICE_RESET) {
             g->frame_latency_ready = false;
