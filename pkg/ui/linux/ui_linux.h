@@ -182,7 +182,15 @@ UiText        *ui_text_create(float scale);
 void           ui_text_destroy(UiText *t);
 // A changed backing scale starts the atlas and every sized face over.
 void           ui_text_set_scale(UiText *t, float scale);
-float          ui_text_scale(const UiText *t);
+// Shapes text at an explicit pixel scale (e.g. Wayland CSD titlebar buffer scale) without
+// invalidating cached fonts or altering the renderer's backing scale.
+uint32_t       ui_text_shape_px(
+    UiText *t, const TextRun *runs, uint32_t run_count,
+    const uint8_t *text_bytes, uint32_t text_len, float px_scale,
+    GlyphInst *out, uint32_t out_base, uint32_t out_cap,
+    ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap,
+    uint32_t frame_clips
+);
 // Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed
 // since the last call; every glyph shaped before it must be shaped again.
 bool           ui_text_begin_frame(UiText *t);
