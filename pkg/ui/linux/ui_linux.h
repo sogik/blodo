@@ -182,6 +182,7 @@ UiText        *ui_text_create(float scale);
 void           ui_text_destroy(UiText *t);
 // A changed backing scale starts the atlas and every sized face over.
 void           ui_text_set_scale(UiText *t, float scale);
+float          ui_text_scale(const UiText *t);
 // Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed
 // since the last call; every glyph shaped before it must be shaped again.
 bool           ui_text_begin_frame(UiText *t);

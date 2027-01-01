@@ -232,6 +232,10 @@ void ui_text_set_scale(UiText *t, float scale) {
     forget_shapes(t);
 }
 
+float ui_text_scale(const UiText *t) {
+    return t && isfinite(t->scale) && t->scale > 0.0f ? t->scale : 1.0f;
+}
+
 bool ui_text_begin_frame(UiText *t) {
     if (!t || !t->atlas_full) return false;
     forget_glyphs(t);
@@ -602,6 +606,7 @@ static uint32_t chain_ask_locked(uint32_t c, bool emoji) {
     if (pat && want && FcCharSetAddChar(want, c)) {
         FcPatternAddCharSet(pat, FC_CHARSET, want);
         FcPatternAddString(pat, FC_FAMILY, (const FcChar8 *)(emoji ? "emoji" : "sans-serif"));
+        if (emoji) FcPatternAddBool(pat, FC_COLOR, FcTrue);
         FcPatternAddInteger(pat, FC_WEIGHT, FC_WEIGHT_REGULAR);
         FcConfigSubstitute(NULL, pat, FcMatchPattern);
         FcDefaultSubstitute(pat);
@@ -661,18 +666,7 @@ const UiChainFile *ui_chain_file(uint32_t at) {
 }
 
 bool ui_chain_size(FT_Face face, uint32_t px_q4, float *shrink) {
-    *shrink = 1.0f;
-    if (FT_Set_Char_Size(face, 0, (FT_F26Dot6)(px_q4 * 16u), 72, 72) == 0) return true;
-    if (face->num_fixed_sizes <= 0 || !face->available_sizes) return false;
-    float want = (float)px_q4 * 0.25f;
-    int best = 0;
-    for (int i = 1; i < face->num_fixed_sizes; i++) {
-        if (fabsf((float)face->available_sizes[i].y_ppem / 64.0f - want) < fabsf((float)face->available_sizes[best].y_ppem / 64.0f - want)) best = i;
-    }
-    float is = (float)face->available_sizes[best].y_ppem / 64.0f;
-    if (!(is >= 1.0f) || FT_Select_Size(face, best) != 0) return false;
-    *shrink = fminf(want / is, 0.9999f);
-    return true;
+    return ui_ft_set_size(face, px_q4, shrink);
 }
 
 bool ui_shaper_init(UiShaper *sh) {
@@ -713,7 +707,7 @@ static uint32_t scalar_bytes(uint8_t lead) { return lead < 0xC0u ? 1u : (lead < 
 // The face for the letter at `at`, which is an emoji by itself or because of the mark after it.
 static uint32_t chain_face_at(const uint8_t *s, uint32_t len, uint32_t at) {
     uint32_t c = ui_utf8_scalar_at(s, len, at);
-    bool emoji = (c >= 0x1F000u && c < 0x20000u) || ui_utf8_scalar_at(s, len, at + scalar_bytes(s[at])) == 0xFE0Fu;
+    bool emoji = ui_emoji_span_end(s, len, at, true) > at;
     return chain_find(c, emoji);
 }
 
@@ -798,16 +792,62 @@ static uint32_t shape_stretch(UiShaper *sh, uint32_t n, hb_font_t *own, FT_Face 
     unsigned int count = 0u;
     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(sh->whole, &count);
     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(sh->whole, &count);
+    uint32_t failed_emoji_start = 0u, failed_emoji_end = 0u;
     for (uint32_t i = 0u; i < count; ) {
         uint32_t end = i;
-        if (!cluster_lacks(info, count, i, &end, s, len)) {
-            uint32_t cluster = info[i].cluster;
-            uint8_t ch = cluster < len ? s[cluster] : 0u;
+        bool lacks = cluster_lacks(info, count, i, &end, s, len);
+        uint32_t b0 = info[i].cluster;
+        uint8_t ch = b0 < len ? s[b0] : 0u;
+        // Prefer a color emoji face for emoji spans even when the primary monochrome face covers them.
+        if (!FT_HAS_COLOR(ft) && ch != '\t' && ch != '\r' && ch != '\n' &&
+            b0 >= from && b0 < to && !(b0 >= failed_emoji_start && b0 < failed_emoji_end)) {
+            uint32_t b1 = ui_emoji_span_end(s, to, b0, lacks);
+            uint32_t next_off = ui_utf8_next_off(s, to, b0);
+            bool ltr_ok = !back && (i == 0u || info[i - 1u].cluster <= b0);
+            if (b1 > b0 && (b1 == next_off || ltr_ok)) {
+                uint32_t emoji_face = chain_find(ui_utf8_scalar_at(s, to, b0), true);
+                UiChainFont cf = { .hb = NULL, .ft = NULL, .shrink = 1.0f };
+                if (emoji_face != 0u && open(who, emoji_face - 1u, &cf) && cf.ft && FT_HAS_COLOR(cf.ft)) {
+                    hb_buffer_clear_contents(sh->part);
+                    hb_buffer_set_cluster_level(sh->part, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+                    hb_buffer_add_utf8(sh->part, (const char *)(s + b0), (int)(b1 - b0), 0, (int)(b1 - b0));
+                    hb_buffer_set_direction(sh->part, HB_DIRECTION_LTR);
+                    hb_buffer_guess_segment_properties(sh->part);
+                    ui_hb_shape_buffer(cf.hb, cf.ft, sh->part);
+                    unsigned int en = 0u;
+                    const hb_glyph_info_t *ei = hb_buffer_get_glyph_infos(sh->part, &en);
+                    const hb_glyph_position_t *ep = hb_buffer_get_glyph_positions(sh->part, &en);
+                    uint32_t fail_end = ui_emoji_shape_fail_end(ei, en, s + b0, b1 - b0);
+                    if (fail_end == 0u) {
+                        float by = cf.shrink / 64.0f;
+                        for (unsigned int k = 0u; k < en; k++) {
+                            if (ei[k].codepoint == 0u) {
+                                n = put_shaped(sh, n, (UiShaped){ .cluster = b0 + ei[k].cluster, .blank = true });
+                            } else {
+                                n = put_shaped(sh, n, (UiShaped){
+                                    .gid = ei[k].codepoint, .cluster = b0 + ei[k].cluster,
+                                    .adv = (float)ep[k].x_advance * by,
+                                    .dx = (float)ep[k].x_offset * by,
+                                    .dy = (float)ep[k].y_offset * by,
+                                    .face = emoji_face,
+                                });
+                            }
+                        }
+                        i = end;
+                        while (i < count && info[i].cluster >= b0 && info[i].cluster < b1) i++;
+                        continue;
+                    }
+                    failed_emoji_start = b0;
+                    failed_emoji_end = b0 + fail_end;
+                }
+            }
+        }
+        if (!lacks) {
             if (ch == '\t' || ch == '\r' || ch == '\n') {
                 hb_codepoint_t space = 0u;
                 float adv = ch == '\t' && hb_font_get_nominal_glyph(own, ' ', &space)
                     ? (float)hb_font_get_glyph_h_advance(own, space) / 64.0f : 0.0f;
-                n = put_shaped(sh, n, (UiShaped){ .cluster = cluster, .adv = adv, .blank = true });
+                n = put_shaped(sh, n, (UiShaped){ .cluster = b0, .adv = adv, .blank = true });
                 i = end;
                 continue;
             }
@@ -1424,6 +1464,7 @@ void ui_text_destroy(UiText *t) {
 void ui_text_set_scale(UiText *t, float scale) {
     (void)t; (void)scale;
 }
+float ui_text_scale(const UiText *t) { (void)t; return 1.0f; }
 
 bool ui_text_begin_frame(UiText *t) {
     (void)t;

@@ -16,6 +16,7 @@ typedef struct {
     FramePart parts[FRAME_PARTS];
     FramePart *focus;
     int width, height, scale, x, y, pressed, hover;
+    float text_scale;
     uint32_t cursor;
     bool geometry, pending_client, client, pending_max, maximized, dirty;
     uint32_t normal_w, normal_h;
@@ -31,6 +32,7 @@ static void frame_clear(WindowFrame *f) {
     }
     f->focus = NULL;
     f->pressed = f->hover = f->width = 0;
+    f->text_scale = 0.0f;
 }
 
 static int frame_button(const WindowFrame *f) {
@@ -107,14 +109,22 @@ static void frame_click(LinuxShell *s, WindowFrame *f, uint32_t serial, uint32_t
 }
 
 // Use the same shaped glyphs, fallback fonts and ellipsis as the file view.
-static void frame_title(LinuxShell *s, uint32_t *pixels, int width, int height, float scale, bool light) {
+static void frame_title(LinuxShell *s, uint32_t *pixels, int width, int height, float text_scale, bool light) {
     UiText *text = ui_gpu_text(s->gpu);
     const uint8_t *atlas = ui_text_atlas(text);
     int bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
     int end = width - (3 * BUTTON_WIDTH + 12) * bs;
     if (!atlas || end <= 16 * bs) return;
-    TextRun run = { .rect = { 12, (height / scale - 22) / 2, end / scale - 12, 22 },
-        .size_milli = 13 * 64, .byte_len = (uint32_t)strlen(s->title), .rgba = {255,255,255,255} };
+    // The shared UiText shapes at `text_scale` (wl_render_scale * ui_scale), while this decoration
+    // buffer has `bs` pixels per surface unit; scale the request so glyphs land at exact `bs` px.
+    float ts = isfinite(text_scale) && text_scale > 0.0f ? text_scale : 1.0f;
+    float k = (float)bs / ts;
+    uint32_t sm = (uint32_t)lroundf(13.0f * 64.0f * k);
+    if (sm < 64u) sm = 64u;
+    if (sm > 65535u) sm = 65535u;
+    TextRun run = { .rect = { 12.0f * k, ((float)height / (float)bs - 22.0f) * 0.5f * k,
+                              ((float)end / (float)bs - 12.0f) * k, 22.0f * k },
+        .size_milli = (uint16_t)sm, .byte_len = (uint32_t)strlen(s->title), .rgba = {255,255,255,255} };
     GlyphInst glyphs[256];
     ClipRect clip;
     uint32_t clips = 0;
@@ -213,6 +223,7 @@ static void frame_sync(LinuxShell *s, WindowFrame *f, struct wl_shm *shm) {
     float scale;
     ui_linux_wayland_gpu_dims(s, effective_scale(s), &gw, &gh, &scale);
     int bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
+    float text_scale = ui_text_scale(ui_gpu_text(s->gpu));
     int w = (int)lroundf(gw * scale) / bs, h = (int)lroundf(gh * scale) / bs;
     if (w < 1 || h < 1 || w > 16384 || h > 16384) return;
     if (!visible) {
@@ -221,11 +232,12 @@ static void frame_sync(LinuxShell *s, WindowFrame *f, struct wl_shm *shm) {
         xdg_surface_set_window_geometry(s->xdg_surf, 0, 0, w, h);
         return;
     }
-    if (!f->dirty && f->width == w && f->height == h && f->scale == bs) return;
+    if (!f->dirty && f->width == w && f->height == h && f->scale == bs && f->text_scale == text_scale) return;
     if (f->maximized && f->parts[LEFT_GRIP].surface) frame_clear(f);
     f->width = w;
     f->height = h;
     f->scale = bs;
+    f->text_scale = text_scale;
     int grip = f->maximized ? 0 : GRIP;
     int title_bytes = 4 * w * (BAR_HEIGHT + grip) * bs * bs;
     // The three invisible grips share the same zero-filled tail.
@@ -236,7 +248,7 @@ static void frame_sync(LinuxShell *s, WindowFrame *f, struct wl_shm *shm) {
         if (ftruncate(fd, bytes) == 0) {
             void *map = mmap(NULL, bytes, PROT_WRITE, MAP_SHARED, fd, 0);
             if (map != MAP_FAILED) {
-                frame_paint(s, f, (uint32_t *)map + grip * w * bs * bs, w * bs, scale);
+                frame_paint(s, f, (uint32_t *)map + grip * w * bs * bs, w * bs, text_scale);
                 munmap(map, bytes);
                 pool = wl_shm_create_pool(shm, fd, bytes);
             }
