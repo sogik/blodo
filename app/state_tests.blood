@@ -100,6 +100,7 @@ priv fn wishes(mut a: App) -> str {
                 .Question { choice, .. } => "responde opción $choice"
                 .Abort { .. } => "aborta autenticación"
             }
+            .Trim => "devuelve memoria"
         })
     }
     out

@@ -845,3 +845,20 @@ test "a video goes on while its details are read again" {
         assert a.lens.film == first && wishes(mut a) == ""
     }
 }
+
+test "closing Quick Look schedules one deferred heap trim" {
+    let a = looking(["a.png"])
+    let _ = show(mut a, "a.png", long_text(4u64))
+    let _ = wishes(mut a)
+    assert a.trim_at == 0u64
+    a.cancel()
+    let _ = a.look_closer()
+    assert a.trim_at == a.now + TRIM_WAIT && a.due() == TRIM_WAIT
+    a.now += TRIM_WAIT
+    assert !a.tick(MS)
+    assert wishes(mut a) == "devuelve memoria"
+    assert a.trim_at == 0u64 && a.due() == std.u64.MAX
+    // Calling look_closer again while idle does not reschedule Trim.
+    let _ = a.look_closer()
+    assert a.trim_at == 0u64 && a.due() == std.u64.MAX
+}

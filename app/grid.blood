@@ -238,21 +238,22 @@ priv fn tiles(a: App, of: Pane, right: bool, writing: u64, look: Look, mut v: ui
         let mark = ui.Rect.new((b.x + (b.w - wide) / 2.0).round() - 8.0, b.y + a.name_y() - 3.0, wide + 16.0, NAME_LINE * (if both { 2.0 } else { 1.0 }) + 6.0)
         if on { paint_stamp(mut v, mark, look.stamp, seed_of(raw)) }
         else if r == of.cursor { let _ = v.paint_rect(ui.PaintRect { at: mark, fill: ui.Color.clear(), border_w: 1.0, border_color: look.edge, radius: 2.0 }) }
-        for line in 0u64..2u64 {
-            let text = if line == 0u64 { top.clone() } else { under.clone() }
-            let w = if line == 0u64 { top_w } else { under_w }
-            if text.len == 0u64 { continue }
-            let own = line == 0u64 || both
-            let x = (b.x + (b.w - w) / 2.0).round()
-            let y = b.y + a.name_y() + line.to_f32() * NAME_LINE
-            say(mut v, text, x, y, w + 6.0, NAME_LINE, if !own { if on { look.soft } else { look.dim } } else if on { look.ink } else if faint { look.dim } else { look.text }, if own { face } else { font(SMALL) })
-            if !own { continue }
-            // What the filter found.
-            for k in 0u64..words.ends.len() {
-                if match_in(text, words, k) is .Some(hit) {
-                    block(mut v, x + hit.from.to_f32() * ADVANCE_SMALL, y + NAME_LINE - 2.0, hit.len.to_f32() * ADVANCE_SMALL, 2.0, if on { look.ink } else { look.bright })
-                }
-            }
+        let name_y = b.y + a.name_y()
+        tile_line(mut v, top, top_w, b.x, b.w, name_y, true, on, faint, look, face, words)
+        tile_line(mut v, under, under_w, b.x, b.w, name_y + NAME_LINE, both, on, faint, look, if both { face } else { font(SMALL) }, words)
+    }
+}
+
+priv fn tile_line(mut v: ui.View<Msg>, text: str, w: f32, bx: f32, bw: f32, y: f32, own: bool, on: bool, faint: bool, look: Look, face: ui.Font, words: Words) {
+    if text.len == 0u64 { return }
+    let x = (bx + (bw - w) / 2.0).round()
+    let color = if !own { if on { look.soft } else { look.dim } } else if on { look.ink } else if faint { look.dim } else { look.text }
+    say(mut v, text, x, y, w + 6.0, NAME_LINE, color, face)
+    if !own { return }
+    // What the filter found.
+    for k in 0u64..words.ends.len() {
+        if match_in(text, words, k) is .Some(hit) {
+            block(mut v, x + hit.from.to_f32() * ADVANCE_SMALL, y + NAME_LINE - 2.0, hit.len.to_f32() * ADVANCE_SMALL, 2.0, if on { look.ink } else { look.bright })
         }
     }
 }

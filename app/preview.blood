@@ -213,7 +213,9 @@ pub fn App.look_closer(mut a: App) -> bool {
     if e == NONE {
         // Whoever is reading for the card can stop.
         if a.lens.since <= a.lens.quest {
+            let had_preview = a.lens.seen.len() > 0u64 || !a.lens.canvas.is_none()
             a.lens = Lens { quest: a.lens.quest, since: a.lens.quest + 1u64, answers: a.lens.answers, hung: a.lens.hung, canvas: a.lens.canvas, density: a.lens.density, film: a.lens.film, films: a.lens.films }
+            if had_preview { a.schedule_trim() }
         }
         if !(a.mode is .Preview) { return false }
         // What it was about is gone.

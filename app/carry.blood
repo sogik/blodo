@@ -202,7 +202,7 @@ pub fn App.carry_side(a: App) -> u64 {
 pub fn App.carry_release(mut a: App, copy: bool) {
     // What it was pointing at is what the label said, and the paths are those it took.
     let to = a.carry.to
-    let into = a.carry.into.clone()
+    let into = std.mem.replace(mut a.carry.into, std.path.OsPath.new())
     let from = a.carry.right
     // The trash takes nothing as a copy, whatever was said of it last.
     let copies = copy || a.carry.copy
@@ -282,7 +282,7 @@ pub fn App.drag_over(mut a: App, x: f32, y: f32, own: bool, action: u32, text: s
         a.carry = Carry {}
         let paths = if own { a.lent.clone() } else { drag_files(text) }
         let right = if own { a.lent_right } else { a.right }
-        let from = if own { a.lent_from.clone() } else { common_folder(paths.clone()) }
+        let from = if own { a.lent_from.clone() } else { common_folder(paths) }
         a.drag_in = .Some(DragIn { paths, from, right, own })
     }
     let .Some(drag) = a.drag_in else { return .Refuse }
@@ -327,7 +327,7 @@ pub fn App.drag_drop(mut a: App, action: u32) -> bool {
     let from_drag = a.drag_in is .Some(_)
     let given_up = a.gave_up
     let to = a.carry.to
-    let into = a.carry.into.clone()
+    let into = std.mem.replace(mut a.carry.into, std.path.OsPath.new())
     // The trash takes nothing as a copy.
     let copies = action == 1u32 || a.carry.copy
     let paths = std.mem.replace(mut a.carry.paths, [])
@@ -398,7 +398,7 @@ pub fn drag_files(text: str) -> Vec<std.path.OsPath> {
 /// nothing.
 fn common_folder(paths: Vec<std.path.OsPath>) -> std.path.OsPath {
     if paths.len() == 0u64 { return std.path.OsPath.new() }
-    let from = parent_of(paths[0u64].clone())
+    let from = parent_of(paths[0u64])
     for p in paths { if parent_of(p) != from { return std.path.OsPath.new() } }
     from
 }
@@ -423,7 +423,7 @@ fn App.carry_where(mut a: App, x: f32, y: f32) -> CarryTo {
         if rows[row] is .Bin { return if a.carry.copy { .None } else { .Side { row } } }
         let into = a.side_path(rows[row])
         if !a.carry_ok(into) { return .None }
-        a.carry.into = into
+        a.carry.into = move into
         return .Side { row }
     }
     let .Some(right) = a.half_at(x) else { return .None }
@@ -433,16 +433,16 @@ fn App.carry_where(mut a: App, x: f32, y: f32) -> CarryTo {
         // A folder of either pane takes it, unless it is one of them or inside one of them, and then
         // it is not made to.
         let into = a.entry_of(right, row)
-        if !a.carry_ok(into.clone()) { return .None }
-        a.carry.into = into
+        if !a.carry_ok(into) { return .None }
+        a.carry.into = move into
         return .Into { right, row }
     }
     // Elsewhere the other pane takes it in the folder it shows. In this one, unless the files come
     // from another program, there is nothing.
     if right == a.carry.right && !a.carry.foreign { return .None }
     let here = a.folder_shown(right)
-    if !a.carry_ok(here.clone()) { return .None }
-    a.carry.into = here
+    if !a.carry_ok(here) { return .None }
+    a.carry.into = move here
     .Into { right, row: NONE }
 }
 
