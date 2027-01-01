@@ -50,10 +50,13 @@ EOF
 
 (cd "$work" && dpkg-buildpackage -S -us -uc)
 
+# dpkg-buildpackage writes the upload files to the PARENT of the source dir.
+outdir=$(cd "$work/.." && pwd)
+
 export GNUPGHOME=$(mktemp -d)
 chmod 700 "$GNUPGHOME"
 printf '%s' "$PPA_GPG_PRIVATE_KEY" | gpg --batch --import
-changes="$work/blodo_${ver}~${series}${n}_source.changes"
+changes="$outdir/blodo_${ver}~${series}${n}_source.changes"
 debsign -k "$keyid" "$changes"
 
 printf '[blodo]\nfqdn = ppa.launchpad.net\nmethod = ftp\nincoming = ~sogik/ubuntu/blodo/\nlogin = anonymous\nallow_unsigned_uploads = 0\n' > "$HOME/.dput.cf"
