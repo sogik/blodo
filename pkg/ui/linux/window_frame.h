@@ -110,8 +110,9 @@ static void frame_click(LinuxShell *s, WindowFrame *f, uint32_t serial, uint32_t
 static void frame_title(LinuxShell *s, uint32_t *pixels, int width, int height, float scale, bool light) {
     UiText *text = ui_gpu_text(s->gpu);
     const uint8_t *atlas = ui_text_atlas(text);
-    int end = width - (3 * BUTTON_WIDTH + 12) * s->wl_buffer_scale;
-    if (!atlas || end <= 16 * s->wl_buffer_scale) return;
+    int bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
+    int end = width - (3 * BUTTON_WIDTH + 12) * bs;
+    if (!atlas || end <= 16 * bs) return;
     TextRun run = { .rect = { 12, (height / scale - 22) / 2, end / scale - 12, 22 },
         .size_milli = 13 * 64, .byte_len = (uint32_t)strlen(s->title), .rgba = {255,255,255,255} };
     GlyphInst glyphs[256];
@@ -119,17 +120,32 @@ static void frame_title(LinuxShell *s, uint32_t *pixels, int width, int height, 
     uint32_t clips = 0;
     uint32_t n = ui_text_shape(text, &run, 1, (const uint8_t *)s->title, run.byte_len, false,
                                glyphs, 0, 256, &clip, &clips, 1, 0);
+    const uint8_t *color_atlas = ui_text_color_atlas(text);
     for (uint32_t i = 0; i < n; i++) {
         GlyphInst g = glyphs[i];
-        int u = g.uv_pos[0] * UI_ATLAS_DIM, v = g.uv_pos[1] * UI_ATLAS_DIM;
-        for (int y = 0; y < g.size[1] && v + y < UI_ATLAS_DIM; y++) {
+        bool is_color = g.color[3] < 0.0f;
+        int dim = (int)(is_color ? UI_COLOR_ATLAS_DIM : UI_ATLAS_DIM);
+        if (is_color && !color_atlas) continue;
+        int u = (int)(g.uv_pos[0] * dim), v = (int)(g.uv_pos[1] * dim);
+        if (u < 0 || v < 0) continue;
+        for (int y = 0; y < g.size[1] && v + y < dim; y++) {
             int py = (int)g.pos[1] + y;
             if (py < 0 || py >= height) continue;
-            for (int x = 0; x < g.size[0] && u + x < UI_ATLAS_DIM; x++) {
+            for (int x = 0; x < g.size[0] && u + x < dim; x++) {
                 int px = (int)g.pos[0] + x;
                 if (px < 0 || px >= end) continue;
-                int a = atlas[(v + y) * UI_ATLAS_DIM + u + x];
-                if (a) pixels[py * width + px] = 0xff000000u | (light ? 245 - a * 220 / 255 : 18 + a * 224 / 255) * 0x10101u;
+                if (is_color) {
+                    const uint8_t *src = color_atlas + ((size_t)(v + y) * UI_COLOR_ATLAS_DIM + (size_t)(u + x)) * 4u;
+                    if (!src[3]) continue;
+                    uint32_t dst = pixels[py * width + px], inv = 255u - src[3];
+                    uint32_t b = src[0] + ((dst & 0xffu) * inv + 127u) / 255u;
+                    uint32_t gc = src[1] + (((dst >> 8) & 0xffu) * inv + 127u) / 255u;
+                    uint32_t r = src[2] + (((dst >> 16) & 0xffu) * inv + 127u) / 255u;
+                    pixels[py * width + px] = 0xff000000u | ((r > 255u ? 255u : r) << 16) | ((gc > 255u ? 255u : gc) << 8) | (b > 255u ? 255u : b);
+                } else {
+                    int a = atlas[(v + y) * UI_ATLAS_DIM + u + x];
+                    if (a) pixels[py * width + px] = 0xff000000u | (light ? 245 - a * 220 / 255 : 18 + a * 224 / 255) * 0x10101u;
+                }
             }
         }
     }
@@ -196,7 +212,7 @@ static void frame_sync(LinuxShell *s, WindowFrame *f, struct wl_shm *shm) {
     uint32_t gw, gh;
     float scale;
     ui_linux_wayland_gpu_dims(s, effective_scale(s), &gw, &gh, &scale);
-    int bs = s->wl_buffer_scale;
+    int bs = s->wl_buffer_scale > 0 ? s->wl_buffer_scale : 1;
     int w = (int)lroundf(gw * scale) / bs, h = (int)lroundf(gh * scale) / bs;
     if (w < 1 || h < 1 || w > 16384 || h > 16384) return;
     if (!visible) {
