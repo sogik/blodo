@@ -58,7 +58,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
     if !some {
         return [
             Item { act: .NewFolder, label: a.t.new_folder.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} n", on: true }
-            Item { act: .NewFile, label: a.t.new_file.clone(), keys: "", on: true }
+            Item { act: .NewFile, label: a.t.new_file.clone(), keys: "${a.t.key_ctrl} n", on: true }
             move paste
             Item { act: .Terminal, label: a.t.terminal.clone(), keys: "f4", on: true, gap: true }
             Item { act: .Connect, label: a.t.remote.connect.clone(), keys: "", on: true }
@@ -567,7 +567,7 @@ pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
                 'x' => a.act(.Cut)
                 'v' => a.act(.Paste)
                 'z' => a.undo()
-                'n' => a.act(.NewFolder)
+                'n' => a.act(if mods.shift { .NewFolder } else { .NewFile })
                 'e' => a.act(if mods.shift { .Pack } else { .Unpack })
                 'd' => a.act(.Like)
                 'g' => a.show_as(!a.settings.grid)

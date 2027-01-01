@@ -272,7 +272,7 @@ the address. Remote connections need the corresponding GVfs backend on your desk
 | Space | Quick Look, when the filter is empty |
 | Ctrl+Space, Shift+↑, Shift+↓, Ctrl+A | Select one more or one less, extend the selection, select everything |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
-| Ctrl+Shift+N, F2 | New folder, rename |
+| Ctrl+Shift+N, Ctrl+N, F2 | New folder, new file, rename |
 | Ctrl+Shift+E, Ctrl+E | Compress the selection, extract beside the archive |
 | Delete, Ctrl+Z | Move to the trash, undo |
 | F4, F5, F10 | Terminal here, read the folder again, context menu |

@@ -345,7 +345,7 @@ pub const JAPANESE: Texts = Texts {
     no_fonts: "フォントがありません。assets フォルダをプログラムの隣に置く必要があります"
 }
 
-pub const JAPANESE_KEYS: [str; 55] = [
+pub const JAPANESE_KEYS: [str; 56] = [
     "移動"
     "enter = 開く"
     "alt ← = 戻る"
@@ -382,6 +382,7 @@ pub const JAPANESE_KEYS: [str; 55] = [
     "f2 = 名前を変更、複数も"
     "del = ゴミ箱に移動"
     "ctrl z = 元に戻す"
+    "ctrl n = 新しいファイル"
     "ctrl shift n = 新しいフォルダ"
     "ctrl shift e = 圧縮"
     "ctrl e = 展開"

@@ -345,7 +345,7 @@ pub const CHINESE: Texts = Texts {
     no_fonts: "缺少字体：assets 文件夹必须放在程序旁边"
 }
 
-pub const CHINESE_KEYS: [str; 55] = [
+pub const CHINESE_KEYS: [str; 56] = [
     "移动"
     "enter = 打开"
     "alt ← = 后退"
@@ -382,6 +382,7 @@ pub const CHINESE_KEYS: [str; 55] = [
     "f2 = 重命名，一个或多个"
     "del = 移到回收站"
     "ctrl z = 撤销"
+    "ctrl n = 新建文件"
     "ctrl shift n = 新建文件夹"
     "ctrl shift e = 压缩"
     "ctrl e = 解压"

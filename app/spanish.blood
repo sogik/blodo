@@ -345,7 +345,7 @@ pub const SPANISH: Texts = Texts {
     no_fonts: "faltan las letras: la carpeta assets tiene que estar junto al programa"
 }
 
-pub const SPANISH_KEYS: [str; 55] = [
+pub const SPANISH_KEYS: [str; 56] = [
     "moverse"
     "intro = abrir"
     "alt ← = volver"
@@ -382,6 +382,7 @@ pub const SPANISH_KEYS: [str; 55] = [
     "f2 = renombrar, uno o varios"
     "supr = tirar a la papelera"
     "ctrl z = deshacer"
+    "ctrl n = un archivo nuevo"
     "ctrl mayús n = una carpeta nueva"
     "ctrl mayús e = comprimir"
     "ctrl e = extraer"
