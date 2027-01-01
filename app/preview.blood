@@ -45,6 +45,19 @@ pub struct Lens {
     /// A frame of it is in the canvas, so a still that is made again does not take its place.
     rolled: bool = false
     canvas: ui.ImageId = ui.ImageId.none()
+    /// How long it lasts, as far as it is known, and where it is: in milliseconds.
+    film_dur_ms: u64 = 0u64
+    film_pos_ms: u64 = 0u64
+    /// It was stopped by the user, so no frame is made of it, and the one in the canvas stays.
+    film_paused: bool = false
+    /// The one frame that is expected is for a still film, and then nothing goes on playing.
+    film_single: bool = false
+    /// Where it has to begin again, because it was asked to go elsewhere or to go on.
+    film_dirty: bool = false
+    /// It ended by itself, so it goes back to its still.
+    film_over: bool = false
+    /// How long to wait before beginning it, so that going over it begins only where it stops.
+    film_delay_ms: u64 = 150u64
     /// How many dots of the screen there are in each point of the window.
     density: f32 = 1.0
     /// The answer that is laid out and how many letters its rows have; the rows of a text; the
@@ -188,6 +201,10 @@ fn App.card_key(mut a: App, key: ui.KeyIn) {
         }
         .Up | .Left => a.flip(true)
         .Down | .Right => a.flip(false)
+        .Char { ch } => {
+            // `k` and `p`, as many players take them, play and pause what is here.
+            if a.has_film_controls() && (ch == 107u32 || ch == 75u32 || ch == 112u32 || ch == 80u32) { a.toggle_film() }
+        }
         .PageUp => { if last > 0 { a.turn_page(-1) } else { a.lens.goal -= page } }
         .PageDown => { if last > 0 { a.turn_page(1) } else { a.lens.goal += page } }
         .Home => { if last > 0 { a.turn_page(-last) } else { a.lens.goal = 0.0 } }
@@ -273,52 +290,164 @@ pub fn App.panel_wheel(mut a: App, dy: f32, precise: bool) {
     a.clamp_reel()
 }
 
+/// Whether the card shows a video that can be played here and now: one of this folder, not of a
+/// server, whose picture has come and moves.
+pub fn App.has_film_controls(a: App) -> bool {
+    if !(a.mode is .Preview) { return false }
+    let e = a.viewed()
+    let i = a.lens.face()
+    if e == NONE || i == NONE { return false }
+    if a.lens.seen[i].path != a.lens.at { return false }
+    if (a.pane.page.list.meta[e].flags & IS_FAR) != 0u8 || a.pane.page.list.guard.far { return false }
+    a.lens.seen[i].sight is .Picture { pic } && pic.moves
+}
+
+/// Whether the card keeps room under the picture of entry `e` for the controls of a video. It is
+/// known by the name of the file before the picture comes, so that no still is made twice for the
+/// same card, and so that entries looked at ahead get the room they will show in.
+priv fn App.holds_video_bar_for(a: App, e: u64) -> bool {
+    if !(a.mode is .Preview) || e == NONE { return false }
+    let m = a.pane.page.list.meta[e]
+    if (m.flags & IS_FAR) != 0u8 || a.pane.page.list.guard.far { return false }
+    let page = if e == a.viewed() { a.lens.page } else { 0u64 }
+    let i = a.lens.find(a.pane.page.entry(e), page)
+    if i != NONE && a.lens.seen[i].made != 0u64 && a.lens.seen[i].sight is .Picture { pic } && pic.moves { return true }
+    file_icon(a.pane.page.list.name(e), m.flags) == ICON_VIDEO
+}
+
+/// How long the film of the card lasts, in milliseconds, as far as it is known.
+pub fn App.film_duration_ms(a: App) -> u64 {
+    if a.lens.film_dur_ms > 0u64 { return a.lens.film_dur_ms }
+    let i = a.lens.face()
+    if i != NONE && a.lens.seen[i].sight is .Picture { pic } { return pic.duration_ms() }
+    0u64
+}
+
+/// How long it lasts, as the clock of the card says it, matching `about`.
+pub fn App.film_total_secs(a: App, dur_ms: u64) -> u64 { dur_ms / 1_000u64 }
+
+/// How far it is, as the clock of the card says it, and never past its end.
+pub fn App.film_elapsed_secs(a: App, dur_ms: u64, total_secs: u64) -> u64 {
+    let e = a.lens.film_pos_ms / 1_000u64
+    if dur_ms > 0u64 { std.num.min(e, total_secs) } else { e }
+}
+
 /// Plays the video in the card, or stops the one that is no longer wanted. The same file goes on
-/// playing while the window is another size.
+/// playing while the window is another size, and nothing is decoded while the user holds it still.
 fn App.play_film(mut a: App) {
     let e = a.viewed()
     let i = a.lens.face()
-    let film: Option<(std.path.OsPath, u64, u64, Meta)> = .None
+    let film: Option<(std.path.OsPath, u64, u64, Meta, u64)> = .None
     // The panel shows the still, so that nothing moves by itself while the cursor goes down the list.
     if a.mode is .Preview && i != NONE && e != NONE && a.lens.seen[i].path == a.lens.at && (a.pane.page.list.meta[e].flags & IS_FAR) == 0u8 && !a.pane.page.list.guard.far {
         match a.lens.seen[i].sight {
             .Picture { pic } => if pic.moves {
                 let (w, h) = frame_size(pic)
-                film = .Some((a.lens.at.clone(), w, h, a.pane.page.list.meta[e]))
+                film = .Some((a.lens.at.clone(), w, h, a.pane.page.list.meta[e], pic.duration_ms()))
             }
             _ => ()
         }
     }
-    match film {
-        .Some((path, w, h, m)) => {
-            if a.lens.film != 0u64 && a.lens.film_path == path {
-                // The details may come after the name, also when the folder is read again.
-                if !a.lens.film_meta.known { a.lens.film_meta = m }
-                if !m.known || m.mtime == a.lens.film_meta.mtime && m.size == a.lens.film_meta.size { return }
-            }
-            // The file is another one now, and its shape is not known until its still comes.
-            // Until then the film of the same file goes on, and that of any other does not.
-            if a.lens.seen[i].coming {
-                if a.lens.film_path != path { a.stop_film() }
+    let .Some((path, w, h, m, dur_ms)) = film else {
+        a.stop_film()
+        return
+    }
+    if a.lens.film_path == path {
+        // The details may come after the name, also when the folder is read again.
+        if !a.lens.film_meta.known { a.lens.film_meta = m }
+        let same = !m.known || m.mtime == a.lens.film_meta.mtime && m.size == a.lens.film_meta.size
+        if same {
+            if a.lens.film_dur_ms == 0u64 { a.lens.film_dur_ms = dur_ms }
+            // Nothing begins again by itself: not for another size, and not while it is still.
+            if !a.lens.film_dirty && (a.lens.film_paused || a.lens.film != 0u64) { return }
+            if a.lens.film_dirty {
+                a.lens.film_dirty = false
+                a.lens.films += 1u64
+                a.lens.film = a.lens.films
+                a.lens.film_single = a.lens.film_paused
+                a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: a.lens.film_pos_ms, dur_ms: a.lens.film_dur_ms, single: a.lens.film_single, delay_ms: a.lens.film_delay_ms })
                 return
             }
-            a.lens.films += 1u64
-            a.lens.film = a.lens.films
-            a.lens.film_path = path.clone()
-            a.lens.film_meta = m
-            a.lens.rolled = false
-            a.wants.push(.Play { id: a.lens.film, path, w, h })
         }
-        .None => a.stop_film()
     }
+    // The file is another one now, and its shape is not known until its still comes.
+    // Until then the film of the same file goes on, and that of any other does not.
+    if a.lens.seen[i].coming {
+        if a.lens.film_path != path { a.stop_film() }
+        return
+    }
+    a.lens.film_paused = false
+    a.lens.film_single = false
+    a.lens.film_dirty = false
+    a.lens.film_over = false
+    a.lens.film_pos_ms = 0u64
+    a.lens.film_dur_ms = dur_ms
+    a.lens.rolled = false
+    a.lens.films += 1u64
+    a.lens.film = a.lens.films
+    a.lens.film_path = path.clone()
+    a.lens.film_meta = m
+    a.lens.film_delay_ms = 150u64
+    a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: 0u64, dur_ms, single: false, delay_ms: 150u64 })
+}
+
+/// Stops it, or begins it where it was left. The frame in the canvas stays while it is still.
+pub fn App.toggle_film(mut a: App) {
+    if !a.has_film_controls() { return }
+    a.focus = .Over
+    if !a.lens.film_paused {
+        a.lens.film_paused = true
+        a.lens.film_single = false
+        a.lens.film_dirty = false
+        // The program is stopped now, and the frame it left stays where it is.
+        if a.lens.film != 0u64 {
+            a.lens.film = 0u64
+            a.wants.push(.Play { id: 0u64, path: std.path.OsPath.new(), w: 0u64, h: 0u64 })
+        }
+        return
+    }
+    a.lens.film_paused = false
+    a.lens.film_single = false
+    a.lens.film_over = false
+    // From the end it goes round to the start, instead of playing nothing at all.
+    if a.lens.film_dur_ms > 0u64 && a.lens.film_pos_ms >= a.lens.film_dur_ms { a.lens.film_pos_ms = 0u64 }
+    a.lens.film_dirty = true
+    a.lens.film_delay_ms = 0u64
+}
+
+/// Goes to a moment of the film, in seconds. One frame is made there if it is still, and the film
+/// goes on from there if it is not.
+pub fn App.seek_film(mut a: App, secs: f32) {
+    if !a.has_film_controls() || !std.f32.is_finite(secs) { return }
+    let dur_ms = a.film_duration_ms()
+    if dur_ms == 0u64 { return }
+    let most = dur_ms.to_f64() / 1_000.0
+    let clamped = std.num.min(std.num.max(secs.to_f64(), 0.0), most)
+    let target_ms = std.num.min((clamped * 1_000.0).round().to_u64(), dur_ms)
+    // Said at once, so that the slider follows the pointer without waiting for a picture.
+    a.lens.film_pos_ms = target_ms
+    a.lens.film_dur_ms = dur_ms
+    a.lens.film_dirty = true
+    a.lens.film_over = false
+    // A moment first: going over a film must begin only where the hand stops.
+    a.lens.film_delay_ms = 60u64
 }
 
 /// Stops the film that plays, if there is one.
 priv fn App.stop_film(mut a: App) {
-    if a.lens.film == 0u64 { return }
-    a.lens.film = 0u64
+    a.lens.film_paused = false
+    a.lens.film_single = false
+    a.lens.film_dirty = false
+    a.lens.film_over = false
+    a.lens.film_pos_ms = 0u64
+    a.lens.film_dur_ms = 0u64
+    a.lens.film_path = std.path.OsPath.new()
+    a.lens.film_meta = Meta {}
     a.lens.rolled = false
-    a.wants.push(.Play { id: 0u64, path: std.path.OsPath.new(), w: 0u64, h: 0u64 })
+    if a.lens.film != 0u64 {
+        a.lens.film = 0u64
+        a.wants.push(.Play { id: 0u64, path: std.path.OsPath.new(), w: 0u64, h: 0u64 })
+    }
 }
 
 /// The size at which frames of a film are made: those of its picture, smaller if they have to be,
@@ -333,7 +462,7 @@ fn frame_size(pic: Picture) -> (u64, u64) {
 priv fn App.look_at(mut a: App, e: u64, page: u64, now: bool) {
     let path = a.pane.page.entry(e)
     let m = a.pane.page.list.meta[e]
-    let room = a.room()
+    let room = a.room_for(e)
     let i = a.lens.find(path, page)
     if i != NONE {
         // The details may come after the name.
@@ -445,6 +574,8 @@ fn App.saw(mut a: App, quest: u64, move sight: Sight) {
 
 priv const CARD_TOP: f32 = 50.0
 priv const CARD_FOOT: f32 = 30.0
+/// How much of the glass a video keeps for its controls, under its picture.
+priv const VIDEO_BAR: f32 = 40.0
 /// How much the panel keeps under its glass for the details.
 priv const PANEL_FOOT: f32 = 108.0
 priv const CARD_PAD: f32 = 16.0
@@ -485,12 +616,16 @@ fn App.glass_h(a: App) -> f32 {
     std.num.max(a.frame().h - CARD_TOP - CARD_FOOT, 1.0)
 }
 
-/// The room there is for a picture, in dots of the screen.
-fn App.room(a: App) -> (u64, u64) {
+/// The room there is for a picture of entry `e`, in dots of the screen. A video keeps the room of its controls.
+fn App.room_for(a: App, e: u64) -> (u64, u64) {
     let w = (a.frame().w - CARD_PAD * 2.0) * a.lens.density
-    let h = (a.glass_h() - CARD_PAD * 2.0) * a.lens.density
+    let glass = if a.holds_video_bar_for(e) { std.num.max(a.glass_h() - VIDEO_BAR, 1.0) } else { a.glass_h() }
+    let h = (glass - CARD_PAD * 2.0) * a.lens.density
     (std.num.max(w, 1.0).to_u64(), std.num.max(h, 1.0).to_u64())
 }
+
+/// The room there is for the picture on screen, in dots of the screen.
+fn App.room(a: App) -> (u64, u64) { a.room_for(a.viewed()) }
 
 /// The nearest place to `at` where a dot of the screen starts.
 priv fn on_dot(at: f32, density: f32) -> f32 { (at * density).round() / density }
@@ -630,13 +765,26 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
                 v.stack("in", ui.Box { h: .Fill }) { mut v => inside_glass(a, look, f, h, i, mut v) }
             }
         }
+        // Under the picture of a video, where it was kept room for.
+        if a.has_film_controls() {
+            let media_h = std.num.max(h - VIDEO_BAR, 1.0)
+            v.col("film_place", ui.Box { pad: ui.Insets { left: f.x + 1.0, top: f.y + CARD_TOP + media_h, right: 0.0, bottom: 0.0 } }) { mut v =>
+                film_bar(a, look, f.w - 2.0, mut v)
+            }
+            // Keep player toggle keys active even when the slider holds keyboard focus.
+            for ch in [107u32, 75u32, 112u32, 80u32] { v.key(.Char { ch }, ui.Mods {}, .FilmToggle) }
+        }
+        // Keep Quick Look close keys active even when a control inside the card holds focus.
+        v.key(.Space, ui.Mods {}, .Cancel)
+        v.key(.F { n: 3u8 }, ui.Mods {}, .Cancel)
     }
     v.on_input { move e => match e.kind {
         .Down { button, clicks } => {
             let x = e.x - f.x
             let y = e.y - f.y
+            let media_h = if a.has_film_controls() { std.num.max(h - VIDEO_BAR, 1.0) } else { h }
             if x < 0.0 || y < 0.0 || x >= f.w || y >= f.h { .Send(.Cancel) }
-            else if x > f.w - 18.0 && y >= CARD_TOP && y < CARD_TOP + h { .Send(.Press { x, y: y - CARD_TOP, button, clicks, mods: e.mods }) }
+            else if x > f.w - 18.0 && y >= CARD_TOP && y < CARD_TOP + media_h { .Send(.Press { x, y: y - CARD_TOP, button, clicks, mods: e.mods }) }
             else { .Take }
         }
         .Up { .. } | .Cancel => .Send(.Release { done: false })
@@ -646,6 +794,53 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
         _ => .Pass
     } }
     if a.drag is .Reel { .. } { v.cursor(.Pointer) }
+}
+
+/// The controls of the video in the card: play or pause, where it is, and how long it lasts.
+priv fn film_bar(a: App, look: Look, bar_w: f32, mut v: ui.View<Msg>) {
+    let dur_ms = a.film_duration_ms()
+    let total_secs = a.film_total_secs(dur_ms)
+    let elapsed_secs = a.film_elapsed_secs(dur_ms, total_secs)
+    let time_text = if dur_ms > 0u64 { "${lasting(elapsed_secs)} / ${lasting(total_secs)}" } else { lasting(elapsed_secs) }
+    // The room the clock has is that of the widest it can ever be, so that the slider never jumps.
+    let max_time_text = if dur_ms > 0u64 { "${lasting(total_secs)} / ${lasting(total_secs)}" } else { "0:00:00" }
+    let time_w = std.num.max(letters(max_time_text).to_f32() * ADVANCE_SMALL + 4.0, 86.0)
+    let slider_w = std.num.max(bar_w - 28.0 - 32.0 - time_w - 24.0, 48.0)
+    let ground = v.style(ui.Style { bg: .Some(look.panel) })
+    v.stack("film_controls", fixed(bar_w, VIDEO_BAR, ground)) { mut v =>
+        block(mut v, 0.0, 0.0, bar_w, 1.0, look.line)
+        v.row("film_bar", ui.Box { h: .Fill, pad: ui.Insets.xy(14.0, 0.0), gap: 12.0, align: .Center }) { mut v =>
+            // Play or pause, drawn with whole rectangles and no letters.
+            let button = v.style(ui.Style { radius: 3.0, hover_bg: .Some(look.raised), pressed_bg: .Some(look.line) })
+            v.stack("film_play", fixed(32.0, 28.0, button)) { mut v =>
+                let x = 11.0
+                let y = 8.0
+                if a.lens.film_paused {
+                    // A triangle, made of columns that step down from its left edge.
+                    let tall: [f32; 6] = [12.0, 10.0, 8.0, 6.0, 4.0, 2.0]
+                    for i in 0u64..6u64 {
+                        let hh = tall[i]
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + i.to_f32() * 1.5, y + (12.0 - hh) / 2.0, 1.5, hh), fill: look.text })
+                    }
+                } else {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, 3.0, 12.0), fill: look.text })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 7.0, y, 3.0, 12.0), fill: look.text })
+                }
+            }
+            v.describe_click_label(if a.lens.film_paused { a.t.chrome.play } else { a.t.chrome.pause })
+            v.on_click(.FilmToggle)
+            v.cursor(.Pointer)
+
+            let dur_f = (dur_ms.to_f64() / 1_000.0).to_f32()
+            let pos_f = (a.lens.film_pos_ms.to_f64() / 1_000.0).to_f32()
+            let spec = ui.kit.SliderSpec { min: 0.0, max: if dur_f > 0.0 { dur_f } else { 1.0 }, step: 0.0, width: slider_w, disabled: dur_ms == 0u64 }
+            let theme = if a.light() { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+            ui.kit.slider(mut v, "film_slider", a.t.chrome.seek, if dur_ms > 0u64 { pos_f } else { 0.0 }, spec, theme, { secs => Msg.FilmSeek { secs } })
+            if dur_ms > 0u64 { v.cursor(.Pointer) }
+
+            v.stack("film_time", fixed(time_w, 24.0, ui.StyleId.none())) { mut v => say_right(mut v, time_text, time_w, 0.0, 24.0, look.soft) }
+        }
+    }
 }
 
 /// What is seen, which is number `i` of `seen`, in the glass of the card `f`.
@@ -662,11 +857,13 @@ priv fn inside_glass(a: App, look: Look, f: ui.Rect, h: f32, i: u64, mut v: ui.V
                 void(look, a.t.no_preview, "", w, h, mut v)
                 return
             }
+            // A video stays above the bar of its controls.
+            let media_h = if a.has_film_controls() { std.num.max(h - VIDEO_BAR, 1.0) } else { h }
             // It is as large as it is made, dot by dot, but for a moment after the window changes.
             let (dots_w, dots_h) = pic.size_in(a.room())
             let size = ui.Size { w: dots_w.to_f32() / a.lens.density, h: dots_h.to_f32() / a.lens.density }
             let x = on_dot(f.x + 1.0 + (w - size.w) / 2.0, a.lens.density) - f.x - 1.0
-            let y = on_dot(f.y + CARD_TOP + (h - size.h) / 2.0, a.lens.density) - f.y - CARD_TOP
+            let y = on_dot(f.y + CARD_TOP + (media_h - size.h) / 2.0, a.lens.density) - f.y - CARD_TOP
             v.col("wall", ui.Box { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v => v.image("picture", size, a.lens.canvas) }
             return
         }

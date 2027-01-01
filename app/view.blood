@@ -63,6 +63,10 @@ pub enum Msg {
     Set { row: u64, to: u64 }
     /// The preview goes to the next one, or to the one before.
     Flip { up: bool }
+    /// The video of the card plays, or stops where it is.
+    FilmToggle
+    /// The video of the card goes to a moment of itself, in seconds.
+    FilmSeek { secs: f32 }
     ShowTab { ix: u64 }
     /// The tab after the one on screen, or the one before.
     TurnTab { back: bool }
@@ -1293,6 +1297,8 @@ pub fn App.take(mut a: App, move msg: Msg) {
             a.focus = .Over
         }
         .Flip { up } => a.flip(up)
+        .FilmToggle => a.toggle_film()
+        .FilmSeek { secs } => a.seek_film(secs)
         .ShowTab { ix } => a.show_tab(ix)
         .TurnTab { back } => a.turn_tab(back)
         .CloseTab { ix } => a.close_tab(if ix == NONE { a.pane.tab } else { ix })

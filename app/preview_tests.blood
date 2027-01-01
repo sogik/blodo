@@ -862,3 +862,204 @@ test "closing Quick Look schedules one deferred heap trim" {
     let _ = a.look_closer()
     assert a.trim_at == 0u64 && a.due() == std.u64.MAX
 }
+
+/// A video that lasts `dur_ms`, made for the room there is now, which plays.
+priv fn film_long_for(a: App, w: u64, h: u64, dur_ms: u64) -> Sight {
+    let (to_w, to_h) = fit_in(w, h, a.room())
+    .Picture { pic: Picture { image: image.Image { w: to_w.to_u32(), h: to_h.to_u32(), pixels: Vec.filled<u8>(to_w * to_h * 4u64, 7u8) }, w, h, secs: dur_ms / 1_000u64, dur_ms, moves: true } }
+}
+
+/// Every order to play, as `id`, where it begins, how long it is, whether it is one frame, and how
+/// long it waits first.
+priv fn plays(a: App) -> Vec<(u64, u64, u64, bool, u64)> {
+    let out: Vec<(u64, u64, u64, bool, u64)> = []
+    for w in a.wants {
+        if w is .Play { id, start_ms, dur_ms, single, delay_ms, .. } { out.push((id, start_ms, dur_ms, single, delay_ms)) }
+    }
+    out
+}
+
+test "a video stops where it is and goes on from there" {
+    let a = looking(["a.mp4", "b.png"])
+    let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 30_000u64))
+    let first = a.lens.film
+    assert first != 0u64 && a.has_film_controls()
+    let _ = wishes(mut a)
+    // The user holds it still: the program stops at once, and the frame that was stays.
+    a.lens.rolled = true
+    a.lens.film_pos_ms = 4_000u64
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film == 0u64
+    assert a.lens.rolled && a.lens.film_pos_ms == 4_000u64 && a.lens.film_dur_ms == 30_000u64
+    assert wishes(mut a) == "para"
+    // Another size makes the still again, and nothing begins while it is still.
+    let _ = a.resize(ui.Size { w: 900.0, h: 600.0 })
+    let _ = turn_over(mut a)
+    assert !a.lens.film_paused == false
+    assert !std.text.contains(wishes(mut a), "reproduc")
+    // The still is already as large as it goes, so it is not made again.
+    assert a.lens.film == 0u64
+    let _ = wishes(mut a)
+    // It goes on from where it was left, without waiting a moment.
+    a.take(.FilmToggle)
+    assert !a.lens.film_paused && a.lens.film_dirty
+    let _ = turn_over(mut a)
+    let orders = plays(a)
+    assert orders.len() == 1u64
+    assert orders[0u64].1 == 4_000u64 && orders[0u64].2 == 30_000u64
+    assert !orders[0u64].3 && orders[0u64].4 == 0u64
+    assert a.lens.film != 0u64 && a.lens.film_single == false
+    // From its very end it goes round to the start.
+    let _ = wishes(mut a)
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && wishes(mut a) == "para"
+    a.lens.film_pos_ms = 30_000u64
+    a.take(.FilmToggle)
+    assert a.lens.film_pos_ms == 0u64 && !a.lens.film_paused
+}
+
+test "a video goes to a moment of itself, playing or still" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 10_000u64))
+    let _ = wishes(mut a)
+    let first = a.lens.film
+    assert a.has_film_controls() && first != 0u64
+    // Further on, while it plays: the slider moves at once, and the film begins again there.
+    a.take(.FilmSeek { secs: 7.5 })
+    assert a.lens.film_pos_ms == 7_500u64 && a.lens.film_dirty
+    let _ = turn_over(mut a)
+    let orders = plays(a)
+    assert orders.len() == 1u64 && orders[0u64].0 > first
+    assert orders[0u64].1 == 7_500u64 && !orders[0u64].3 && orders[0u64].4 == 60u64
+    let _ = wishes(mut a)
+    // And back again.
+    let again = a.lens.film
+    a.take(.FilmSeek { secs: 1.25 })
+    assert a.lens.film_pos_ms == 1_250u64
+    let _ = turn_over(mut a)
+    let back = plays(a)
+    assert back.len() == 1u64 && back[0u64].1 == 1_250u64 && !back[0u64].3 && back[0u64].0 > again
+    let _ = wishes(mut a)
+    // While it is still, one frame is made there, and nothing goes on playing.
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && wishes(mut a) == "para"
+    a.take(.FilmSeek { secs: 8.0 })
+    assert a.lens.film_pos_ms == 8_000u64 && a.lens.film_paused
+    let _ = turn_over(mut a)
+    let one = plays(a)
+    assert one.len() == 1u64 && one[0u64].1 == 8_000u64 && one[0u64].3
+    assert a.lens.film_single && a.lens.film != 0u64
+    // What is outside the film is brought back inside it, and what is not a number does nothing.
+    a.take(.FilmSeek { secs: -5.0 })
+    assert a.lens.film_pos_ms == 0u64
+    a.take(.FilmSeek { secs: 99.0 })
+    assert a.lens.film_pos_ms == 10_000u64
+    a.lens.film_pos_ms = 2_500u64
+    a.take(.FilmSeek { secs: std.f32.NAN })
+    assert a.lens.film_pos_ms == 2_500u64 && a.lens.film_dirty
+}
+
+test "a video whose length is not known goes nowhere, and no still is made twice for it" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_for(a, 640u64, 360u64))
+    let first = a.lens.film
+    assert first != 0u64 && a.film_duration_ms() == 0u64
+    let _ = wishes(mut a)
+    a.take(.FilmSeek { secs: 3.0 })
+    assert a.lens.film_pos_ms == 0u64 && !a.lens.film_dirty
+    let _ = turn_over(mut a)
+    assert plays(a).len() == 0u64 && wishes(mut a) == ""
+    // The room the video was looked at in is the one it keeps, so nothing else is asked for.
+    assert wishes(mut a) == "" && !a.lens.seen[a.lens.face()].coming
+}
+
+test "closing the card or going to another file while a video is still leaves nothing back" {
+    let a = looking(["a.mp4", "b.png"])
+    let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 30_000u64))
+    a.lens.rolled = true
+    a.take(.FilmToggle)
+    a.take(.FilmSeek { secs: 12.0 })
+    assert a.lens.film_paused && a.lens.film_pos_ms == 12_000u64
+    let _ = wishes(mut a)
+    // To the one after it.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    assert !a.lens.film_paused && a.lens.film_pos_ms == 0u64 && !a.lens.rolled
+    assert a.lens.film_path.is_empty() && a.lens.film_dur_ms == 0u64
+    // Nothing was playing, so there is nothing to stop.
+    assert wishes(mut a) == ""
+    // And when the card is shut.
+    let _ = show(mut a, "b.png", picture_for(a, 20u64, 10u64))
+    a.key(.Up, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    // What was seen of the video is still good, so it is not made again.
+    assert a.has_film_controls()
+    let _ = wishes(mut a)
+    a.lens.rolled = true
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film == 0u64
+    let _ = wishes(mut a)
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    assert a.mode is .Browse
+    assert !a.lens.film_paused && a.lens.film_pos_ms == 0u64 && !a.lens.rolled
+    assert a.lens.film_dur_ms == 0u64 && a.lens.film_path.is_empty()
+}
+
+test "the clock of a video says where it is and how long it lasts" {
+    let a = opened(["a.mp4"])
+    a.lens.film_dur_ms = 20_600u64
+    assert a.film_total_secs(a.lens.film_dur_ms) == 20u64
+    a.lens.film_dur_ms = 30_000u64
+    assert a.film_total_secs(a.lens.film_dur_ms) == 30u64
+    a.lens.film_pos_ms = 0u64
+    assert a.film_elapsed_secs(a.lens.film_dur_ms, 30u64) == 0u64
+    a.lens.film_pos_ms = 999u64
+    assert a.film_elapsed_secs(a.lens.film_dur_ms, 30u64) == 0u64
+    a.lens.film_pos_ms = 1_000u64
+    assert a.film_elapsed_secs(a.lens.film_dur_ms, 30u64) == 1u64
+    a.lens.film_pos_ms = 30_000u64
+    assert a.film_elapsed_secs(a.lens.film_dur_ms, 30u64) == 30u64
+    // Past the end it is the end, and an hour is still a clock.
+    a.lens.film_pos_ms = 99_000u64
+    assert a.film_elapsed_secs(a.lens.film_dur_ms, 30u64) == 30u64
+    a.lens.film_dur_ms = 3_725_000u64
+    assert a.film_total_secs(a.lens.film_dur_ms) == 3_725u64
+    assert lasting(3_725u64) == "1:02:05"
+    // Of a film whose length is not known there is only where it is.
+    a.lens.film_pos_ms = 61_500u64
+    assert a.film_total_secs(0u64) == 0u64
+    assert a.film_elapsed_secs(0u64, 0u64) == 61u64
+    assert lasting(a.film_elapsed_secs(0u64, 0u64)) == "1:01"
+}
+
+test "a photo looked at ahead beside a video gets the whole room, and the video its own" {
+    let a = looking(["a.mp4", "b.png"])
+    let video_room = a.room()
+    let _ = show(mut a, "a.mp4", film_long_for(a, 1_920u64, 1_080u64, 30_000u64))
+    let photo_ix = a.lens.find(a.pane.page.path.join("b.png"), 0u64)
+    assert photo_ix != NONE
+    let photo_room = a.lens.seen[photo_ix].room
+    assert photo_room.0 == video_room.0 && photo_room.1 > video_room.1
+    let (pw, ph) = fit_in(2_000u64, 1_500u64, photo_room)
+    let _ = a.hear(.Viewed { quest: a.lens.seen[photo_ix].quest, sight: .Picture { pic: Picture { image: image.Image { w: pw.to_u32(), h: ph.to_u32(), pixels: Vec.filled<u8>(pw * ph * 4u64, 7u8) }, w: 2_000u64, h: 1_500u64 } } })
+    let _ = wishes(mut a)
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    // Switching to the prefetched photo does not re-ask for it.
+    assert !std.text.contains(wishes(mut a), "mira /casa/b.png")
+}
+
+test "the keys of a player pause and play the video of the card" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 30_000u64))
+    assert a.has_film_controls()
+    let _ = wishes(mut a)
+    a.key(.Char { ch: 112u32 }, PLAIN_KEYS)
+    assert a.lens.film_paused && wishes(mut a) == "para"
+    a.key(.Char { ch: 75u32 }, PLAIN_KEYS)
+    assert !a.lens.film_paused && a.lens.film_dirty
+    // Space still shuts the card, as it always did.
+    a.key(.Space, PLAIN_KEYS)
+    assert a.mode is .Browse
+}

@@ -209,15 +209,21 @@ fn still_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { w
     // the quickest to get, and one of them will do.
     if !c.cover {
         let quick = by_ffmpeg(path, ["-threads", "1", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", "${c.secs / 10.0}"], fit, wanted)?
-        if picture_in(quick.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), moves: !c.cover }) }
+        if picture_in(quick.text.view_of()) is .Some(im) { return .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), dur_ms: (c.secs * 1_000.0).round().to_u64(), moves: !c.cover }) }
     }
     let any = by_ffmpeg(path, [], fit, wanted)?
     let .Some(im) = picture_in(any.text.view_of()) else {
         if any.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
         return .None
     }
-    .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), moves: !c.cover })
+    .Some(Picture { image: move im, w: c.w, h: c.h, secs: c.secs.to_u64(), dur_ms: (c.secs * 1_000.0).round().to_u64(), moves: !c.cover })
 }
+
+/// So many milliseconds as the seconds that a program reads: `2200` is `2.200`.
+priv fn three_digits(n: u64) -> str { "${n / 100u64}${n / 10u64 % 10u64}${n % 10u64}" }
+
+/// A moment of a film as `ffmpeg` reads it, in seconds and no other way.
+priv fn secs_text(ms: u64) -> str { "${ms / 1_000u64}.${three_digits(ms % 1_000u64)}" }
 
 /// Plays a video until nobody wants it any more: without sound, over and over, and as fast as it
 /// goes by itself. Each frame comes whole, as it is made. Some files cannot begin again, and their
@@ -225,37 +231,139 @@ fn still_of(path: std.path.OsPath, room: (u64, u64), wanted: || -> bool from { w
 fn play(path: std.path.OsPath, size: (u64, u64), patience: u64, wanted: || -> bool from { wanted }, show: |move image.Image| -> () from { show })
     needs { std.sys.Process }
 {
+    play_from(path, size, 0u64, 0u64, patience, wanted, { _pos, move im => show(move im) })
+}
+
+/// Plays a video from `start_ms`, going round once it ends. Each frame comes with where it is in the
+/// film, in milliseconds. From the start it is one program that is never begun again; from further
+/// on it begins a little way in, and only if that ends by itself does it go on from the start.
+fn play_from(path: std.path.OsPath, size: (u64, u64), start_ms: u64, dur_ms: u64, patience: u64, wanted: || -> bool from { wanted }, show: |u64, move image.Image| -> () from { show })
+    needs { std.sys.Process }
+{
     if !wanted() { return }
+    if start_ms > 0u64 {
+        let ended = play_pass(path, size, start_ms, dur_ms, patience, wanted, show, true)
+        if !ended || !wanted() { return }
+    }
+    let _ = play_pass(path, size, 0u64, dur_ms, patience, wanted, show, false)
+}
+
+/// One run of `ffmpeg` over a film. True if it ended by itself and well, which only the pass that
+/// begins further on has to know: it is what says that the rest of the film is no more.
+priv fn play_pass(path: std.path.OsPath, size: (u64, u64), start_ms: u64, dur_ms: u64, patience: u64, wanted: || -> bool from { wanted }, show: |u64, move image.Image| -> () from { show }, seek: bool) -> bool
+    needs { std.sys.Process }
+{
     let (w, h) = (std.num.max(size.0, 1u64), std.num.max(size.1, 1u64))
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true }
     let argv: Vec<std.bytes.Bytes> = []
-    let coming: [str] = ["-re", "-stream_loop", "-1", "-threads", "2", "-i", ""]
+    let coming: [str] = if seek { ["-re", "-ss", secs_text(start_ms), "-threads", "2", "-i", ""] } else { ["-re", "-stream_loop", "-1", "-threads", "2", "-i", ""] }
     // -re can read the start of a short film in one go. Pace the pictures as they come out too.
-    let going: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "fps=fps='min(source_fps,30)',scale=$w:$h,realtime", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    // `setpts=PTS-STARTPTS` says where it begins, or `realtime` would wait for the moment sought.
+    let going: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "fps=fps='min(source_fps,30)',scale=$w:$h,setpts=PTS-STARTPTS,realtime", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
     for part in [words(FFMPEG, path), words(coming, path), words(going, path)] {
         for word in part { argv.push(word.clone()) }
     }
-    let env = try { std.sys.EnvMap.from([("LC_ALL", "C.UTF-8")])? } catch { _ => return }
-    let c = try { std.sys.spawn_stdout_raw(std.sys.RawCommand { argv: move argv, cwd: "", env: .Some(move env) }, opts)? } catch { _ => return }
+    let env = try { std.sys.EnvMap.from([("LC_ALL", "C.UTF-8")])? } catch { _ => return false }
+    let c = try { std.sys.spawn_stdout_raw(std.sys.RawCommand { argv: move argv, cwd: "", env: .Some(move env) }, opts)? } catch { _ => return false }
     let frame = w * h * 4u64
     let buf = std.bytes.Bytes.with_capacity(frame * 2u64 + 65_536u64)
     let last = std.perf.now_ns()
+    let t0: u64 = 0u64
     let more = true
     while more && std.perf.now_ns() < last + patience {
         if !wanted() {
             (move c).abort()
-            return
+            return false
         }
         // A quiet video says nothing for a while, which is not its end.
         more = try { c.read_within(mut buf, GLANCE_EVERY)? > 0u64 } catch { e => e.kind is .TimedOut }
         while buf.len() >= frame {
+            let now = std.perf.now_ns()
+            if t0 == 0u64 { t0 = now }
+            let goes = (now - t0) / MS
+            let pos = if seek {
+                let p = start_ms + goes
+                if dur_ms > 0u64 { std.num.min(p, dur_ms) } else { p }
+            } else {
+                if dur_ms > 0u64 { goes % dur_ms } else { goes }
+            }
             let pixels = buf.view_range(0u64, frame).to_vec()
-            show(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
+            show(pos, image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels })
             buf.consume(frame)
             last = std.perf.now_ns()
         }
     }
+    // Out of frames, and the program still waiting to be waited for: it ended by itself.
+    if !more && buf.len() < frame {
+        let end: Option<std.sys.Exit> = try { .Some((move c).close()?) } catch { std.sys.IoError { .. } => .None }
+        return end is .Some(e) && e is .Code { code: 0u8 }
+    }
     (move c).abort()
+    false
+}
+
+/// One frame of a film, as large as it was asked for. `bytes` and, in order, the picture in them and
+/// whether the program ended.
+priv struct Cut { bytes: std.bytes.Bytes, end: Option<std.sys.Exit> = .None, late: bool = false }
+
+/// The first frame that `ffmpeg` makes of a film, told to begin at `before`. It stops as soon as the
+/// frame is whole: nothing is decoded in the background while the film is still.
+priv fn cut_frame(path: std.path.OsPath, w: u64, h: u64, before: [str], frame: u64, patience: u64, wanted: || -> bool from { wanted }) -> Cut
+    needs { std.sys.Process }
+{
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let argv: Vec<std.bytes.Bytes> = []
+    let head: [str; 6] = ["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file"]
+    let tail: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=$w:$h", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    for part in [words(head, path), words(before, path), words(["-threads", "1", "-i", ""], path), words(tail, path)] {
+        for word in part { argv.push(word.clone()) }
+    }
+    let env = try { std.sys.EnvMap.from([("LC_ALL", "C.UTF-8")])? } catch { _ => return Cut { bytes: std.bytes.Bytes.with_capacity(frame) } }
+    let c = try { std.sys.spawn_stdout_raw(std.sys.RawCommand { argv: move argv, cwd: "", env: .Some(move env) }, opts)? } catch { _ => return Cut { bytes: std.bytes.Bytes.with_capacity(frame) } }
+    let buf = std.bytes.Bytes.with_capacity(frame + 65_536u64)
+    let until = std.perf.now_ns() + patience
+    let more = true
+    while more && buf.len() < frame && std.perf.now_ns() < until {
+        if !wanted() {
+            (move c).abort()
+            return Cut { bytes: move buf }
+        }
+        more = try { c.read_within(mut buf, GLANCE_EVERY)? > 0u64 } catch { e => e.kind is .TimedOut }
+    }
+    if buf.len() >= frame {
+        (move c).abort()
+        return Cut { bytes: move buf }
+    }
+    if more {
+        // Still nothing, and the time is up.
+        (move c).abort()
+        return Cut { bytes: move buf, late: true }
+    }
+    let end: Option<std.sys.Exit> = try { .Some((move c).close()?) } catch { std.sys.IoError { .. } => .None }
+    Cut { bytes: move buf, end }
+}
+
+/// The picture that is in `bytes`, whose first `frame` bytes are its points.
+priv fn shot_of(w: u64, h: u64, bytes: std.bytes.Bytes, frame: u64) -> image.Image {
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: bytes.view_range(0u64, frame).to_vec() }
+}
+
+/// The one frame at `at_ms` of a film, for when it is still. Nothing running is left behind, and
+/// nothing goes on decoding while nobody wants one.
+fn seek_frame(path: std.path.OsPath, size: (u64, u64), at_ms: u64, patience: u64, wanted: || -> bool from { wanted }) -> Option<image.Image>
+    needs { std.sys.Process }
+{
+    if !wanted() { return .None }
+    let (w, h) = (std.num.max(size.0, 1u64), std.num.max(size.1, 1u64))
+    let frame = w * h * 4u64
+    let Cut { bytes, end, late } = cut_frame(path, w, h, ["-ss", secs_text(at_ms)], frame, patience, wanted)
+    if bytes.len() >= frame { return .Some(shot_of(w, h, bytes, frame)) }
+    // At or past the last frame there is none to seek to: the end of the file is asked for instead.
+    if at_ms > 0u64 && !late && wanted() && end is .Some(e) && e is .Code { code: 0u8 } {
+        let Cut { bytes: tail, .. } = cut_frame(path, w, h, ["-sseof", "-0.5"], frame, patience, wanted)
+        if tail.len() >= frame { return .Some(shot_of(w, h, tail, frame)) }
+    }
+    .None
 }
 
 /// A video or a song of which only a small picture matters, and how many seconds on to look at it.

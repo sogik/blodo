@@ -333,6 +333,9 @@ pub const ARABIC: Texts = Texts {
         reopen_tab: "\u{200F}آخر علامة تبويب أُغلقت"
         carry_move: "\u{200F}نقل {0} إلى {1}"
         carry_copy: "\u{200F}نسخ {0} إلى {1}"
+        play: "\u{200F}تشغيل"
+        pause: "\u{200F}إيقاف مؤقت"
+        seek: "\u{200F}الموضع"
     }
     packed: "\u{200F}{0}: {1} في {2}{3}"
     pack_stopped: "\u{200F}متوقف: لم يُضغط شيء"

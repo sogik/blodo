@@ -333,6 +333,9 @@ pub const SPANISH: Texts = Texts {
         reopen_tab: "la última pestaña cerrada"
         carry_move: "mover {0} → {1}"
         carry_copy: "copiar {0} → {1}"
+        play: "reproducir"
+        pause: "pausar"
+        seek: "posición"
     }
     packed: "{0}: {1} en {2}{3}"
     pack_stopped: "parado: no se ha comprimido nada"

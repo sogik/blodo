@@ -465,3 +465,81 @@ test "a video plays by itself, over and over, and stops when nobody wants it" {
         assert none.load(.Relaxed) == 0u64
     }
 }
+
+/// The colour of a point of a frame that has three: red, then green, then blue.
+priv fn tri_colour(im: image.Image, x: u64, y: u64) -> str {
+    let i = (y * im.w.to_u64() + x) * 4u64
+    let (r, g, b) = (im.pixels[i], im.pixels[i + 1u64], im.pixels[i + 2u64])
+    if r > 170u8 && g < 110u8 && b < 110u8 { "r" }
+    else if g > 140u8 && r < 120u8 && b < 120u8 { "g" }
+    else if b > 170u8 && r < 120u8 { "b" }
+    else { "?" }
+}
+
+test "a video plays from where it is asked to, and goes round from the start" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        // Red, then green, then blue, half a second each.
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=10:duration=0.6", "-f", "lavfi", "-i", "color=green:size=64x32:rate=10:duration=0.6", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=10:duration=0.6", "-filter_complex", "concat=n=3", "-g", "3", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"])
+        if !made { return }
+        let film = at(root, "v.mp4")
+        // From further on it begins there, with the picture of that moment.
+        let seen = std.sync.Mutex.new<Vec<(u64, image.Image)>>([])
+        let n = std.sync.Atomic.new(0u64)
+        let until = std.perf.now_ns() + 8_000u64 * MS
+        play_from(film.clone(), (64u64, 32u64), 1_400u64, 1_800u64, PATIENCE, { => std.perf.now_ns() < until && n.load(.Relaxed) < 14u64 }, { pos, move im =>
+            seen.with({ mut v => v.push((pos, move im)) })
+            let _ = n.fetch_add(1u64, .Relaxed)
+        })
+        assert !runs_with(root)
+        let frames = std.sync.Mutex.into_inner(move seen)
+        assert frames.len() >= 6u64
+        assert frames[0u64].0 >= 1_400u64 && frames[0u64].0 <= 1_800u64
+        assert tri_colour(frames[0u64].1, 32u64, 16u64) == "b"
+        // It went past its end and began again from the very start.
+        let wrapped: u64 = std.u64.MAX
+        for i in 1u64..frames.len() {
+            if tri_colour(frames[i].1, 32u64, 16u64) == "r" { wrapped = i; break }
+        }
+        assert wrapped < frames.len() && frames[wrapped].0 < 600u64
+        for f in frames { assert (f.1.w.to_u64(), f.1.h.to_u64()) == (64u64, 32u64) }
+        // Backwards, from a moment near the start: red is what is there.
+        let early = std.sync.Mutex.new<Vec<(u64, image.Image)>>([])
+        let m = std.sync.Atomic.new(0u64)
+        let stop = std.perf.now_ns() + 8_000u64 * MS
+        play_from(film.clone(), (64u64, 32u64), 200u64, 1_800u64, PATIENCE, { => std.perf.now_ns() < stop && m.load(.Relaxed) < 3u64 }, { pos, move im =>
+            early.with({ mut v => v.push((pos, move im)) })
+            let _ = m.fetch_add(1u64, .Relaxed)
+        })
+        assert !runs_with(root)
+        let firsts = std.sync.Mutex.into_inner(move early)
+        assert firsts.len() >= 1u64
+        assert firsts[0u64].0 >= 200u64 && firsts[0u64].0 < 600u64
+        assert tri_colour(firsts[0u64].1, 32u64, 16u64) == "r"
+    }
+}
+
+test "the one frame of a still video is exactly where it is asked for" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=10:duration=0.6", "-f", "lavfi", "-i", "color=green:size=64x32:rate=10:duration=0.6", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=10:duration=0.6", "-filter_complex", "concat=n=3", "-g", "3", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"])
+        if !made { return }
+        let film = at(root, "v.mp4")
+        for (at_ms, want) in [(500u64, "r"), (1_500u64, "b"), (1_750u64, "b"), (1_800u64, "b"), (0u64, "r")] {
+            let .Some(im) = seek_frame(film.clone(), (64u64, 32u64), at_ms, PATIENCE, { => true }) else { assert false; return }
+            assert (im.w.to_u64(), im.h.to_u64()) == (64u64, 32u64)
+            assert tri_colour(im, 32u64, 16u64) == want
+        }
+        // A moment that does not exist gives nothing, and nothing is left running.
+        std.sys.Clock.sleep(std.time.millis(60))
+        assert !runs_with(root)
+        // Nobody wants it, so it never begins.
+        assert seek_frame(film, (64u64, 32u64), 900u64, 150u64 * MS, { => false }) is .None
+    }
+}

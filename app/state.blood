@@ -60,8 +60,9 @@ pub enum Want {
     Look { quest: u64, at: Vec<u32> }
     /// Small pictures of these files, and of no other.
     Print { models: Vec<Model> }
-    /// Plays the film `id` of a file, and stops it when `id` is 0.
-    Play { id: u64, path: std.path.OsPath, w: u64, h: u64 }
+    /// Plays the film `id` of a file, and stops it when `id` is 0. `start_ms` is where it begins,
+    /// `dur_ms` how long it is, and `single` asks for one frame alone, for a film that is still.
+    Play { id: u64, path: std.path.OsPath, w: u64, h: u64, start_ms: u64 = 0u64, dur_ms: u64 = 0u64, single: bool = false, delay_ms: u64 = 150u64 }
     /// Whoever asked before question `quest` is not searching any more.
     Rest { quest: u64 }
     /// What is on the clipboard, for `App.pasted`.
