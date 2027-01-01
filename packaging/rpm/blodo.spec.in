@@ -8,6 +8,9 @@ Source0:        Blodo-x86_64.AppImage
 Source1:        Blodo-aarch64.AppImage
 ExclusiveArch:  x86_64 aarch64
 %global debug_package %{nil}
+# Private libraries cannot satisfy dependencies of other applications.
+%global __provides_exclude_from ^/usr/lib/blodo/lib/.*$
+%global __requires_exclude ^(libwgpu_native[.]so|libxkbcommon[.]so[.]0)[(].*$
 
 %description
 Blodo is a fast file manager for Linux written in Blood: tabs, split

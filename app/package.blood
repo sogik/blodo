@@ -51,10 +51,13 @@ Package {
             "syscall"
             "unlink"
         ]
-        linux: Link {
-            c_sources: ["codec_linux.c", "gio_linux.c"]
-            c_flags: ["-std=c23"]
-            libs: ["deflate", "z", "zstd", "lzma"]
-        }
+        links: [
+            Link {
+                target: "linux"
+                c_sources: ["codec_linux.c", "gio_linux.c"]
+                c_flags: ["-std=c23"]
+                libs: ["deflate", "z", "zstd", "lzma"]
+            }
+        ]
     }
 }

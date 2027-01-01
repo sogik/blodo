@@ -14,6 +14,12 @@ Scripts create temporary fixtures in `/dev/shm`, `/var/tmp/explorer-prueba`, and
 scripts clean up after themselves; shell scripts leave fixtures for inspection and
 `limpiar.sh` removes everything. None of them touch the user's real trash.
 
+## Window frame on Wayland
+
+Run `python3 tools/tests/window_frame.py ./blodo` with Weston (X11 backend), Xvfb,
+xdotool and Pillow. It opens a private desktop without server decorations and checks
+dragging, resizing, maximizing, restoring, cancelling a close, minimizing and closing.
+
 ## Real-window tests (headless KWin Wayland)
 
 `nest.sh` launches an isolated off-screen KWin desktop with a virtual keyboard and mouse.
@@ -70,3 +76,41 @@ Shell scripts require isolated namespaces or a private D-Bus session:
 unshare -Urm --propagation private sh tools/tests/discos.sh       # and montado.sh
 dbus-run-session --config-file=tools/tests/bus.conf -- sh tools/tests/papeleras.sh   # and papelera_kde.sh
 ```
+
+## Startup and thumbnail timings
+
+Run `xvfb-run -a tools/tests/trace.sh ./blodo` with a working Vulkan driver to check
+both tracing and the default quiet mode. For timings on a desktop, open a local folder
+with `EXPLORER_TRACE=1 ./blodo /path/to/folder`, switch to the grid and scroll through
+images and videos. Compare interleaved runs on the same machine and display server.
+
+Preparation runs from entry to the window call. Window opening **includes** the time
+waiting for the GPU thread. The first frame includes both phases, fonts and drawing.
+Thumbnail request times cover the worker batch, including I/O, decoding and any
+cancellation or fallback scheduling. Workers overlap. Uploads count actual attempts
+per frame and measure CPU time handing them to the GPU, not GPU completion.
+
+## Shared folder workload and Windows x64
+
+With the compiler and `BLOOD_CC` set as for a Linux build, run from the project root:
+
+```sh
+blood profile explorer.browse.main --alloc --save /tmp/blodo-browse.json
+# After a change, on the same machine
+blood profile explorer.browse.main --alloc --compare /tmp/blodo-browse.json
+python3 tools/tests/windows.py
+```
+
+The PGO build also runs this 100,000-entry in-memory workload. It checks natural
+ordering, folders first, hidden files, accent folding and reverse filtering. It
+measures CPU work independently of disk access and window startup.
+
+The Python check cross-compiles the app, file-operation driver and folder workload to
+Windows x64 LLVM IR. It compares their combined app-level FFI imports with
+`windows-imports.txt`. Remove entries as their last use disappears. The list includes
+Linux desktop calls that currently resolve to no-ops, and excludes Blood runtime and
+UI internals. It is not a linker report. The folder workload must use none of these
+imports. The Windows job uses an x64 Visual Studio developer shell with Clang and the
+Windows SDK. Blood 0.0.30 builds and runs the shared workload. The full app
+still needs native filesystem, desktop, network and codec support before it
+can run on Windows.

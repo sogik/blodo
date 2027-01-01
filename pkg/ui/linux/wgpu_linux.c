@@ -984,7 +984,10 @@ void ui_gpu_prewarm(void) {
 static UiGpu *warm_take(void) {
     if (!warm_pending) return NULL;
     void *result = NULL;
+    const bool trace = getenv("EXPLORER_TRACE") != NULL;
+    const uint64_t start = trace ? now_ns() : 0;
     pthread_join(warm_thread, &result);
+    if (trace) fprintf(stderr, "%.2f ms waiting for GPU initialization\n", (now_ns() - start) / 1e6);
     warm_pending = false;
     return result;
 }

@@ -45,6 +45,16 @@ export PATH="$HOME/.blood/bin:$PATH"
 export BLOOD_CC="$root/clang-wgpu"
 export BLOOD_CPU="${BLOOD_CPU:-native}"
 
+if ! command -v clang >/dev/null 2>&1; then
+    echo "error: clang is not in PATH (required by clang-wgpu)" >&2
+    if [ -x /usr/lib/llvm-19/bin/clang ]; then
+        echo "hint: export PATH=\"/usr/lib/llvm-19/bin:\$PATH\"" >&2
+    else
+        echo "hint: install clang (Clang 18+ on Linux ARM64; on Debian 12: export PATH=\"/usr/lib/llvm-19/bin:\$PATH\")" >&2
+    fi
+    exit 1
+fi
+
 if [ "$use_pgo" -eq 1 ] && ! command -v llvm-profdata >/dev/null 2>&1; then
     echo "warning: llvm-profdata is not installed; building with Full-LTO only" >&2
     use_pgo=0
@@ -78,8 +88,11 @@ XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
     blood build explorer.shots.main --opt 2 -o "$tmp/bin/shots"
 XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
     blood build explorer.optest.main --opt 2 -o "$tmp/bin/optest"
+XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
+    blood build explorer.browse.main --opt 2 -o "$tmp/bin/browse"
 
-# 2. Headless PGO training: real UI scenes + archive compression/extraction/copy.
+# 2. Headless PGO training: large folder sort/filter, UI scenes and file operations.
+LLVM_PROFILE_FILE="$prof_dir/browse-%m.profraw" "$tmp/bin/browse" >/dev/null
 python3 "$root/tools/tests/demo.py" "$tmp/home" >/dev/null
 "$tmp/bin/shots" "$tmp/shots-out" "$tmp/home" >/dev/null 2>&1
 

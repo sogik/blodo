@@ -13,3 +13,11 @@ cp "$tmp"/RPMS/"$(uname -m)"/blodo-*.rpm .
 if [[ $(uname -m) == x86_64 ]]; then
     cp "$tmp"/SRPMS/blodo-*.src.rpm .
 fi
+rpm_file=("$tmp"/RPMS/"$(uname -m)"/blodo-*.rpm)
+for query in --provides --requires; do
+    metadata=$(rpm -qp "$query" "${rpm_file[0]}")
+    if grep -Eq '^(libwgpu_native\.so|libxkbcommon\.so\.0)\(' <<< "$metadata"; then
+        echo "Private library in RPM $query" >&2
+        exit 1
+    fi
+done

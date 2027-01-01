@@ -8,7 +8,8 @@
 | `blodo-<version>-1-aarch64.pkg.tar.zst` | Arch Linux and its family, on 64-bit ARM |
 | `blodo_<version>_amd64.deb` / `arm64.deb` | Debian and Ubuntu |
 | `blodo-*.x86_64.rpm` / `*.aarch64.rpm` | Fedora |
-| `blodo-*.src.rpm` | Rebuild the RPM from the release AppImages |
+
+All files are listed in `SHA256SUMS.txt`; after downloading, check them with `sha256sum -c SHA256SUMS.txt`.
 
 For a direct install, download the package for your architecture and run the matching command from the download folder. Use the exact filename you downloaded if the folder contains several versions.
 
