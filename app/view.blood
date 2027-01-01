@@ -535,7 +535,7 @@ priv fn side_list(a: App, w: f32, look: Look, at: u64, skip: u64, mut v: ui.View
         let trash = i == a.places.len()
         // The favourites and the trash go apart.
         if (trash || i == own) && skip < i || i == 0u64 && own == 0u64 { v.spacer(if trash { "s" } else { "s2" }, .Fill, .Fixed { pt: SIDE_GAP }) }
-        let label = fit(if trash { a.t.bin.clone() } else { names[i].clone() }, 18u64)
+        let label = if trash { fit(a.t.bin, 18u64) } else { fit(names[i], 18u64) }
         let on = if trash { a.in_bin() } else { i == inside && std.bytes.eq(here, a.places[i].path.view_of()) }
         v.stack_at("place", i, fixed(w - 1.0, SIDE_PLACE_H, hot)) { mut v =>
             if i == drop { side_mark(mut v, w - 1.0, SIDE_PLACE_H, look.blood, 2.0) }
@@ -546,7 +546,7 @@ priv fn side_list(a: App, w: f32, look: Look, at: u64, skip: u64, mut v: ui.View
         }
         v.on_click(.Place { ix: i })
         v.cursor(.Pointer)
-        other_buttons(if trash { std.path.OsPath.new() } else { a.places[i].path.clone() }, true, mut v)
+        if trash { other_buttons(std.path.OsPath.new(), true, mut v) } else { other_buttons(a.places[i].path, true, mut v) }
     }
     if skip < a.side_drive_at(0u64) {
         v.spacer("s3", .Fill, .Fixed { pt: SIDE_SEAM })
@@ -660,10 +660,16 @@ priv fn heads(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
 /// `ends` when it goes at the end of its room.
 priv fn head(a: App, right: bool, look: Look, key: str, label: str, by: Column, lead: f32, w: f32, ends: bool, style: ui.StyleId, mut v: ui.View<Msg>) {
     let on = a.settings.sort.by == by
-    let text = if !on { label.clone() } else if a.settings.sort.down { "$label ▾" } else { "$label ▴" }
+    let color = if on { look.bright } else { look.dim }
     v.stack(key, fixed(lead + w, HEAD, style)) { mut v =>
-        if ends { say_right(mut v, text, lead + w, 0.0, HEAD - 1.0, if on { look.bright } else { look.dim }) }
-        else { say(mut v, text, lead, 0.0, w, HEAD - 1.0, if on { look.bright } else { look.dim }, font(SMALL)) }
+        if !on {
+            if ends { say_right(mut v, label, lead + w, 0.0, HEAD - 1.0, color) }
+            else { say(mut v, label, lead, 0.0, w, HEAD - 1.0, color, font(SMALL)) }
+        } else {
+            let text = if a.settings.sort.down { "$label ▾" } else { "$label ▴" }
+            if ends { say_right(mut v, text, lead + w, 0.0, HEAD - 1.0, color) }
+            else { say(mut v, text, lead, 0.0, w, HEAD - 1.0, color, font(SMALL)) }
+        }
     }
     v.on_click(a.from(right, .SortBy { by }))
     v.cursor(.Pointer)
@@ -724,6 +730,7 @@ priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut
     let words = Words.of(p.query.value)
     let found = p.finds()
     let drop = a.carry_row(right)
+    let plan = a.plan_in(right)
     // The date of every row is told against this one moment, not against one looked for again each.
     let today = moment_at(a.wall, a.zone)
     for r in first..last {
@@ -731,7 +738,7 @@ priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut
         let m = p.page.list.meta[e]
         let whole = p.page.list.name(e)
         let raw = if found { last_part(whole) } else { whole }
-        let y = a.plan_in(right).at(r, p.scroll).y
+        let y = plan.at(r, p.scroll).y
         let on = p.picked[e]
         let faint = p.faded[e] || (m.flags & IS_HIDDEN) != 0u8
         if on { block(mut v, 0.0, y, w - EDGE, ROW, look.wash) } else if r == p.over { block(mut v, 0.0, y, w - EDGE, ROW, look.hover) }
@@ -845,12 +852,15 @@ priv fn nothing(a: App, p: Pane, look: Look, w: f32, h: f32, mut v: ui.View<Msg>
         void(look, if p.hunt.done { a.t.none_found } else { a.t.searching }, how, w, h, mut v)
         return
     }
-    let what = if query.len > 0u64 { a.t.no_match } else if p.in_bin() { a.t.bin_empty } else if hidden > 0u64 { a.t.all_hidden } else { a.t.empty }
-    let how = if query.len > 0u64 { if p.in_bin() { a.t.bin_no_match_how.clone() } else { a.t.no_match_how.clone() } }
-        else if p.in_bin() { a.t.bin_empty_how.clone() }
-        else if hidden > 0u64 { fill(a.t.all_hidden_how, [a.t.count_of(hidden, a.t.hidden)]) }
-        else { a.t.empty_how.clone() }
-    void(look, what, how, w, h, mut v)
+    if query.len > 0u64 {
+        void(look, a.t.no_match, if p.in_bin() { a.t.bin_no_match_how } else { a.t.no_match_how }, w, h, mut v)
+    } else if p.in_bin() {
+        void(look, a.t.bin_empty, a.t.bin_empty_how, w, h, mut v)
+    } else if hidden > 0u64 {
+        void(look, a.t.all_hidden, fill(a.t.all_hidden_how, [a.t.count_of(hidden, a.t.hidden)]), w, h, mut v)
+    } else {
+        void(look, a.t.empty, a.t.empty_how, w, h, mut v)
+    }
 }
 
 /// A large faint folder over two lines of text.

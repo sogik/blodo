@@ -261,16 +261,72 @@ test "videos are taken together, as many as fit, and the rest one by one" {
         defer Line.release(move l)
         // The photo between them goes by itself, and one for another screen does not go with them.
         l.want([asked("a.mp4", 8u64), asked("b.png", 8u64), asked("c.mkv", 8u64), asked("d.webm", 9u64), asked("e.mov", 8u64)])
-        assert l.take_models() == [asked("a.mp4", 8u64), asked("c.mkv", 8u64), asked("e.mov", 8u64)]
+        let first = l.take_models()
+        assert first == [asked("a.mp4", 8u64), asked("c.mkv", 8u64), asked("e.mov", 8u64)]
         assert l.take_models() == [asked("b.png", 8u64)]
-        assert l.take_models() == [asked("d.webm", 9u64)]
+        let second = l.take_models()
+        assert second == [asked("d.webm", 9u64)]
         assert l.take_models().is_empty()
+        for m in first { l.leave_model(m, true) }
+        for m in second { l.leave_model(m, true) }
         // No more than go in one reel.
         l.want(Vec.from_fn<Model>(REEL + 3u64, { i => asked("f$i.mp4", 8u64) }))
         assert l.take_models().len() == REEL
         assert l.take_models().len() == 3u64
         l.hang_up()
     }
+}
+
+test "video concurrency cap keeps a worker free for photos and resumes videos on completion" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let l = Line.new(std.path.OsPath.from_str("/no/existe"))
+        defer Line.release(move l)
+        let items: Vec<Model> = Vec.from_fn<Model>(REEL * 2u64 + 2u64, { i => asked("v$i.mp4", 8u64) })
+        items.push(asked("photo.png", 8u64))
+        l.want(move items)
+        let r1 = l.take_models(2u64, REEL)
+        let r2 = l.take_models(2u64, REEL)
+        assert r1.len() == REEL && r2.len() == REEL
+        // Both video slots are busy: the third worker skips the remaining videos and takes the photo.
+        let p = l.take_models(2u64, REEL)
+        assert p == [asked("photo.png", 8u64)]
+        // With only videos left and both video slots still occupied, nothing is taken.
+        assert l.take_models(2u64, REEL).is_empty()
+        // Leaving only part of a reel keeps the slot occupied until the whole reel finishes.
+        for i in 0u64..r1.len() - 1u64 { l.leave_model(r1[i], true) }
+        assert l.take_models(2u64, REEL).is_empty()
+        l.leave_model(r1[r1.len() - 1u64], true)
+        let r3 = l.take_models(2u64, REEL)
+        assert r3.len() == 2u64
+        for m in r2 { l.leave_model(m, true) }
+        for m in r3 { l.leave_model(m, true) }
+        l.leave_model(p[0u64], true)
+        l.hang_up()
+    }
+}
+
+test "deferred heap trim debounces thumbnail bursts and fires once after idle" {
+    let a = hung(["a.png", "b.png"])
+    let _ = wishes(mut a)
+    let _ = deliver(mut a, 16u32, 16u32)
+    assert a.trim_at == a.now + TRIM_WAIT
+    // A picture waiting for the card makes the next frame due now, not at the trim.
+    assert a.due() == 0u64
+    // Still pending thumbnail: reaching trim_at defers instead of trimming mid-burst.
+    a.now += TRIM_WAIT
+    assert !a.tick(MS)
+    assert wishes(mut a) == "" && a.trim_at == a.now + TRIM_WAIT
+    // Once all due thumbnails finish and upload, a quiet window triggers one Trim.
+    let _ = deliver(mut a, 16u32, 16u32)
+    uploaded(mut a)
+    assert a.prints.due.is_empty() && a.prints.fresh == 0u64
+    a.now += TRIM_WAIT - 1u64
+    assert !a.tick(MS)
+    assert wishes(mut a) == ""
+    a.now += 1u64
+    assert !a.tick(MS)
+    assert wishes(mut a) == "devuelve memoria"
+    assert a.trim_at == 0u64 && a.due() == std.u64.MAX
 }
 
 test "a reel gives every picture, though one of them is broken" {
@@ -607,5 +663,140 @@ test "the same picture can be asked for again as soon as its answer comes" {
             }
         }
         assert l.said.len() == 0u64
+    }
+}
+
+test "a frame with pictures waiting for the card is due at once" {
+    let a = hung(["a.png"])
+    let _ = deliver(mut a, 16u32, 16u32)
+    assert a.prints.fresh == 1u64
+    assert a.due() == 0u64
+    uploaded(mut a)
+    assert a.prints.fresh == 0u64
+    assert a.due() == TRIM_WAIT
+}
+
+test "a card made anew drops what it had and keeps what still waits" {
+    let a = hung(["a.png", "b.png"])
+    let _ = deliver(mut a, 8u32, 4u32)
+    let _ = deliver(mut a, 8u32, 4u32)
+    // Both are still only points: the new card can take them as they are.
+    assert a.prints.made.len() == 2u64
+    a.gpu_reset()
+    assert a.prints.made.len() == 2u64
+    for i in 0u64..a.prints.made.len() {
+        let p = a.prints.made.values_view()[i]
+        assert p.points.len() == 8u64 * 4u64 * 4u64 && p.id.is_none()
+    }
+    // Once the card has them there is nothing left to upload after a loss: they go, with their room.
+    uploaded(mut a)
+    assert a.prints.made.len() == 2u64 && a.prints.held == 256u64
+    a.lens.canvas = ui.ImageId { raw: 9u32 }
+    a.lens.hung = 5u64
+    a.lens.rolled = true
+    a.gpu_reset()
+    assert a.prints.made.len() == 0u64
+    assert a.prints.held == 0u64
+    assert a.lens.canvas.is_none() && a.lens.hung == 0u64 && !a.lens.rolled
+    // What is on screen is asked for again, since the new card has none of it.
+    a.want_prints()
+    assert a.prints.due.len() == 2u64
+    assert due(a) == "a.png b.png"
+}
+
+test "seventeen thumbnails invalidate both the first batch and the final deferred upload" {
+    provide { std.sys.SystemStdio } {
+        let a = hung(photos(17u64))
+        for _i in 0u64..17u64 { let _ = deliver(mut a, 16u32, 16u32) }
+        assert a.prints.fresh == 17u64
+        let next_id: u32 = 0u32
+        let batches: u64 = 0u64
+        // First turn uploads 16 inside one batch and defers the 17th.
+        let dirty1 = a.hang_prints_with(
+            false,
+            { _hint => batches += 1u64; 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 1u64 },
+        )
+        assert dirty1 && batches == 1u64 && next_id == 16u32
+        assert a.prints.fresh == 1u64 && a.due() == 0u64
+        // Second turn uploads the final 17th thumbnail unbatched and still invalidates the scene.
+        let dirty2 = a.hang_prints_with(
+            false,
+            { _hint => batches += 1u64; 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 1u64 },
+        )
+        assert dirty2 && batches == 1u64 && next_id == 17u32
+        assert a.prints.fresh == 0u64 && a.due() == TRIM_WAIT
+        for i in 0u64..17u64 { assert a.shot_of(a.pane.page, i) is .Some(_) }
+        // Third turn has nothing left to upload.
+        assert !a.hang_prints_with(false, { _ => 1u64 }, { _, _, _ => ui.ImageId.none() }, { => 1u64 })
+    }
+}
+
+test "prospective byte budget defers a second large picture and batches fitting followers" {
+    provide { std.sys.SystemStdio } {
+        let a = hung(["a.png", "b.png", "c.png"])
+        // Two 800x800 (2.56 MB each) + one 64x64 (16 KB): a + c fit in 4 MB and must batch together,
+        // while b is deferred to the next frame.
+        let _ = deliver(mut a, 800u32, 800u32)
+        let _ = deliver(mut a, 800u32, 800u32)
+        let _ = deliver(mut a, 64u32, 64u32)
+        let next_id: u32 = 0u32
+        let batches: u64 = 0u64
+        let dirty1 = a.hang_prints_with(
+            false,
+            { _ => batches += 1u64; 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 1u64 },
+        )
+        assert dirty1 && batches == 1u64 && next_id == 2u32 && a.prints.fresh == 1u64
+        let dirty2 = a.hang_prints_with(
+            false,
+            { _ => batches += 1u64; 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 1u64 },
+        )
+        assert dirty2 && batches == 1u64 && next_id == 3u32 && a.prints.fresh == 0u64
+    }
+}
+
+test "consecutive failed batch flushes preserve exponential backoff" {
+    provide { std.sys.SystemStdio } {
+        let a = hung(["a.png", "b.png"])
+        let _ = deliver(mut a, 16u32, 16u32)
+        let _ = deliver(mut a, 16u32, 16u32)
+        let next_id: u32 = 0u32
+        let t1 = a.now
+        let dirty1 = a.hang_prints_with(
+            false,
+            { _ => 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 0u64 },
+        )
+        assert !dirty1 && a.prints.held == 0u64
+        a.want_prints()
+        assert due(a) == ""
+        a.now = t1 + PRINTS_WAIT
+        a.want_prints()
+        assert due(a) == "a.png b.png"
+        // Second consecutive failed flush must double the backoff wait to 2 * PRINTS_WAIT.
+        let _ = deliver(mut a, 16u32, 16u32)
+        let _ = deliver(mut a, 16u32, 16u32)
+        let t2 = a.now
+        let dirty2 = a.hang_prints_with(
+            false,
+            { _ => 1u64 },
+            { _px, _w, _h => next_id += 1u32; ui.ImageId { raw: next_id } },
+            { => 0u64 },
+        )
+        assert !dirty2 && a.prints.held == 0u64
+        a.now = t2 + PRINTS_WAIT
+        a.want_prints()
+        assert due(a) == ""
+        a.now = t2 + PRINTS_WAIT * 2u64
+        a.want_prints()
+        assert due(a) == "a.png b.png"
     }
 }

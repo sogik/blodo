@@ -133,6 +133,14 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host);
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight);
 uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h);
 uint64_t blood_linux_image_release(uint64_t host, uint64_t image);
+// Batches image uploads: 1 opens one, and the 0 that closes it submits every texture copy in one
+// command buffer, answering 1 when the whole batch reached the queue. Uploads made outside a batch
+// keep submitting one texture at a time.
+uint64_t blood_linux_image_batch(uint64_t host, uint64_t begin);
+// Counts how many times the renderer has been made anew after a device loss; 0 before any.
+uint64_t blood_linux_gpu_epoch(uint64_t host);
+// Forces a device loss on the renderer, for tests of the recovery path. 1 when there was one.
+uint64_t blood_linux_gpu_force_lost(uint64_t host);
 uint64_t blood_linux_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
 uint64_t blood_linux_read_pixels(uint64_t host, uint8_t *dst, uint64_t dst_cap);
 uint64_t blood_linux_display_at_pointer(uint64_t host, UiDisplayMetrics *out, uint64_t out_cap);
@@ -296,6 +304,15 @@ void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
 bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
 void     ui_gpu_release_image(UiGpu *g, uint32_t image);
+// Batched uploads: between begin and end, ui_gpu_upload_image packs tight RGBA rows into chunked
+// mapped staging buffers and records one copy per image; end submits them all through one command
+// buffer and answers false when the batch, and the images it wrote, could not be used.
+void     ui_gpu_upload_batch_begin(UiGpu *g, uint64_t hint_bytes);
+bool     ui_gpu_upload_batch_end(UiGpu *g);
+bool     ui_gpu_in_upload_batch(const UiGpu *g);
+// Whether the device behind the renderer has been lost, and a test hook that latches it as lost.
+bool     ui_gpu_is_device_lost(const UiGpu *g);
+void     ui_gpu_force_device_lost(UiGpu *g);
 // Headless only: the last frame as an 8-bit straight-alpha sRGB PNG.
 UiText  *ui_gpu_text(UiGpu *g);
 bool     ui_gpu_save_png(UiGpu *g, const char *path);
