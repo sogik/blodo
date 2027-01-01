@@ -133,6 +133,12 @@ when they are missing it warns on stderr and keeps the system fallback fonts.
 argument filtering, folder reading and ordering, answered wants, side-bar places
 and drives, and font folder discovery.
 
+The Windows job also compiles and runs the vendored native Windows UI smoke suites
+(`pkg/ui/win/smoke_uia_win.c`, `smoke_win.c`, and `smoke_shell_win.c`) with Clang under
+WARP to verify DirectWrite optical sizing/fallback/ClearType, fractional DPI snapping
+(1.25x/1.5x) and multi-monitor DPI math, `blood_ui_set_ui_scale`, `WM_DPICHANGED`,
+Win32/DComp window lifecycle, and UIA change events on every run.
+
 The Windows job builds `blodo-win.exe`, stages it with the fonts and a short
 README into `dist/blodo-win`, and renders a real Direct3D 12 WARP frame with
 `BLOOD_UI_FORCE_WARP=1 blodo-win.exe --headless-render dist/blodo-warp.png

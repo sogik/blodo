@@ -62,6 +62,23 @@ jobs:
           browse.exe || exit /b 1
           blood build explorer.win.main -o blodo-win.exe || exit /b 1
           blood test app/format_tests.blood app/grid_tests.blood app/launch_tests.blood app/theme_tests.blood app/view_tests.blood app/win_tests.blood || exit /b 1
+      - name: Run native Windows D3D12, DirectWrite, DPI, shell and UIA smoke tests
+        shell: cmd
+        env:
+          BLOOD_UI_FORCE_WARP: '1'
+          BLOOD_UI_PREFER_WARP: '1'
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "CC=%ProgramFiles%\LLVM\bin\clang.exe"
+          set "CFLAGS=-std=c23 -O1 --target=x86_64-pc-windows-msvc -DUI_WIN_TEST -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS -Ipkg/ui -Ipkg/ui/win -Ipkg/ui/mac"
+          "%CC%" %CFLAGS% pkg/ui/win/d3d12_win.c pkg/ui/win/text_win.c pkg/ui/win/smoke_win.c -ld3d12 -ldxgi -ldwrite -lole32 -ldxguid -luser32 -lgdi32 -o smoke_win.exe || exit /b 1
+          "%CC%" %CFLAGS% pkg/ui/win/d3d12_win.c pkg/ui/win/text_win.c pkg/ui/win/shell_win.c pkg/ui/win/uia_win.c pkg/ui/win/smoke_shell_win.c -ld3d12 -ldxgi -ldwrite -ldcomp -ldwmapi -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -o smoke_shell_win.exe || exit /b 1
+          "%CC%" -std=c23 -O1 --target=x86_64-pc-windows-msvc -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS -Ipkg/ui -Ipkg/ui/win -Ipkg/ui/mac pkg/ui/win/smoke_uia_win.c -lole32 -loleaut32 -ldwmapi -luser32 -o smoke_uia_win.exe || exit /b 1
+          smoke_uia_win.exe || exit /b 1
+          smoke_win.exe --headless-render --warp --frames 10 || exit /b 1
+          smoke_shell_win.exe || exit /b 1
+          smoke_shell_win.exe --headless-render smoke-shell.png --frames 3 || exit /b 1
       - name: Stage the portable Windows bundle
         shell: pwsh
         run: |
