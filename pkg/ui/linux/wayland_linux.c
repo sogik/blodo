@@ -16,6 +16,7 @@ UI_LINUX_DEP_LIB("wayland-client");
 #undef WL_PRIVATE
 static pthread_mutex_t g_wl_clip_mu = PTHREAD_MUTEX_INITIALIZER;
 #include "desktop_linux.h"
+#include "window_frame.h"
 
 // Matches ui.LayerRequest. Window.open_layer scopes this copy to one synchronous
 // Window.open, clearing it even if the host never tries Wayland.
@@ -44,7 +45,8 @@ typedef struct {
     uint64_t remap_retry_ns;
     char app_id[256]; // from the opening title: later titles do not rename the app
     struct wl_proxy *title_manager, *title_palette, *icon_manager;
-    struct wl_shm *shm; // only for the icon
+    struct wl_shm *shm;
+    WindowFrame frame;
 } WaylandRegistry;
 
 #define WL_LAYER_REMAP_BACKOFF_NS 1000000000uLL
@@ -486,11 +488,17 @@ static void wl_clip_dd_offer(void *d, struct wl_data_device *dev, struct wl_data
 }
 
 static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
-    (void)dev; (void)sf;
+    (void)dev;
     WlClipState *cs = (WlClipState *)d;
     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
     dnd_clear_target(cs);
     if (!id) return;
+    // A title bar or resize grip is not a file drop target.
+    if (sf != cs->owner->wl_surf) {
+        (void)wl_clip_take_pending(cs, id, NULL, NULL, NULL, NULL);
+        wl_data_offer_destroy(id);
+        return;
+    }
     cs->dnd_offer = id;
     cs->dnd_serial = ser;
     cs->dnd_x = x;
@@ -813,6 +821,8 @@ static void toplevel_min_size(LinuxShell *s) {
     float ui_sc = ui_scale_of(s);
     int32_t mw = s->min_w_pt > 0.0f ? (int32_t)lroundf(s->min_w_pt * ui_sc) : 0;
     int32_t mh = s->min_h_pt > 0.0f ? (int32_t)lroundf(s->min_h_pt * ui_sc) : 0;
+    WaylandRegistry *reg = wayland_registry(s);
+    if (reg && reg->frame.client && !s->pending_full) mh += BAR_HEIGHT;
     xdg_toplevel_set_min_size(s->xdg_top, mw, mh);
 }
 
@@ -956,9 +966,21 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
 }
 
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
-    (void)p;
     LinuxShell *s = d;
-    if (!sf || sf != s->wl_surf || !ui_shell_core_is_visible(&s->core)) return;
+    if (!sf || !ui_shell_core_is_visible(&s->core)) return;
+    if (sf != s->wl_surf) {
+        WindowFrame *f = &wayland_registry(s)->frame;
+        for (int i = 0; i < FRAME_PARTS; i++) {
+            if (sf != f->parts[i].surface) continue;
+            s->ptr_serial = ser;
+            if (s->cur_mgr && !s->cur_dev) s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, p);
+            f->cursor = 0;
+            f->focus = &f->parts[i];
+            frame_motion(s, f, x, y);
+            break;
+        }
+        return;
+    }
     s->ptr_serial = ser;
     s->ptr_inside = true;
     (void)apply_cursor(s, s->cur_kind);
@@ -979,6 +1001,13 @@ static void pointer_left(LinuxShell *s) {
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) {
     (void)p; (void)ser;
     LinuxShell *s = d;
+    WindowFrame *f = &wayland_registry(s)->frame;
+    if (f->focus) {
+        f->focus = NULL;
+        f->pressed = NO_BUTTON;
+        frame_hover(s, f, NO_BUTTON);
+        return;
+    }
     if (sf && sf != s->wl_surf) return;
     WlClipState *cs = wl_clip_find(s);
     if (cs) cs->dtaken = 1u;
@@ -987,6 +1016,8 @@ static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_sur
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     (void)p; (void)t;
     LinuxShell *s = d;
+    WindowFrame *f = &wayland_registry(s)->frame;
+    if (f->focus) { frame_motion(s, f, x, y); return; }
     double us = (double)ui_scale_of(s);
     s->ptr_x = wl_fixed_to_double(x) / us;
     s->ptr_y = wl_fixed_to_double(y) / us;
@@ -1004,6 +1035,11 @@ static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
+    WindowFrame *f = &wayland_registry(s)->frame;
+    if (f->focus) {
+        frame_click(s, f, ser, button, state == WL_POINTER_BUTTON_STATE_PRESSED);
+        return;
+    }
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         wl_clip_set_serial(s, ser);
         // A drag starts with the serial of the press that is still held.
@@ -1026,7 +1062,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
 static void ptr_axis(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || wayland_registry(s)->frame.focus) return;
     int32_t disc = s->axis_discrete_y;
     s->axis_discrete_y = 0;
     double dy = s->axis_fine
@@ -1063,6 +1099,12 @@ static void release_wl_keyboard(LinuxShell *s) {
 
 static void release_wl_pointer(LinuxShell *s) {
     // An unplugged mouse sends no leave.
+    WaylandRegistry *reg = wayland_registry(s);
+    if (reg) {
+        reg->frame.focus = NULL;
+        reg->frame.pressed = reg->frame.hover = 0;
+        reg->frame.dirty = true;
+    }
     if (s->ptr_inside) pointer_left(s);
     if (s->cur_dev) { wp_cursor_shape_device_v1_destroy(s->cur_dev); s->cur_dev = NULL; }
     if (!s->wl_ptr) return;
@@ -1175,11 +1217,14 @@ static const struct xdg_wm_base_listener wm_l = { .ping = wm_ping };
 static void top_configure(void *d, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states) {
     (void)t;
     LinuxShell *s = d;
+    WindowFrame *f = &wayland_registry(s)->frame;
+    f->pending_max = false;
     s->pending_w = w;
     s->pending_h = h;
     s->pending_full = false;
     const uint32_t *st;
     wl_array_for_each(st, states) {
+        if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) f->pending_max = true;
         if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) s->pending_full = true;
     }
 }
@@ -1197,11 +1242,32 @@ static uint32_t wayland_points(const LinuxShell *s, uint32_t size) {
 static void surf_configure(void *d, struct xdg_surface *xs, uint32_t ser) {
     LinuxShell *s = d;
     xdg_surface_ack_configure(xs, ser);
+    WaylandRegistry *reg = wayland_registry(s);
+    WindowFrame *f = &reg->frame;
+    bool client = !s->is_panel && reg->shm && f->manager && (!s->deco || f->pending_client);
+    bool was_fixed = f->maximized || s->acked_full;
+    bool fixed = f->pending_max || s->pending_full;
+    if (client && !was_fixed && fixed) {
+        f->normal_w = s->w_pt;
+        f->normal_h = s->h_pt;
+    }
+    bool changed = f->maximized != f->pending_max || s->acked_full != s->pending_full;
+    f->maximized = f->pending_max;
+    if (client != f->client || (client && changed)) {
+        f->client = client;
+        toplevel_min_size(s);
+        if (s->configured) ui_linux_request_repaint(s);
+        f->dirty = true;
+    }
     // Only a change is news: a configure sent before a fullscreen request repeats the old state.
     if (s->acked_full != s->pending_full) s->fullscreen = s->acked_full = s->pending_full;
     s->configured = true;
     if (s->pending_w > 0 && s->pending_h > 0) {
-        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, s->pending_h));
+        int height = s->pending_h;
+        if (client && !s->acked_full) height = height > BAR_HEIGHT ? height - BAR_HEIGHT : 1;
+        set_size(s, wayland_points(s, s->pending_w), wayland_points(s, height));
+    } else if (client && was_fixed && !fixed && f->normal_w) {
+        set_size(s, f->normal_w, f->normal_h);
     }
 }
 static const struct xdg_surface_listener surf_l = { .configure = surf_configure };
@@ -1323,7 +1389,10 @@ static const struct zwp_text_input_v3_listener ti_l = {
 };
 #endif
 
-static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) { (void)d; (void)deco; (void)mode; }
+static void deco_configure(void *d, struct zxdg_toplevel_decoration_v1 *deco, uint32_t mode) {
+    (void)deco;
+    wayland_registry(d)->frame.pending_client = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+}
 static const struct zxdg_toplevel_decoration_v1_listener deco_l = { .configure = deco_configure };
 
 static void layer_configure(void *data, struct zwlr_layer_surface_v1 *surface,
@@ -1453,6 +1522,8 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         state->title_manager = wl_registry_bind(reg, name, &kde_manager_interface, 1);
     } else if (strcmp(iface, icon_manager_interface.name) == 0 && !state->icon_manager) {
         state->icon_manager = wl_registry_bind(reg, name, &icon_manager_interface, 1);
+    } else if (strcmp(iface, wl_subcompositor_interface.name) == 0 && !state->frame.manager) {
+        state->frame.manager = wl_registry_bind(reg, name, &wl_subcompositor_interface, 1);
     } else if (strcmp(iface, wl_shm_interface.name) == 0 && !state->shm) {
         state->shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
@@ -1535,6 +1606,11 @@ static void app_id_of(const char *title, char *out, size_t cap) {
 }
 
 static void destroy_toplevel(LinuxShell *s) {
+    WaylandRegistry *reg = wayland_registry(s);
+    if (reg) {
+        frame_clear(&reg->frame);
+        reg->frame = (WindowFrame){ .manager = reg->frame.manager };
+    }
     if (s->deco) { zxdg_toplevel_decoration_v1_destroy(s->deco); s->deco = NULL; }
     if (s->xdg_top) { xdg_toplevel_destroy(s->xdg_top); s->xdg_top = NULL; }
     if (s->xdg_surf) { xdg_surface_destroy(s->xdg_surf); s->xdg_surf = NULL; }
@@ -1595,6 +1671,7 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
         reg->shm = NULL;
     }
     destroy_toplevel(s);
+    if (reg && reg->frame.manager) wl_subcompositor_destroy(reg->frame.manager);
     wayland_drop_frame(s);
     if (s->wl_surf) { wl_surface_destroy(s->wl_surf); s->wl_surf = NULL; }
     release_wl_keyboard(s);
@@ -1773,6 +1850,10 @@ UI_LINUX_INTERNAL void wayland_request_frame(LinuxShell *s) {
         WaylandRegistry *reg = wayland_registry(s);
         if (reg && reg->surface) layer_size(s, reg, false);
     }
+    if (s->xdg_top) {
+        WaylandRegistry *reg = wayland_registry(s);
+        frame_sync(s, &reg->frame, reg->shm);
+    }
     s->frame_cb = wl_surface_frame(s->wl_surf);
     if (s->frame_cb) wl_callback_add_listener(s->frame_cb, &frame_l, s);
 }
@@ -1878,6 +1959,7 @@ fail:
 UI_LINUX_INTERNAL void wayland_set_title(LinuxShell *s) {
     if (!s || !s->xdg_top) return;
     xdg_toplevel_set_title(s->xdg_top, s->title);
+    wayland_registry(s)->frame.dirty = true;
     if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
 }
 
@@ -2153,6 +2235,7 @@ void blood_linux_title_recolor(uint64_t handle) {
     BORROW_SHELL(s, handle);
     if (!s || s->dead || s->kind != UI_SURFACE_WAYLAND) return;
     WaylandRegistry *reg = wayland_registry(s);
+    if (reg) reg->frame.dirty = true;
     if (reg && reg->title_palette) wl_proxy_marshal_flags(reg->title_palette, 0, NULL, 1, 0, g_title_colors);
 }
 
