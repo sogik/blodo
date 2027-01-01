@@ -2580,6 +2580,19 @@ static bool test_cleartype_render(bool prefer_warp) {
         (void)ui_gpu_render(dg, &q_op0, 1u, NULL, 0u, &r_op0, 1u, (const uint8_t *)sample, slen, NULL, 0u, NULL, 0u, NULL, 0u, 0.0f, 0u);
         os_off_ok = os_off_ok && ui_text_atlas_rgba(ui_gpu_text(dg)) == NULL && !ui_gpu_test_has_ct_atlas(dg);
 
+        // Recreate unbound DComp swapchain between sub-checks (<= 3 frames each) so headless
+        // Windows Server runners without DWM do not stall DXGI after filling all 3 flip buffers.
+        errs += ui_gpu_debug_error_count(dg);
+        ui_gpu_destroy(dg);
+        dg = ui_gpu_create(&dsurf, W, H, 1.0f);
+        if (!dg) {
+            os_off_ok = false;
+            dcomp_ok = false;
+        }
+#endif
+    }
+    if (dg) {
+#ifdef UI_WIN_TEST
         // Transparent DComp grayscale text (resolved by dcomp_fs and composited in sRGB by DWM)
         // must match opaque-backed grayscale text without double-gamma alpha crush (dark & light).
         ui_gpu_test_set_capture_backbuffer(dg, true);
@@ -2619,11 +2632,21 @@ static bool test_cleartype_render(bool prefer_warp) {
             os_off_ok = os_off_ok && g_premul_ok && (max_diff <= 4);
         }
 
+        errs += ui_gpu_debug_error_count(dg);
+        ui_gpu_destroy(dg);
+        dg = ui_gpu_create(&dsurf, W, H, 1.0f);
+        if (dg) {
+            ui_gpu_test_set_capture_backbuffer(dg, true);
+        } else {
+            dcomp_ok = false;
+        }
         ui_gpu_test_set_cleartype_params(true, true, false, 1800u, 0.5f, 1.0f, false);
 #else
         (void)SetEnvironmentVariableA("BLOOD_UI_CLEARTYPE", "1");
         ui_gpu_refresh_cleartype();
 #endif
+    }
+    if (dg) {
         // Frame A: ONLY transparent text (0 opaque quads) -> stays 0 B companion atlas.
         TextRun r_tr = make_run(8.0f, 4.0f, 220.0f, 22.0f, 0u, slen, 13u, 0u);
         (void)ui_gpu_render(dg, NULL, 0u, NULL, 0u, &r_tr, 1u, (const uint8_t *)sample, slen, NULL, 0u, NULL, 0u, NULL, 0u, 0.0f, 0u);
@@ -2714,11 +2737,6 @@ static bool test_cleartype_render(bool prefer_warp) {
         dcomp_ok = tr_zero && drd && tr_lit > 50u && tr_ch == 0u
                 && op_rb > 20u && op_a255 && hv_rb > 20u && hv_a255
                 && vb_ch == 0u && k7_ch == 0u && n254_ch == 0u && cn_ch == 0u && bb_ok && dc_4k_ok;
-        if (!os_off_ok || !dcomp_ok) {
-            fprintf(stderr, "smoke_win[cleartype_dcomp_diag]: oo_rd=%d oo_lit=%u oo_ch=%u tr_zero=%d drd=%d tr_lit=%u tr_ch=%u op_rb=%u op_a255=%d hv_rb=%u hv_a255=%d vb=%u k7=%u n254=%u cn=%u bb=%d dc4k=%d\n",
-                    oo_rd, oo_lit, oo_ch, tr_zero, drd, tr_lit, tr_ch, op_rb, op_a255, hv_rb, hv_a255,
-                    vb_ch, k7_ch, n254_ch, cn_ch, bb_ok, dc_4k_ok);
-        }
         errs += ui_gpu_debug_error_count(dg);
         ui_gpu_destroy(dg);
     }

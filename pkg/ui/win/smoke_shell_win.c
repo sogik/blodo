@@ -1438,6 +1438,11 @@ static bool test_live_hidden_win32_dcomp_and_leaks(void) {
         (void)blood_ui_set_glass(warm, &warm_gk, 1uLL);
         (void)blood_ui_set_glass(warm, &warm_off, 1uLL);
     }
+    QuadInst warm_q = make_quad(0.0f, 0.0f, 256.0f, 160.0f, 20u, 20u, 24u);
+    (void)blood_ui_present_frame(
+        warm, &warm_q, 1uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL,
+        NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, 0uLL, 0uLL
+    );
     (void)blood_ui_close(warm);
 
     DWORD h_before = 0u, h_after = 0u;
