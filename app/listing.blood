@@ -38,6 +38,8 @@ pub struct Meta {
     mtime: i64 = 0
     flags: u8 = 0u8
     known: bool = false
+    /// For directories, only a completed walk gives size its meaning.
+    counted: Counted = .Unknown
     /// Which of the folder's roots it is in. Only the trash has more than one.
     root: u8 = 0u8
 }
@@ -808,7 +810,14 @@ priv fn arrange(mut part: [u32], l: Listing, sort: Sort) {
     let flip = if sort.down { std.u64.MAX } else { 0u64 }
     match sort.by {
         .Name => { if sort.down { turn_round(mut part) } }
-        .Size => std.sort.sort_by_key<u32, u64>(mut part, { ix => l.meta[ix.to_u64()].size ^ flip })
+        .Size => std.sort.sort_by_key<u32, u64>(mut part, { ix =>
+            let m = l.meta[ix.to_u64()]
+            if (m.flags & IS_DIR) == 0u8 { m.size ^ flip }
+            else if !(m.counted is .Complete) { std.u64.MAX }
+            // Reserve the last key for unknown sizes, even after an empty folder.
+            else if sort.down { std.u64.MAX - m.size.saturating_add(1u64) }
+            else { m.size }
+        })
         .Time => std.sort.sort_by_key<u32, u64>(mut part, { ix => (l.meta[ix.to_u64()].mtime.to_u64() ^ 0x8000_0000_0000_0000u64) ^ flip })
         .Kind => std.sort.sort_by_key<u32, u64>(mut part, { ix => kind_word(l.name(ix.to_u64())) ^ flip })
     }

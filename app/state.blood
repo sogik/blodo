@@ -193,6 +193,10 @@ pub struct Pane {
     opened: bool = false
     /// The entry in each row.
     rows: Vec<u32> = []
+    /// Next row to consider when ordering or selecting folders outside the window.
+    size_from: u64 = 0u64
+    /// A fast trip through a folder should not set off a walk of its contents.
+    size_at: u64 = 0u64
     /// How many rows there would be without a filter.
     whole: u64 = 0u64
     /// Whether each entry is selected. Only what is in a row can be.
@@ -204,6 +208,8 @@ pub struct Pane {
     /// known.
     weight: u64 = 0u64
     unsized: u64 = 0u64
+    /// Selected folders for which there is no complete sum yet.
+    gaps: u64 = 0u64
     /// Entries cut and waiting to be pasted somewhere else.
     faded: Vec<bool> = []
     cursor: u64 = NONE
@@ -471,16 +477,29 @@ pub fn App.reveal(mut a: App, row: u64) {
 
 // Selecting
 
+priv fn Pane.clear_tally(mut p: Pane) {
+    p.count = 0u64
+    p.only = NONE
+    p.weight = 0u64
+    p.unsized = 0u64
+    p.gaps = 0u64
+    p.size_from = 0u64
+}
+
+priv fn Pane.weigh_one(mut p: Pane, i: u64) {
+    p.weight = p.page.weight(i)
+    p.unsized = if p.page.unsized(i) { 1u64 } else { 0u64 }
+    p.gaps = if p.page.gap(i) { 1u64 } else { 0u64 }
+    p.size_from = 0u64
+}
+
 pub fn App.pick_none(mut a: App) {
     if a.pane.count == 0u64 { return }
     // One selected entry is the common case, and it is known without looking.
     if a.pane.count == 1u64 && a.pane.only != NONE && a.pane.only < a.pane.picked.len() { a.pane.picked[a.pane.only] = false } else {
         for i in 0u64..a.pane.picked.len() { a.pane.picked[i] = false }
     }
-    a.pane.count = 0u64
-    a.pane.only = NONE
-    a.pane.weight = 0u64
-    a.pane.unsized = 0u64
+    a.pane.clear_tally()
 }
 
 pub fn App.pick_only(mut a: App, row: u64) {
@@ -492,8 +511,7 @@ pub fn App.pick_only(mut a: App, row: u64) {
         a.pane.picked[e] = true
         a.pane.count = 1u64
         a.pane.only = e
-        a.pane.weight = a.pane.page.weight(e)
-        a.pane.unsized = if a.pane.page.unsized(e) { 1u64 } else { 0u64 }
+        a.pane.weigh_one(e)
     }
 }
 
@@ -513,15 +531,14 @@ pub fn App.pick_toggle(mut a: App, row: u64) {
         a.pane.picked[e] = false
         if a.pane.count > 0u64 { a.pane.count -= 1u64 }
         if a.pane.count == 0u64 {
-            a.pane.only = NONE
-            a.pane.weight = 0u64
-            a.pane.unsized = 0u64
+            a.pane.clear_tally()
         } else if a.pane.count == 1u64 {
             a.tally()
         } else {
             a.pane.only = NONE
             a.pane.weight = a.pane.weight.saturating_sub(a.pane.page.weight(e))
             if a.pane.page.unsized(e) { a.pane.unsized = a.pane.unsized.saturating_sub(1u64) }
+            if a.pane.page.gap(e) { a.pane.gaps = a.pane.gaps.saturating_sub(1u64) }
         }
         return
     }
@@ -529,14 +546,14 @@ pub fn App.pick_toggle(mut a: App, row: u64) {
     if a.pane.count == 0u64 {
         a.pane.count = 1u64
         a.pane.only = e
-        a.pane.weight = a.pane.page.weight(e)
-        a.pane.unsized = if a.pane.page.unsized(e) { 1u64 } else { 0u64 }
+        a.pane.weigh_one(e)
         return
     }
     a.pane.count += 1u64
     a.pane.only = NONE
     a.pane.weight = a.pane.weight.saturating_add(a.pane.page.weight(e))
     if a.pane.page.unsized(e) { a.pane.unsized += 1u64 }
+    if a.pane.page.gap(e) { a.pane.gaps += 1u64; a.pane.size_from = 0u64 }
 }
 
 /// Selects from the anchor to `row`, and nothing else.
@@ -557,16 +574,14 @@ pub fn App.pick_all(mut a: App) {
 }
 
 fn App.tally(mut a: App) {
-    a.pane.count = 0u64
-    a.pane.only = NONE
-    a.pane.weight = 0u64
-    a.pane.unsized = 0u64
+    a.pane.clear_tally()
     for i in 0u64..a.pane.picked.len() {
         if a.pane.picked[i] {
             a.pane.count += 1u64
             a.pane.only = if a.pane.count == 1u64 { i } else { NONE }
             a.pane.weight = a.pane.weight.saturating_add(a.pane.page.weight(i))
             if a.pane.page.unsized(i) { a.pane.unsized += 1u64 }
+            if a.pane.page.gap(i) { a.pane.gaps += 1u64 }
         }
     }
 }
@@ -607,6 +622,7 @@ pub fn App.pick_paths(a: App) -> Vec<std.path.OsPath> {
 
 /// Works out the rows again after the entries, the order or the filter changed.
 pub fn App.lay_out(mut a: App) {
+    a.pane.size_from = 0u64
     let had = a.entry_at(a.pane.cursor)
     let mark = a.entry_at(a.pane.anchor)
     let sort = a.settings.sort
@@ -628,13 +644,9 @@ pub fn App.lay_out(mut a: App) {
         // The common case: one entry, which is either on a row or gone from the list.
         if a.row_of(a.pane.only) == NONE {
             if a.pane.only < a.pane.picked.len() { a.pane.picked[a.pane.only] = false }
-            a.pane.count = 0u64
-            a.pane.only = NONE
-            a.pane.weight = 0u64
-            a.pane.unsized = 0u64
+            a.pane.clear_tally()
         } else {
-            a.pane.weight = a.pane.page.weight(a.pane.only)
-            a.pane.unsized = if a.pane.page.unsized(a.pane.only) { 1u64 } else { 0u64 }
+            a.pane.weigh_one(a.pane.only)
         }
     } else {
         if a.pane.rows.len() < a.pane.page.list.len() {
@@ -800,6 +812,8 @@ fn App.arrive(mut a: App, move page: Page) {
     // What was asked of the page before says nothing of this one.
     a.marks += 1u64
     page.stamp = a.marks
+    page.counting = 0u64
+    a.pane.size_at = if page.list.dirs > 0u64 && page.can_count() { a.now + SETTLE } else { 0u64 }
     a.pane.retry_at = 0u64
     if a.pane.trip.take() is .Some(t) { a.enter(t, move page) } else if a.finds() { a.pane.hunt.under = .Some(move page) } else { a.renew(move page) }
 }
@@ -878,10 +892,7 @@ fn App.take_off(mut a: App) {
 /// Everything unselected, for entries that have just come.
 fn App.start_over(mut a: App) {
     a.pane.picked = Vec.filled<bool>(a.pane.page.list.len(), false)
-    a.pane.count = 0u64
-    a.pane.only = NONE
-    a.pane.weight = 0u64
-    a.pane.unsized = 0u64
+    a.pane.clear_tally()
     a.fade()
 }
 
@@ -987,7 +998,7 @@ priv fn App.meet(mut a: App) {
 /// Takes an answer from the threads. True if the window has to be drawn again.
 pub fn App.hear(mut a: App, move s: Said) -> bool {
     let number: u64 = match s {
-        .Names { turn, .. } | .Details { turn, .. } | .Few { turn, .. } | .Moved { turn, .. } | .Folder { turn, .. } | .Failed { turn, .. } | .MoreBin { turn, .. } | .Linked { turn, .. } => turn
+        .Sizes { turn, .. } | .Names { turn, .. } | .Details { turn, .. } | .Few { turn, .. } | .Moved { turn, .. } | .Folder { turn, .. } | .Failed { turn, .. } | .MoreBin { turn, .. } | .Linked { turn, .. } => turn
         .Found { quest, .. } | .Looked { quest, .. } => quest
         _ => a.pane.turn
     }
@@ -1001,6 +1012,7 @@ pub fn App.hear(mut a: App, move s: Said) -> bool {
 /// The same once the pane that asked is the one with the focus.
 priv fn App.told(mut a: App, move s: Said) -> bool {
     match move s {
+        .Sizes { turn, stamp, values, last } => a.sized(turn, stamp, values, last)
         .Names { turn, page } => {
             if turn != a.pane.turn || a.pane.trip is .None && a.finds() { return false }
             if a.pane.trip is .None {
@@ -1574,6 +1586,7 @@ pub fn App.tick(mut a: App, dt: u64) -> bool {
     let (pushed, push) = a.carry_push(dt)
     if a.moving() || push != 0.0 { dirty = true }
     a.in_both({ mut a =>
+        if a.pane.size_at != 0u64 && a.now >= a.pane.size_at { a.pane.size_at = 0u64 }
         if a.pane.reread_at != 0u64 && a.now >= a.pane.reread_at {
             // What is being read now may have passed that point already, so it is read again after.
             if a.pane.waiting { a.pane.reread_at = a.now + SETTLE } else { a.read_again() }
@@ -1696,6 +1709,7 @@ pub fn App.moving(a: App) -> bool { a.pane.scroll != a.pane.goal || a.lens.reel 
 /// When something is to be done in it.
 priv fn Pane.next(p: Pane) -> u64 {
     let at = if p.reread_at != 0u64 { p.reread_at } else { std.u64.MAX }
+    if p.size_at != 0u64 { at = std.num.min(at, p.size_at) }
     // What the disk would not say is asked for again at `retry_at`, so the window has to be awake then.
     if p.retry_at != 0u64 { at = std.num.min(at, p.retry_at) }
     if p.over != NONE && p.over_since < std.u64.MAX - REST { std.num.min(at, p.over_since + REST) } else { at }

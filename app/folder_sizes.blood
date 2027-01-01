@@ -1,0 +1,213 @@
+/// The size of a folder means the sum of its regular files, hidden ones included.
+/// Work on one disk, without following links. The readers that give the window
+/// the names in the next folder never have to wait for this.
+namespace explorer
+
+@derive(Copy, Eq)
+enum Counted { Unknown, Complete, Partial }
+
+/// One screenful at a time. The page number matters when a directory is read
+/// again or a remembered page gives way to the current one.
+struct SizeBatch {
+    turn: u64
+    stamp: u64
+    path: std.path.OsPath
+    ino: u64
+    disk: u64
+    names: Vec<(u32, std.bytes.Bytes)>
+}
+
+@derive(Copy)
+struct FolderSize { at: u32, bytes: u64 = 0u64, how: Counted = .Complete }
+
+priv struct Counting {
+    left: Vec<std.bytes.Bytes>
+    sum: FolderSize
+}
+
+priv const SIZE_BATCH: u64 = 32u64
+priv const SIZE_BUF: u64 = 32_768u64
+
+/// Keep only paths still to visit. One buffer serves every directory, even
+/// when a single folder has hundreds of thousands of files.
+priv fn Counting.step(mut c: Counting, parent: std.os.DirFd, mut buf: std.bytes.Bytes, turns: Newest, turn: u64)
+    needs { Sys, std.os.Libc } fails { std.os.Errno }
+{
+    let .Some(way) = c.left.try_pop() else { return }
+    let dir = open_way(parent, way, STAY)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let cur = std.os.DirCursor.new()
+    let st = std.os.zero_statx()
+    let how = std.os.AT_SYMLINK_NOFOLLOW | std.os.AT_STATX_DONT_SYNC | NO_AUTOMOUNT
+    while cur.next(dir, mut buf, SIZE_BUF)? is .Some(e) {
+        if turns.past(turn) { return }
+        if e.dtype != DT_DIR && e.dtype != DT_REG && e.dtype != 0u8 { continue }
+        if e.dtype != DT_DIR {
+            let ok = try { dir.borrow_dir().statx_in(buf, e.name_off, e.name_len, how, std.os.STATX_TYPE | std.os.STATX_SIZE, mut st)?; true } catch { _ => false }
+            if !ok { c.sum.how = .Partial; continue }
+            let kind = st.mode.to_u32() & S_IFMT
+            if kind == S_IFREG { c.sum.bytes = c.sum.bytes.saturating_add(st.size) }
+            if kind != S_IFDIR { continue }
+        }
+        c.left.push(way_to(way, buf.view_range(e.name_off, e.name_off + e.name_len)))
+    }
+}
+
+/// Give each row a turn before descending another level. A small folder need
+/// not wait for a whole source tree in the row above it.
+priv fn Line.add_sizes(l: Line, job: SizeBatch) needs { Sys, Wake, std.os.Libc } fails { std.os.Errno } {
+    let dir = std.os.DirFd.open_dir_bytes(job.path.view_of())?
+    defer std.os.DirFd.close_quiet(move dir)
+    let held = l.guard(dir, false)
+    if held.ino != job.ino || held.disk != job.disk { fail std.os.Errno { code: std.os.ENOENT } }
+    let buf = std.bytes.Bytes.with_capacity(SIZE_BUF)
+    let todo: Vec<Counting> = []
+    for (at, name) in job.names {
+        todo.push(Counting { left: [name.clone()], sum: FolderSize { at } })
+    }
+    let left = todo.len()
+    let ready: Vec<FolderSize> = []
+    let since = std.perf.now_ns()
+    while left > 0u64 {
+        for i in 0u64..todo.len() {
+            if l.turn.past(job.turn) { return }
+            if todo[i].left.len() == 0u64 { continue }
+            try { todo[i].step(dir, mut buf, l.turn, job.turn)? } catch { _ => todo[i].sum.how = .Partial }
+            if todo[i].left.len() == 0u64 {
+                left -= 1u64
+                ready.push(todo[i].sum)
+            }
+        }
+        if ready.len() > 0u64 && (left == 0u64 || std.perf.now_ns() - since >= 32u64 * MS) {
+            l.say(.Sizes { turn: job.turn, stamp: job.stamp, values: std.mem.replace(mut ready, []), last: left == 0u64 })
+            since = std.perf.now_ns()
+        }
+    }
+}
+
+fn counter(l: Line) needs { Sys, Wake, std.os.Libc } {
+    loop {
+        let job = try { l.sizes.recv()? } catch { _ => return }
+        if l.turn.past(job.turn) { continue }
+        let ok = try {
+            if far_net(job.path, l.net_list()) is .Some(_) { false }
+            else { l.add_sizes(job)?; true }
+        } catch { _ => false }
+        if !ok {
+            let values: Vec<FolderSize> = []
+            for (at, _) in job.names { values.push(FolderSize { at, how: .Partial }) }
+            l.say(.Sizes { turn: job.turn, stamp: job.stamp, values: move values, last: true })
+        }
+    }
+}
+
+fn Meta.local_folder(m: Meta) -> bool {
+    m.known && (m.flags & (IS_DIR | IS_LINK | IS_BROKEN | IS_GONE | IS_FAR)) == IS_DIR
+}
+
+fn Page.can_count(p: Page) -> bool {
+    if p.path.is_empty() || p.list.guard.far || p.list.guard.ino == 0u64 { return false }
+    let path = p.path.view_of()
+    !is_under(path, b"/proc") && !is_under(path, b"/sys") && !is_under(path, b"/dev")
+}
+
+/// Do not start a walk of the system or of the mount points just by
+/// visiting them. A folder on a mounted local drive works as usual.
+fn Page.auto_sizes(p: Page) -> bool {
+    let path = p.path.view_of()
+    !holds_mounts(path) || std.bytes.starts_with(path, b"/run/media/")
+}
+
+fn Page.gap(p: Page, i: u64) -> bool {
+    let m = p.list.meta[i]
+    m.local_folder() && !(m.counted is .Complete) && p.can_count()
+}
+
+priv fn Page.add_folder(p: Page, at: u32, mut names: Vec<(u32, std.bytes.Bytes)>) {
+    let i = at.to_u64()
+    let m = p.list.meta[i]
+    if m.local_folder() && m.counted is .Unknown { names.push((at, bytes_of(p.list.name(i)))) }
+}
+
+/// Skip what has already come in without repeatedly scanning the same prefix.
+priv fn Pane.next_folder(mut p: Pane, all: bool) -> bool {
+    let end = std.num.min(p.rows.len(), p.page.list.dirs)
+    while p.size_from < end {
+        let i = p.rows[p.size_from].to_u64()
+        let m = p.page.list.meta[i]
+        if (all || p.picked[i]) && m.local_folder() && m.counted is .Unknown { return true }
+        p.size_from += 1u64
+    }
+    false
+}
+
+/// Serve visible rows first. Sorting by size also needs the other rows in
+/// this view. Do not visit hidden siblings just to order what is shown.
+fn App.size_batch(mut a: App) -> Option<SizeBatch> {
+    if a.pane.waiting || a.pane.trip is .Some(_) || a.finds() || a.pane.reread_at != 0u64 ||
+        a.pane.page.counting == a.pane.turn || a.pane.page.list.dirs == 0u64 || !a.pane.page.can_count() { return .None }
+    let auto = a.pane.page.auto_sizes()
+    let all = auto && a.settings.sort.by is .Size
+    let names: Vec<(u32, std.bytes.Bytes)> = []
+    if auto && !a.settings.grid && columns(a.list_w() - EDGE).size_w > 0.0 {
+        let (from, to) = a.in_sight()
+        for r in from..to {
+            a.pane.page.add_folder(a.pane.rows[r], mut names)
+            if names.len() == SIZE_BATCH { break }
+        }
+    }
+    if names.len() == 0u64 && a.pane.only != NONE {
+        a.pane.page.add_folder(a.pane.only.to_u32(), mut names)
+    }
+    if names.len() == 0u64 && (all || a.pane.gaps > 0u64 && a.pane.count > 1u64) {
+        while names.len() < SIZE_BATCH && a.pane.next_folder(all) {
+            a.pane.page.add_folder(a.pane.rows[a.pane.size_from], mut names)
+            a.pane.size_from += 1u64
+        }
+    }
+    if names.len() == 0u64 { return .None }
+    a.pane.page.counting = a.pane.turn
+    .Some(SizeBatch { turn: a.pane.turn, stamp: a.pane.page.stamp, path: a.pane.page.path.clone(),
+        ino: a.pane.page.list.guard.ino, disk: a.pane.page.list.guard.disk, names: move names })
+}
+
+fn App.want_sizes(mut a: App, l: Line) {
+    a.in_both({ mut a =>
+        if a.pane.size_at != 0u64 || a.pane.scroll != a.pane.goal { return }
+        if a.size_batch() is .Some(job) { let _ = l.sizes.send(move job) }
+    })
+}
+
+fn App.sized(mut a: App, turn: u64, stamp: u64, values: Vec<FolderSize>, last: bool) -> bool {
+    if turn != a.pane.turn || stamp != a.pane.page.stamp || a.pane.page.counting != turn { return false }
+    if last { a.pane.page.counting = 0u64 }
+    for value in values {
+        let i = value.at.to_u64()
+        if i >= a.pane.page.list.len() { continue }
+        let m = a.pane.page.list.meta[i]
+        if !m.local_folder() || !(m.counted is .Unknown) { continue }
+        a.pane.page.list.meta[i].size = value.bytes
+        a.pane.page.list.meta[i].counted = value.how
+        if a.pane.picked[i] {
+            a.pane.weight = a.pane.weight.saturating_add(value.bytes)
+            if value.how is .Complete { a.pane.gaps = a.pane.gaps.saturating_sub(1u64) }
+        }
+    }
+    // Sort only once. Moving rows under the pointer after every batch is
+    // both surprising and costly in a folder with thousands of children.
+    if last && a.settings.sort.by is .Size && !a.pane.next_folder(a.pane.page.auto_sizes()) {
+        a.lay_out()
+        a.pane.size_from = std.num.min(a.pane.rows.len(), a.pane.page.list.dirs)
+    }
+    true
+}
+
+fn Texts.entry_size(t: Texts, m: Meta) -> str {
+    if !m.known || (m.flags & (IS_BROKEN | IS_FAR)) != 0u8 { return "" }
+    if (m.flags & IS_DIR) == 0u8 { return t.size_text(m.size) }
+    match m.counted {
+        .Complete => t.size_text(m.size)
+        .Partial => if m.size == 0u64 { "—" } else { "≥${t.size_text(m.size)}" }
+        .Unknown => ""
+    }
+}

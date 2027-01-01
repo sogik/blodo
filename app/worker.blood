@@ -36,6 +36,7 @@ pub enum Ask {
 }
 
 pub enum Said {
+    Sizes { turn: u64, stamp: u64, values: Vec<FolderSize>, last: bool }
     /// The names alone, when the disk is slow to give the rest. Sizes and dates come in `Details`,
     /// for the entries `at`, and `Folder` closes the answer.
     Names { turn: u64, page: Page }
@@ -112,21 +113,29 @@ pub struct Page {
     asked: Vec<bool> = []
     /// Which page it is: an answer about one is not taken for another.
     stamp: u64 = 0u64
+    /// The turn for which a batch of folder sizes is in flight.
+    counting: u64 = 0u64
 }
 
 /// Whether the details that it lacks have to be asked for.
 fn Page.loose(p: Page) -> bool { p.asked.len() > 0u64 }
 
 /// No answer will come to what has been asked about it.
-fn Page.forget_asked(mut p: Page) { p.asked = Vec.filled<bool>(p.asked.len(), false) }
+fn Page.forget_asked(mut p: Page) {
+    p.asked = Vec.filled<bool>(p.asked.len(), false)
+    p.counting = 0u64
+}
 
-/// Whether nobody knows the size of a file. Nobody looks at that of a folder.
-fn Page.unsized(p: Page, i: u64) -> bool { !p.list.meta[i].known && !p.list.is_dir(i) }
+/// Selected folders need their metadata before a walk, even off screen.
+fn Page.unsized(p: Page, i: u64) -> bool { !p.list.meta[i].known && (!p.list.is_dir(i) || p.can_count()) }
 
 pub fn Page.entry(p: Page, i: u64) -> std.path.OsPath { p.roots[p.list.meta[i].root.to_u64()].join(p.list.name(i)) }
 
-/// The size of a file. What the disk says of a folder is not what is in it, so that counts as 0.
-pub fn Page.weight(p: Page, i: u64) -> u64 { if p.list.is_dir(i) { 0u64 } else { p.list.meta[i].size } }
+/// Never use a directory inode's own size as a total.
+pub fn Page.weight(p: Page, i: u64) -> u64 {
+    let m = p.list.meta[i]
+    if p.list.is_dir(i) && m.counted is .Unknown { 0u64 } else { m.size }
+}
 
 /// How many panes there can be. Each one numbers its own questions, and has a finder of its own.
 pub const PANES: u64 = 2u64
@@ -152,6 +161,7 @@ priv struct Near { turn: u64 = 0u64, at: Vec<u32> = [] }
 /// What the window and the threads share.
 pub struct Line {
     asks: std.sync.Channel<Ask>
+    sizes: std.sync.Channel<SizeBatch>
     /// The `View` among them.
     views: std.sync.Channel<Ask>
     /// Jobs just asked, and one ring for each, and for each one done.
@@ -239,6 +249,7 @@ pub fn Line.new(move bin: std.path.OsPath) -> Line needs { Sys, std.os.Libc } {
     for _i in 0u64..PANES * 2u64 { finds.push_linear(std.sync.Channel.unbounded<Find>()) }
     Line {
         asks: std.sync.Channel.unbounded<Ask>()
+        sizes: std.sync.Channel.unbounded<SizeBatch>()
         views: std.sync.Channel.unbounded<Ask>()
         tasks: std.sync.Channel.unbounded<Task>()
         jobs: std.sync.Channel.unbounded<bool>()
@@ -291,6 +302,7 @@ pub fn Line.hang_up(l: Line) {
     l.film.store(0u64, .SeqCst)
     for i in 0u64..l.hands.len() { l.hands[i].halt() }
     l.asks.close()
+    l.sizes.close()
     l.rings.close()
     l.views.close()
     l.jobs.close()
@@ -304,7 +316,7 @@ pub fn Line.hang_up(l: Line) {
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, views, tasks, jobs, shop, said, finds, near, nets, post, bell, connects, auth_replies, gio_handle, gvfs_shares, kept, pen, wall, rings, films, frame, .. } = move l
+    let Line { asks, sizes, views, tasks, jobs, shop, said, finds, near, nets, post, bell, connects, auth_replies, gio_handle, gvfs_shares, kept, pen, wall, rings, films, frame, .. } = move l
     let _ = std.sync.Mutex.into_inner(move wall)
     std.sync.Channel.release(move rings)
     std.sync.Channel.release(move films)
@@ -322,6 +334,7 @@ pub fn Line.release(move l: Line) {
     let _ = std.sync.Mutex.into_inner(move gio_handle)
     let _ = std.sync.Mutex.into_inner(move gvfs_shares)
     std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move sizes)
     std.sync.Channel.release(move views)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move said)

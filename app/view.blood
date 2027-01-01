@@ -730,7 +730,13 @@ priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut
         }
         if !m.known { continue }
         let tone = if on { look.soft } else { look.dim }
-        if c.size_w > 0.0 && (m.flags & (IS_DIR | IS_BROKEN | IS_FAR)) == 0u8 { say_right(mut v, a.t.size_text(m.size), c.size + c.size_w, y, ROW - 1.0, tone) }
+        if c.size_w > 0.0 {
+            let size = a.t.entry_size(m)
+            if size.len > 0u64 { say_right(mut v, size, c.size + c.size_w, y, ROW - 1.0, tone) }
+            else if m.local_folder() && (p.page.counting != 0u64 || p.size_at != 0u64 && p.page.auto_sizes()) {
+                say_right(mut v, "…", c.size + c.size_w, y, ROW - 1.0, tone)
+            }
+        }
         // A server that does not answer has no date.
         if c.time_w > 0.0 && m.mtime != 0 { say_right(mut v, a.t.date_text_at(m.mtime, today, a.zone), c.time + c.time_w, y, ROW - 1.0, tone) }
     }
@@ -969,7 +975,11 @@ pub fn App.summary(a: App) -> str {
     let here = if a.pane.hunt.on { a.hunt_text() } else if a.pane.query.value.len > 0u64 { fill(a.t.some_of, [a.t.count_text(shown), a.t.count_of(a.pane.whole, a.t.item)]) } else { a.t.count_of(shown, a.t.item) }
     if a.pane.count == 0u64 { return here }
     // Half a sum would be taken for all of it.
-    let size = if a.pane.unsized > 0u64 && !a.pane.page.whole { "…" } else if a.pane.weight > 0u64 { ", ${a.t.size_text(a.pane.weight)}" } else { "" }
+    let size = if a.pane.unsized > 0u64 && !a.pane.page.whole { "…" }
+        else if a.pane.gaps > 0u64 && a.pane.weight > 0u64 { ", ≥${a.t.size_text(a.pane.weight)}" }
+        else if a.pane.gaps > 0u64 { if a.pane.page.counting != 0u64 || a.pane.size_at != 0u64 { "…" } else { ", —" } }
+        else if a.pane.weight > 0u64 || a.pane.only != NONE && a.pane.page.list.meta[a.pane.only].counted is .Complete { ", ${a.t.size_text(a.pane.weight)}" }
+        else { "" }
     "$here   ${a.t.count_of(a.pane.count, a.t.picked)}$size"
 }
 

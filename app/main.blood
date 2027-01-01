@@ -155,6 +155,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     }
     if a.look_closer() { dirty = true }
     a.want_prints()
+    a.want_sizes(l)
     a.play_film()
     let _ = carry_out(l, sh, mut a)
     hang_prints(mut sh, mut a)
@@ -504,6 +505,7 @@ pub fn main() -> u8 {
             let thirteen = fork { finder(l, 1u64) }
             let fourteen = fork { connector(l) }
             let fifteen = fork { player(l) }
+            let sizes = fork { counter(l) }
             // The window needs the list of the system's fonts, which takes a while to load.
             let five = fork { let _ = Fonts.load() }
 
@@ -567,6 +569,7 @@ pub fn main() -> u8 {
             thirteen.join_ok()
             fourteen.join_ok()
             fifteen.join_ok()
+            sizes.join_ok()
         }
         Line.release(move l)
     }

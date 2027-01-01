@@ -1,0 +1,201 @@
+namespace explorer
+
+test "folder sizes add ordinary files including hidden ones without following links" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.create_dir("$root/empty")?
+        std.sys.Fs.create_dir("$root/photos")?
+        std.sys.Fs.create_dir("$root/photos/.hidden")?
+        std.sys.Fs.write("$root/photos/.hidden/data", b"1234567")?
+        std.sys.Fs.write("$root/photos/a b", b"123")?
+        std.sys.Fs.write("$root/outside", b"12345")?
+        std.sys.Fs.symlink("..", "$root/photos/loop")?
+        std.sys.Fs.symlink("../outside", "$root/photos/file")?
+        std.sys.Fs.symlink("photos", "$root/alias")?
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { reader(l) }
+            let two = fork { counter(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+                two.join_ok()
+            }
+            let a = App.new(path(root), at(root, "Trash"))
+            a.go(path(root))
+            let turn = a.pane.turn
+            l.turn.set(turn)
+            l.ask(.Folder { turn, path: path(root), all: true })
+            let _ = a.hear(hear(l))
+            let photos = a.pane.page.list.find(b"photos") ?? NONE
+            let alias = a.pane.page.list.find(b"alias") ?? NONE
+            let empty = a.pane.page.list.find(b"empty") ?? NONE
+            assert photos != NONE && alias != NONE && empty != NONE
+            assert a.pane.page.weight(photos) == 0u64
+            a.pick_only(a.row_of(photos))
+            a.want_sizes(l)
+            assert a.pane.page.counting == 0u64
+            a.now += SETTLE
+            let _ = a.tick(0u64)
+            a.want_sizes(l)
+            assert a.pane.page.counting == turn
+            while a.pane.page.counting != 0u64 { assert a.hear(hear(l)) }
+            assert a.pane.page.weight(photos) == 10u64
+            assert a.pane.weight == 10u64
+            assert a.pane.page.list.meta[alias].counted is .Unknown
+            assert a.t.entry_size(a.pane.page.list.meta[empty]) == a.t.size_text(0u64)
+            assert a.t.entry_size(a.pane.page.list.meta[photos]) == a.t.size_text(10u64)
+            a.pick_only(a.row_of(empty))
+            assert std.text.ends_with(a.summary(), ", 0 B")
+            assert a.size_batch() is .None
+        }
+    }
+}
+
+test "folder sizes stay with their page and do not replace file or selection metadata" {
+    let a = opened(["a/", "b/", "c"])
+    a.pane.page.list.guard.ino = 1u64
+    a.pick_only(0u64)
+    let turn = a.pane.turn
+    let stamp = a.pane.page.stamp
+    assert a.size_batch() is .Some(_)
+    assert a.size_batch() is .None
+    let values: Vec<FolderSize> = [FolderSize { at: 0u32, bytes: 42u64 }, FolderSize { at: 2u32, bytes: 8u64 }]
+    assert !a.sized(turn + 1u64, stamp, values, true)
+    assert !a.sized(turn, stamp + 1u64, values, true)
+    assert a.pane.weight == 0u64
+    assert a.sized(turn, stamp, values, false)
+    assert a.pane.page.weight(2u64) == 1u64 && a.pane.weight == 42u64
+    assert a.size_batch() is .None
+    assert a.sized(turn, stamp, values, true)
+    assert a.pane.weight == 42u64
+    a.pick_none()
+    assert a.pane.weight == 0u64
+    assert a.size_batch() is .Some(_)
+    assert a.sized(turn, stamp, [FolderSize { at: 1u32, bytes: 5u64, how: .Partial }], true)
+    assert a.t.entry_size(a.pane.page.list.meta[1u64]) == "≥${a.t.size_text(5u64)}"
+    assert a.pane.page.weight(1u64) == 5u64
+    a.pick_all()
+    assert a.pane.gaps == 1u64 && std.text.ends_with(a.summary(), "≥48 B")
+    a.pick_toggle(1u64)
+    assert a.pane.gaps == 0u64 && std.text.ends_with(a.summary(), ", 43 B")
+    assert a.size_batch() is .None
+}
+
+test "folder sizes skip network folders and special trees" {
+    let a = opened(["one/"])
+    a.pane.page.list.guard.ino = 1u64
+    a.pane.page.list.guard.far = true
+    assert a.size_batch() is .None
+    a.pane.page.list.guard.far = false
+    for name in ["/proc", "/sys/devices", "/dev", ""] {
+        a.pane.page.path = path(name)
+        assert a.size_batch() is .None
+    }
+    a.pane.page.path = path("/device")
+    assert a.size_batch() is .Some(_)
+}
+
+test "folder sizes sort within the folder group, keep the selection and put incomplete totals last" {
+    let a = opened(["a/", "b/", "c/", "file"])
+    a.pane.page.list.guard.ino = 1u64
+    a.pick_only(0u64)
+    a.settings.sort = Sort { by: .Size }
+    assert a.size_batch() is .Some(_)
+    let values: Vec<FolderSize> = [FolderSize { at: 0u32, bytes: 80u64 }, FolderSize { at: 1u32, bytes: 6u64 }, FolderSize { at: 2u32, how: .Partial }]
+    assert a.sized(a.pane.turn, a.pane.page.stamp, values, true)
+    assert screen(a) == "b [a] c file"
+    assert a.pane.weight == 80u64 && a.pane.cursor == 1u64
+    assert a.t.entry_size(a.pane.page.list.meta[2u64]) == "—"
+    a.settings.sort.down = true
+    a.lay_out()
+    assert screen(a) == "[a] b c file"
+}
+
+test "only visible folders are requested until sorting or selecting asks for the others" {
+    let names: Vec<str> = [".hidden/"]
+    for i in 0u64..160u64 { names.push("d$i/") }
+    for sorting in [true, false] {
+        let a = opened(names)
+        a.pane.page.list.guard.ino = 1u64
+        let (from, to) = a.in_sight()
+        assert from == 0u64 && to > 0u64 && to < 160u64
+        let done = 0u64
+        for pass in 0u64..2u64 {
+            if pass == 1u64 {
+                if sorting { a.sort_by(.Size) } else { a.pick_all() }
+            }
+            let first = a.pane.rows[0u64]
+            while a.size_batch() is .Some(job) {
+                assert job.names.len() > 0u64 && job.names.len() <= SIZE_BATCH
+                let values: Vec<FolderSize> = []
+                for (at, _) in job.names {
+                    assert at > 0u32 && a.pane.page.list.meta[at.to_u64()].counted is .Unknown
+                    values.push(FolderSize { at, bytes: at.to_u64() })
+                }
+                done += values.len()
+                assert done <= 160u64
+                assert a.sized(job.turn, job.stamp, values, true)
+                if done < 160u64 { assert a.pane.rows[0u64] == first }
+            }
+            if pass == 0u64 { assert done == to }
+        }
+        assert done == 160u64
+        if sorting { assert a.pane.rows[0u64] == 160u32 }
+        else { assert a.pane.gaps == 0u64 && a.pane.weight == 12_880u64 }
+    }
+}
+
+test "grid selection, empty folders and unreadable folders" {
+    let a = opened(["a/", "b/"])
+    a.pane.page.list.guard.ino = 1u64
+    a.settings.grid = true
+    assert a.size_batch() is .None
+    a.pick_only(1u64)
+    let .Some(job) = a.size_batch() else { assert false; return }
+    assert job.names.len() == 1u64 && job.names[0u64].0 == 1u32
+    assert a.sized(job.turn, job.stamp, [FolderSize { at: 1u32 }], true)
+    assert std.text.ends_with(a.summary(), ", 0 B")
+    a.sort_by(.Size)
+    assert a.size_batch() is .Some(_)
+    assert a.sized(job.turn, job.stamp, [FolderSize { at: 0u32, how: .Partial }], true)
+    assert screen(a) == "[b] a"
+    a.pick_only(1u64)
+    assert std.text.ends_with(a.summary(), ", —")
+    a.sort_by(.Size)
+    assert screen(a) == "b [a]"
+}
+
+test "the root is measured only on request, even with a saved size order" {
+    let names: Vec<str> = []
+    for i in 0u64..50u64 { names.push("d$i/") }
+    let a = opened(names)
+    a.pane.page.path = path("/")
+    a.pane.page.list.guard.ino = 1u64
+    a.sort_by(.Size)
+    assert a.size_batch() is .None
+    a.pick_all()
+    while a.size_batch() is .Some(job) {
+        let values: Vec<FolderSize> = []
+        for (at, _) in job.names { values.push(FolderSize { at, bytes: 1u64 }) }
+        assert a.sized(job.turn, job.stamp, values, true)
+    }
+    assert a.pane.weight == 50u64 && a.pane.gaps == 0u64
+    a.pane.page.path = path("/run/media/user/disk/pictures")
+    assert a.pane.page.auto_sizes()
+}
+
+test "a folder size reaches the pane that asked even when the focus moves" {
+    let a = opened(["a/"])
+    a.pane.page.list.guard.ino = 1u64
+    a.pick_only(0u64)
+    let .Some(job) = a.size_batch() else { assert false; return }
+    a.take(.Split)
+    answer(mut a, "/casa", ["a/"], 1)
+    assert a.hear(.Sizes { turn: job.turn, stamp: job.stamp, values: [FolderSize { at: 0u32, bytes: 16u64 }], last: true })
+    assert a.pane.page.list.meta[0u64].counted is .Unknown
+    assert a.other is .Some(p) && p.weight == 16u64 && p.gaps == 0u64
+}

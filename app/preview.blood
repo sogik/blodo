@@ -574,7 +574,8 @@ fn App.facts(a: App, e: u64) -> str {
         }
     }
     let m = a.pane.page.list.meta[e]
-    if m.known && (m.flags & (IS_DIR | IS_BROKEN | IS_FAR)) == 0u8 { out.push("${a.t.size_text(m.size)}   ") }
+    let size = a.t.entry_size(m)
+    if size.len > 0u64 { out.push("$size   ") }
     out
 }
 
