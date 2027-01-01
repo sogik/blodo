@@ -2979,25 +2979,28 @@ static bool test_cleartype_shader_reload(bool prefer_warp) {
 // two Hebrew and two Arabic strings place the same wide glyph block at opposite ends, so the
 // heavy ink centroid must move right when the block is logically first in an RTL run.
 static bool test_rtl_bidi_render(bool prefer_warp) {
-    const uint32_t W = 360u, H = 210u;
+    const uint32_t W = 360u, H = 310u;
     UiWinSurface surf = { .kind = UI_WIN_SURFACE_HEADLESS, .hwnd = NULL, .prefer_warp = prefer_warp };
     UiGpu *g = ui_gpu_create(&surf, W, H, 1.0f);
     if (!g) { fprintf(stderr, "smoke_win[rtl_bidi]: ui_gpu_create failed\n"); return false; }
 
     // Logical order: runs 0/2 start with the wide block, runs 1/3 end with it. In RTL the
     // block must end up on the right for 0/2 and on the left for 1/3.
-    static const char *const strings[5] = {
+    static const char *const strings[6] = {
         "\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9          \xD7\x99",
         "\xD7\x99          \xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9",
         "\xD9\x85\xD9\x85\xD9\x85\xD9\x85          \xD8\xA7",
         "\xD8\xA7          \xD9\x85\xD9\x85\xD9\x85\xD9\x85",
         ("06_\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9 123 "
          "\xD7\xA2\xD7\x91\xD7\xA8\xD7\x99\xD7\xAA.txt"),
+        // Wrapped RTL paragraph: six wide Shin logically FIRST, then three narrow Yod.
+        // Logical-then-wrap must put the wide word on line 1; visual-then-wrap would not.
+        "\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9 \xD7\x99\xD7\x99\xD7\x99",
     };
     uint8_t text[512];
-    uint32_t offs[5], lens[5];
+    uint32_t offs[6], lens[6];
     uint32_t total = 0u;
-    for (uint32_t i = 0u; i < 5u; i++) {
+    for (uint32_t i = 0u; i < 6u; i++) {
         size_t sl = strlen(strings[i]);
         if (sl == 0u || total + (uint32_t)sl > sizeof(text)) {
             ui_gpu_destroy(g);
@@ -3011,12 +3014,24 @@ static bool test_rtl_bidi_render(bool prefer_warp) {
 
     QuadInst backdrop = make_quad(0.0f, 0.0f, (float)W, (float)H, 20u, 22u, 26u, 0.0f);
     const float ys[5] = { 8.0f, 44.0f, 80.0f, 116.0f, 152.0f };
-    TextRun runs[5];
+    TextRun runs[6];
     for (uint32_t i = 0u; i < 5u; i++) {
         runs[i] = make_run(12.0f, ys[i], 340.0f, 30.0f, offs[i], lens[i], 20u, 0u);
     }
+    // h = 96 > 2.2 * line, so this run takes the wrapped multi-line path. The box is sized
+    // between the width of the first logical word (six Shin) and the whole paragraph so the
+    // single break lands exactly on the logical space for any Hebrew fallback font; a fixed
+    // 130 px box is wider than this ~90..110 px paragraph and would not wrap at all.
+    UiText *mt = ui_gpu_text(g);
+    float wrap_first_w = mt ? ui_text_measure(mt, 1.0f, text + offs[5], 12u, 20.0f, 0u, NULL, 0u) : 0.0f;
+    float wrap_full_w = mt ? ui_text_measure(mt, 1.0f, text + offs[5], lens[5], 20.0f, 0u, NULL, 0u) : 0.0f;
+    float wrap_box_w = (isfinite(wrap_first_w) && isfinite(wrap_full_w)
+                        && wrap_full_w > wrap_first_w + 8.0f)
+        ? (0.5f * (wrap_first_w + wrap_full_w))
+        : 90.0f;
+    runs[5] = make_run(12.0f, 196.0f, wrap_box_w, 96.0f, offs[5], lens[5], 20u, 0u);
 
-    ui_gpu_render(g, &backdrop, 1u, NULL, 0u, runs, 5u, text, total, NULL, 0u, NULL, 0u, NULL, 0u, 0.0f, 0u);
+    ui_gpu_render(g, &backdrop, 1u, NULL, 0u, runs, 6u, text, total, NULL, 0u, NULL, 0u, NULL, 0u, 0.0f, 0u);
 
     uint64_t dims = ui_gpu_read_pixels(g, NULL, 0uLL);
     size_t need = (size_t)W * (size_t)H * 4u;
@@ -3028,12 +3043,17 @@ static bool test_rtl_bidi_render(bool prefer_warp) {
     double ax1 = 0.0, ay1 = 0.0, ax2 = 0.0, ay2 = 0.0;
     double h1 = 0.0, h2 = 0.0, a1 = 0.0, a2 = 0.0;
     size_t mix_px = 0u;
+    double w_top = 0.0, w_bot = 0.0, wx = 0.0, wy = 0.0;
     if (dims_ok) {
         h1 = ink_centre_bgra(bgra, W, H, 12.0f, ys[0], 340.0f, 30.0f, 1.0f, &hx1, &hy1);
         h2 = ink_centre_bgra(bgra, W, H, 12.0f, ys[1], 340.0f, 30.0f, 1.0f, &hx2, &hy2);
         a1 = ink_centre_bgra(bgra, W, H, 12.0f, ys[2], 340.0f, 30.0f, 1.0f, &ax1, &ay1);
         a2 = ink_centre_bgra(bgra, W, H, 12.0f, ys[3], 340.0f, 30.0f, 1.0f, &ax2, &ay2);
         mix_px = count_lit_bgra(bgra, W, H, 12.0f, ys[4], 340.0f, 30.0f, 1.0f);
+        float wrap_probe_w = wrap_box_w + 8.0f;
+        if (12.0f + wrap_probe_w > (float)W) wrap_probe_w = (float)W - 12.0f;
+        w_top = ink_centre_bgra(bgra, W, H, 12.0f, 196.0f, wrap_probe_w, 30.0f, 1.0f, &wx, &wy);
+        w_bot = ink_centre_bgra(bgra, W, H, 12.0f, 226.0f, wrap_probe_w, 40.0f, 1.0f, &wx, &wy);
     }
 
     // Mixed bidi filename must measure to a finite non-zero width (no crash, no NaN).
@@ -3047,10 +3067,14 @@ static bool test_rtl_bidi_render(bool prefer_warp) {
     bool heb_ok = (h1 > 40.0 && h2 > 40.0 && hx1 > hx2 + 15.0);
     bool ara_ok = (a1 > 40.0 && a2 > 40.0 && ax1 > ax2 + 15.0);
     bool mix_ok = (mix_px > 100u && isfinite(mix_w) && mix_w > 0.0f);
-    bool ok = dims_ok && heb_ok && ara_ok && mix_ok && dbg_errs == 0uLL;
-    printf("smoke_win[rtl_bidi,%s]: heb=%d(%.1f>%.1f) ara=%d(%.1f>%.1f) mix=%d(px=%zu,w=%.1f) d3d12_errs=%llu -> %s\n",
+    // Logical word 1 (wide Shin) must land on line 1 (top band) and logical word 2 (narrow
+    // Yod) on line 2 (bottom band); visual-then-wrap would invert that.
+    bool wrap_ok = (w_top > 40.0 && w_bot > 15.0 && w_top > w_bot * 1.5);
+    bool ok = dims_ok && heb_ok && ara_ok && mix_ok && wrap_ok && dbg_errs == 0uLL;
+    printf("smoke_win[rtl_bidi,%s]: heb=%d(%.1f>%.1f) ara=%d(%.1f>%.1f) mix=%d(px=%zu,w=%.1f) wrap=%d(%.1f>%.1f) d3d12_errs=%llu -> %s\n",
            is_warp ? "WARP" : "HW",
            heb_ok, hx1, hx2, ara_ok, ax1, ax2, mix_ok, mix_px, (double)mix_w,
+           wrap_ok, w_top, w_bot,
            (unsigned long long)dbg_errs, ok ? "ok" : "FAILED");
     return ok;
 }

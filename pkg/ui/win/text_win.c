@@ -1488,6 +1488,48 @@ static bool wstr_has_bidi(const WCHAR *wstr, uint32_t wlen) {
     return false;
 }
 
+// Advances i by one UTF-8 scalar without splitting a multibyte sequence; invalid or truncated
+// bytes step over a single byte so a caller can never stall.
+static uint32_t utf8_next_char(const uint8_t *s, uint32_t i, uint32_t len) {
+    uint8_t b0 = s[i];
+    if (b0 < 0x80u) return 1u;
+    uint32_t need = 0u;
+    if (b0 >= 0xC2u && b0 <= 0xDFu) need = 2u;
+    else if (b0 >= 0xE0u && b0 <= 0xEFu) need = 3u;
+    else if (b0 >= 0xF0u && b0 <= 0xF4u) need = 4u;
+    if (need == 0u || len - i < need) return 1u;
+    for (uint32_t k = 1u; k < need; k++) {
+        if ((s[i + k] & 0xC0u) != 0x80u) return 1u;
+    }
+    return need;
+}
+
+// Decodes nbytes (1..4, as returned by utf8_next_char) into one scalar value.
+static uint32_t utf8_scalar(const uint8_t *s, uint32_t nbytes) {
+    if (nbytes == 1u) return (uint32_t)s[0];
+    if (nbytes == 2u) {
+        return ((uint32_t)(s[0] & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
+    }
+    if (nbytes == 3u) {
+        return ((uint32_t)(s[0] & 0x0Fu) << 12) | ((uint32_t)(s[1] & 0x3Fu) << 6)
+             | (uint32_t)(s[2] & 0x3Fu);
+    }
+    return ((uint32_t)(s[0] & 0x07u) << 18) | ((uint32_t)(s[1] & 0x3Fu) << 12)
+         | ((uint32_t)(s[2] & 0x3Fu) << 6) | (uint32_t)(s[3] & 0x3Fu);
+}
+
+// True when this UTF-8 range holds any scalar UAX #9 can reorder. Pure-ASCII / pure-LTR
+// paragraphs fail this scan and keep emit_wrapped's existing glyph-based fast path.
+static bool utf8_has_bidi(const uint8_t *s, uint32_t len) {
+    uint32_t i = 0u;
+    while (i < len) {
+        uint32_t nb = utf8_next_char(s, i, len);
+        if (cp_needs_bidi_fallback(utf8_scalar(s + i, nb))) return true;
+        i += nb;
+    }
+    return false;
+}
+
 // Accumulated state across the visual runs of one shape_utf16 call.
 typedef struct ShapeAcc {
     uint32_t out_n;
@@ -1802,6 +1844,7 @@ static bool shape_bidi_utf16(
 static uint32_t shape_utf16(
     UiText *t, const FaceSlot *slot, IDWriteFontFace *primary_face,
     const WCHAR *wstr, uint32_t wlen, float base_em_px, bool intern_faces,
+    bool force_rtl_par,
     float *out_width_px, bool *out_all_interned, bool *out_complete
 ) {
     *out_width_px = 0.0f;
@@ -1810,13 +1853,14 @@ static uint32_t shape_utf16(
     if (!t || !slot || !slot->face || !wstr || wlen == 0u) return 0u;
     if (!primary_face) primary_face = slot->face;
 
-    // A leading U+200F switches the paragraph direction (pkg/ui/linux/text_linux.c).
+    // A leading U+200F (or a caller-forced RTL paragraph, used for wrapped continuation
+    // lines) switches the paragraph direction (pkg/ui/linux/text_linux.c).
     CTextSource src = {
         .iface = { &g_src_vtbl },
         .text = wstr,
         .len = wlen,
         .locale = L"",
-        .dir = (wstr[0] == 0x200Fu)
+        .dir = (force_rtl_par || wstr[0] == 0x200Fu)
             ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT
             : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
     };
@@ -1824,8 +1868,12 @@ static uint32_t shape_utf16(
     ShapeAcc acc = { .out_n = 0u, .total_w = 0.0f, .all_interned = true, .complete = true, .oom = false };
 
     // Pure-LTR text never calls AnalyzeBidi and never allocates.
-    if (!wstr_has_bidi(wstr, wlen)
+    bool has_bidi = wstr_has_bidi(wstr, wlen);
+    if (!has_bidi
         || !shape_bidi_utf16(t, slot, primary_face, &src, wstr, wlen, base_em_px, intern_faces, &acc)) {
+        // A failed AnalyzeBidi / level allocation leaves acc empty; the LTR Fallback below is
+        // degraded output, so mark it incomplete and never cache it.
+        if (has_bidi) acc.complete = false;
         shape_range_utf16(t, slot, primary_face, &src, wstr, 0u, wlen, false, base_em_px, intern_faces, &acc);
     }
 
@@ -1839,15 +1887,16 @@ static uint32_t shape_cache_home(
     uint32_t face_slot, uint32_t slot_rev, uint32_t em_q4, uint32_t opsz_bucket, uint64_t utf8_hash
 ) {
     uint64_t k = utf8_hash;
-    k ^= ((uint64_t)(opsz_bucket & 3u) << 56) ^ ((uint64_t)face_slot << 48)
+    k ^= ((uint64_t)(opsz_bucket & 0x83u) << 56) ^ ((uint64_t)face_slot << 48)
        ^ ((uint64_t)slot_rev << 24) ^ (uint64_t)em_q4;
     k *= 0x9E3779B97F4A7C15uLL;
     return (uint32_t)(k >> (64u - SHAPE_CACHE_BITS));
 }
 
-static uint32_t shape_cached_opsz(
+static uint32_t shape_cached_opsz_dir(
     UiText *t, uint32_t face_slot, const uint8_t *utf8, uint32_t utf8_len,
-    float em_px, uint32_t opsz_bucket, const ShapedGlyph **out_glyphs, float *out_width_px
+    float em_px, uint32_t opsz_bucket, bool force_rtl_par,
+    const ShapedGlyph **out_glyphs, float *out_width_px
 ) {
     *out_glyphs = t ? t->shaped : NULL;
     *out_width_px = 0.0f;
@@ -1856,10 +1905,12 @@ static uint32_t shape_cached_opsz(
         return 0u;
     }
     uint8_t bucket = (uint8_t)(opsz_bucket < UI_OPSZ_COUNT ? opsz_bucket : UI_OPSZ_TEXT);
+    // Bit 7 keys an RTL-paragraph shape apart from the same text shaped as an LTR paragraph.
+    uint8_t key_bucket = (uint8_t)(bucket | (force_rtl_par ? 0x80u : 0u));
     uint32_t rev = t->slot_rev[face_slot];
     uint32_t em_q4 = quantize_em_q4(em_px);
     uint64_t h = hash_utf8_bytes(utf8, utf8_len);
-    uint32_t home = shape_cache_home(face_slot, rev, em_q4, bucket, h);
+    uint32_t home = shape_cache_home(face_slot, rev, em_q4, key_bucket, h);
 
     uint32_t empty_ix = SHAPE_CACHE_SLOTS;
     for (uint32_t probe = 0u; probe < SHAPE_CACHE_PROBES; probe++) {
@@ -1870,7 +1921,7 @@ static uint32_t shape_cached_opsz(
             break;
         }
         if (e->hash == h && e->face_slot == face_slot && e->slot_rev == rev
-            && e->em_q4 == em_q4 && e->opsz_bucket == bucket && e->text_len == utf8_len
+            && e->em_q4 == em_q4 && e->opsz_bucket == key_bucket && e->text_len == utf8_len
             && t->sc_text && memcmp(t->sc_text + e->text_off, utf8, utf8_len) == 0) {
             t->shape_cache_hits++;
             t->last_shape_complete = true;
@@ -1892,6 +1943,7 @@ static uint32_t shape_cached_opsz(
     bool complete = false;
     uint32_t n = shape_utf16(
         t, &t->slots[face_slot], primary_face, t->u16_buf, wlen, em_px, true,
+        force_rtl_par,
         &tw, &all_interned, &complete
     );
     t->last_shape_complete = complete;
@@ -1922,13 +1974,22 @@ static uint32_t shape_cached_opsz(
                 .glyph_off = g_off,
                 .glyph_count = n,
                 .width_px = tw,
-                .opsz_bucket = bucket,
+                .opsz_bucket = key_bucket,
                 .used = true,
             };
             *out_glyphs = n > 0u ? (t->sc_glyphs + g_off) : NULL;
         }
     }
     return n;
+}
+
+static uint32_t shape_cached_opsz(
+    UiText *t, uint32_t face_slot, const uint8_t *utf8, uint32_t utf8_len,
+    float em_px, uint32_t opsz_bucket, const ShapedGlyph **out_glyphs, float *out_width_px
+) {
+    return shape_cached_opsz_dir(
+        t, face_slot, utf8, utf8_len, em_px, opsz_bucket, false, out_glyphs, out_width_px
+    );
 }
 
 // Entry point kept for emit_wrapped, where em_px = (size_milli / 64.0f) * t->scale;
@@ -1943,6 +2004,23 @@ static uint32_t shape_cached(
         bucket = slot_opsz_bucket(&t->slots[face_slot], pt);
     }
     return shape_cached_opsz(t, face_slot, utf8, utf8_len, em_px, bucket, out_glyphs, out_width_px);
+}
+
+// Same as shape_cached, but forces the paragraph direction for the given UTF-8 slice so a
+// wrapped RTL continuation line keeps DWRITE_READING_DIRECTION_RIGHT_TO_LEFT (and thus UAX #9
+// reordering) without injecting a synthetic U+200F glyph into the text.
+static uint32_t shape_cached_dir(
+    UiText *t, uint32_t face_slot, const uint8_t *utf8, uint32_t utf8_len,
+    float em_px, bool force_rtl_par, const ShapedGlyph **out_glyphs, float *out_width_px
+) {
+    uint32_t bucket = UI_OPSZ_TEXT;
+    if (t && face_slot < UI_FACE_SLOTS && t->slots[face_slot].set && t->scale > 0.0f) {
+        float pt = roundf((em_px / t->scale) * 64.0f) / 64.0f;
+        bucket = slot_opsz_bucket(&t->slots[face_slot], pt);
+    }
+    return shape_cached_opsz_dir(
+        t, face_slot, utf8, utf8_len, em_px, bucket, force_rtl_par, out_glyphs, out_width_px
+    );
 }
 
 typedef struct EmitCtx {
@@ -2091,6 +2169,104 @@ static uint32_t emit_wrapped(
         if (line_idx == UINT32_MAX || (em && em->n >= em->cap)) return line_idx;
         uint32_t p1 = p0;
         while (p1 < utf8_len && utf8[p1] != '\n') p1++;
+        if (p1 > p0 && utf8_has_bidi(utf8 + p0, p1 - p0)) {
+            // UAX #9: wrap this paragraph in LOGICAL order first, then shape and reorder each
+            // line on its own. Wrapping already-reordered visual runs would put the logically
+            // first RTL word at the visual start of the LAST line instead of the first.
+            bool par_rtl = (p1 - p0) >= 3u
+                && utf8[p0] == 0xE2u && utf8[p0 + 1u] == 0x80u && utf8[p0 + 2u] == 0x8Fu;
+            uint32_t ls = p0;
+            while (ls < p1) {
+                if (line_idx == UINT32_MAX || (em && em->n >= em->cap)) return line_idx;
+                if (explicit_pitch) {
+                    double rel_end = untrimmed
+                        ? ((double)line_idx + 1.0) * (double)pitch
+                        : (double)line_idx * (double)pitch + (double)nat_px;
+                    if (!(rel_end <= rel_bottom)) return line_idx;
+                    base = base0 + (float)line_idx * pitch;
+                } else if (base + desc > bottom + 0.5f) {
+                    return line_idx;
+                }
+                // Longest word-bounded logical prefix that fits the box. A first word wider
+                // than the box falls back to the longest scalar prefix so lines still advance.
+                uint32_t first_word_end = ls;
+                while (first_word_end < p1 && utf8[first_word_end] != ' ') first_word_end++;
+                uint32_t best_end = ls;
+                if (first_word_end > ls) {
+                    float fw = 0.0f;
+                    const ShapedGlyph *fg = NULL;
+                    (void)shape_cached_dir(
+                        t, fslot, utf8 + ls, first_word_end - ls, em_px, par_rtl, &fg, &fw
+                    );
+                    if (fw > box_w) {
+                        // Longest scalar prefix that still fits; when even the first scalar
+                        // overflows, take just that one so the line can always advance.
+                        uint32_t cut = ls;
+                        uint32_t over = ls;
+                        uint32_t i = ls;
+                        while (i < p1) {
+                            uint32_t e = i + utf8_next_char(utf8, i, p1);
+                            float cw = 0.0f;
+                            const ShapedGlyph *cg = NULL;
+                            uint32_t cn = shape_cached_dir(
+                                t, fslot, utf8 + ls, e - ls, em_px, par_rtl, &cg, &cw
+                            );
+                            i = e;
+                            if (cn == 0u) continue;
+                            if (cw > box_w) { over = e; break; }
+                            cut = e;
+                        }
+                        best_end = cut > ls ? cut : (over > ls ? over : ls + utf8_next_char(utf8, ls, p1));
+                    }
+                }
+                if (best_end == ls) {
+                    uint32_t scan = ls;
+                    while (scan < p1) {
+                        uint32_t we = scan;
+                        while (we < p1 && utf8[we] != ' ') we++;
+                        if (we > scan) {
+                            float cw = 0.0f;
+                            const ShapedGlyph *cg = NULL;
+                            (void)shape_cached_dir(
+                                t, fslot, utf8 + ls, we - ls, em_px, par_rtl, &cg, &cw
+                            );
+                            if (cw <= box_w) best_end = we;
+                            else break;
+                        }
+                        scan = (we < p1) ? we + 1u : p1;
+                    }
+                    if (best_end == ls) best_end = ls + utf8_next_char(utf8, ls, p1);
+                }
+                uint32_t next_ls = best_end;
+                if (next_ls < p1 && utf8[next_ls] == ' ') next_ls++;
+                if (em) {
+                    const ShapedGlyph *glyphs = NULL;
+                    float line_w = 0.0f;
+                    uint32_t n = shape_cached_dir(
+                        t, fslot, utf8 + ls, best_end - ls, em_px, par_rtl, &glyphs, &line_w
+                    );
+                    float ox = box_x;
+                    uint8_t al = tr->align & 0x03u;
+                    if (al == 1u || al == 2u) {
+                        uint32_t trim_end = n;
+                        while (trim_end > 0u &&
+                               (glyphs[trim_end - 1u].u16_cluster & UI_CLUSTER_SPACE) != 0u) {
+                            trim_end--;
+                        }
+                        float lw = 0.0f;
+                        for (uint32_t k = 0u; k < trim_end; k++) lw += glyphs[k].adv;
+                        ox += ui_align_offset(al, box_w, lw);
+                    }
+                    emit_range(t, em, glyphs, 0u, n, ox, base);
+                }
+                if (!explicit_pitch) base += pitch;
+                line_idx++;
+                ls = next_ls;
+            }
+            if (p1 >= utf8_len) break;
+            p0 = p1 + 1u;
+            continue;
+        }
         float pw = 0.0f;
         const ShapedGlyph *glyphs = NULL;
         uint32_t n = p1 > p0 ? shape_cached(t, fslot, utf8 + p0, p1 - p0, em_px, &glyphs, &pw) : 0u;
@@ -2538,7 +2714,7 @@ float ui_text_measure(
         if (ensure_u16_scratch(t, (uint32_t)text_len + 1u)) {
             uint32_t wlen = 0u;
             if (utf8_to_utf16_buf(text, text_len, t->u16_buf, t->u16_cap, &wlen) && wlen > 0u) {
-                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, false, &width_px, NULL, NULL);
+                (void)shape_utf16(t, use_slot, use_slot->face, t->u16_buf, wlen, em_px, false, false, &width_px, NULL, NULL);
             }
         }
         drop_slot(&temp_slot);
