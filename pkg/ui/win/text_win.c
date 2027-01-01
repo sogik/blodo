@@ -1868,7 +1868,7 @@ static uint32_t shape_utf16(
     ShapeAcc acc = { .out_n = 0u, .total_w = 0.0f, .all_interned = true, .complete = true, .oom = false };
 
     // Pure-LTR text never calls AnalyzeBidi and never allocates.
-    bool has_bidi = wstr_has_bidi(wstr, wlen);
+    bool has_bidi = force_rtl_par || wstr_has_bidi(wstr, wlen);
     if (!has_bidi
         || !shape_bidi_utf16(t, slot, primary_face, &src, wstr, wlen, base_em_px, intern_faces, &acc)) {
         // A failed AnalyzeBidi / level allocation leaves acc empty; the LTR Fallback below is
@@ -2223,17 +2223,42 @@ static uint32_t emit_wrapped(
                     uint32_t scan = ls;
                     while (scan < p1) {
                         uint32_t we = scan;
-                        while (we < p1 && utf8[we] != ' ') we++;
-                        if (we > scan) {
+                        if (utf8[we] == ' ') {
+                            while (we < p1 && utf8[we] == ' ') we++;
                             float cw = 0.0f;
                             const ShapedGlyph *cg = NULL;
                             (void)shape_cached_dir(
                                 t, fslot, utf8 + ls, we - ls, em_px, par_rtl, &cg, &cw
                             );
-                            if (cw <= box_w) best_end = we;
-                            else break;
+                            if (cw <= box_w) {
+                                best_end = we;
+                                scan = we;
+                                continue;
+                            }
+                            while (scan < we) {
+                                float sw = 0.0f;
+                                const ShapedGlyph *sg = NULL;
+                                (void)shape_cached_dir(
+                                    t, fslot, utf8 + ls, (scan + 1u) - ls, em_px, par_rtl, &sg, &sw
+                                );
+                                if (sw > box_w) break;
+                                best_end = scan + 1u;
+                                scan++;
+                            }
+                            break;
                         }
-                        scan = (we < p1) ? we + 1u : p1;
+                        while (we < p1 && utf8[we] != ' ') we++;
+                        float cw = 0.0f;
+                        const ShapedGlyph *cg = NULL;
+                        (void)shape_cached_dir(
+                            t, fslot, utf8 + ls, we - ls, em_px, par_rtl, &cg, &cw
+                        );
+                        if (cw <= box_w) {
+                            best_end = we;
+                            scan = we;
+                        } else {
+                            break;
+                        }
                     }
                     if (best_end == ls) best_end = ls + utf8_next_char(utf8, ls, p1);
                 }

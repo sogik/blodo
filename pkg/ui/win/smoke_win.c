@@ -2993,9 +2993,9 @@ static bool test_rtl_bidi_render(bool prefer_warp) {
         "\xD8\xA7          \xD9\x85\xD9\x85\xD9\x85\xD9\x85",
         ("06_\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9 123 "
          "\xD7\xA2\xD7\x91\xD7\xA8\xD7\x99\xD7\xAA.txt"),
-        // Wrapped RTL paragraph: six wide Shin logically FIRST, then three narrow Yod.
-        // Logical-then-wrap must put the wide word on line 1; visual-then-wrap would not.
-        "\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9 \xD7\x99\xD7\x99\xD7\x99",
+        // Wrapped RTL paragraph: six wide Shin logically FIRST, three spaces, then three narrow Yod
+        // plus trailing spaces (verifies logical-first wrap and no spurious blank lines from spaces).
+        "\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9\xD7\xA9   \xD7\x99\xD7\x99\xD7\x99   ",
     };
     uint8_t text[512];
     uint32_t offs[6], lens[6];
