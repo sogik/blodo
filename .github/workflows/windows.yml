@@ -50,12 +50,14 @@ jobs:
           if ((Get-FileHash blood.zip).Hash -ne 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec') { throw 'Unexpected Blood archive' }
           Expand-Archive blood.zip toolchain
           "$env:RUNNER_TEMP\toolchain\bin" >> $env:GITHUB_PATH
-      - name: Build and run the shared workload
+      - name: Check workspace, build shared workload and run portable unit tests
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           set "BLOOD_CC=%ProgramFiles%\LLVM\bin\clang.exe"
           blood pkg fetch || exit /b 1
+          blood check --all-errors || exit /b 1
           blood build explorer.browse.main -o browse.exe || exit /b 1
           browse.exe || exit /b 1
+          blood test app/format_tests.blood app/grid_tests.blood app/launch_tests.blood app/theme_tests.blood app/view_tests.blood || exit /b 1
