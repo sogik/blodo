@@ -376,7 +376,9 @@ and Arabic need a font of the system that has their letters, such as those of No
 
 This is only for changing Blodo, or for having it made for your own processor.
 
-**1. Packages of the system.** Clang with C23, LLVM, Python, and some libraries:
+**1. Packages of the system.** Clang with C23 (**Clang 18 or newer is required on Linux
+ARM64**), LLVM, Python, and some libraries. Older ARM64 systems shipping Clang 17 or earlier
+(such as Ubuntu 22.04 or Debian 12 before 12.15) need a newer Clang package:
 
 ```sh
 # Arch Linux, CachyOS, Manjaro
@@ -384,7 +386,7 @@ sudo pacman -S --needed base-devel clang compiler-rt lld llvm python curl unzip 
     wayland libxkbcommon libxcb freetype2 harfbuzz fontconfig fribidi libdeflate \
     zlib zstd xz
 
-# Debian 12
+# Debian 12 (12.15+)
 sudo apt install clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 python3 curl unzip \
     libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev \
     libharfbuzz-dev libfontconfig-dev libfribidi-dev libdeflate-dev zlib1g-dev \
@@ -392,11 +394,11 @@ sudo apt install clang-19 libclang-19-dev libclang-rt-19-dev lld-19 llvm-19 pyth
 export PATH="/usr/lib/llvm-19/bin:$PATH"
 ```
 
-**2. Blood 0.0.28**, the version this project uses. With another one already installed, Blood
+**2. Blood 0.0.30**, the version this project uses. With another one already installed, Blood
 offers to download this one:
 
 ```sh
-curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 

@@ -1,8 +1,8 @@
 # Vendored Blood Code and Assets in Explorer
 
-Upstream reference: [anomalyco/blood, tag v0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28).
-The [Anomaly MIT license](LICENSE) accompanies the vendored copies, and the workspace pins
-that compiler version.
+Upstream reference for vendored packages: [anomalyco/blood, tag v0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28).
+The [Anomaly MIT license](LICENSE) accompanies the vendored copies. The workspace toolchain
+and non-vendored Blood packages pin [v0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30).
 
 ## Windowing and ABI (`pkg/ui`, `pkg/abi`)
 
@@ -12,7 +12,7 @@ sources share headers across subdirectories. Upstream test suites and unused pac
 test targets plus `verify` dependencies were stripped from the manifests.
 
 `gpu`, `motion`, and `color` (required by `ui`) are not vendored: they are declared with
-`source: .Blood` alongside `image`, `syntax`, and `svg`, pinned to the same tag in
+`source: .Blood` alongside `image`, `syntax`, and `svg`, pinned to `v0.0.30` in
 [package.lock](../package.lock).
 
 | Files in `pkg/ui` | Local change |
