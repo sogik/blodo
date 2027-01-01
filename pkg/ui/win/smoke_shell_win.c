@@ -1438,15 +1438,9 @@ static bool test_live_hidden_win32_dcomp_and_leaks(void) {
         (void)blood_ui_set_glass(warm, &warm_gk, 1uLL);
         (void)blood_ui_set_glass(warm, &warm_off, 1uLL);
     }
-    QuadInst warm_q = make_quad(0.0f, 0.0f, 256.0f, 160.0f, 20u, 20u, 24u);
-    (void)blood_ui_present_frame(
-        warm, &warm_q, 1uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL,
-        NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, 0uLL, 0uLL
-    );
     (void)blood_ui_close(warm);
 
     DWORD h_before = 0u, h_after = 0u;
-    (void)GetProcessHandleCount(GetCurrentProcess(), &h_before);
 
     uint64_t host = blood_ui_open(320uLL, 200uLL, title, sizeof(title) - 1u, UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN);
     if (host == 0uLL) {
@@ -1794,6 +1788,20 @@ static bool test_live_hidden_win32_dcomp_and_leaks(void) {
     uint64_t d3d_errs = ui_win_debug_error_count(host);
     (void)blood_ui_close(host);
 
+    // Measure zero handle leaks across 5 full hidden Win32/DComp open+present+close cycles
+    // after one-time OS/DWM/threadpool handles above have settled.
+    (void)GetProcessHandleCount(GetCurrentProcess(), &h_before);
+    for (int cyc = 0; cyc < 5; cyc++) {
+        uint64_t lh = blood_ui_open(240uLL, 160uLL, title, sizeof(title) - 1u, UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN);
+        if (lh == 0uLL) { d3d_errs++; break; }
+        QuadInst lq = make_quad(0.0f, 0.0f, 240.0f, 160.0f, 24u, 24u, 28u);
+        (void)blood_ui_present_frame(
+            lh, &lq, 1uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, NULL, 0uLL,
+            NULL, 0uLL, NULL, 0uLL, NULL, 0uLL, UI_PRESENT_OFFSCREEN | 2uLL, 0uLL
+        );
+        d3d_errs += ui_win_debug_error_count(lh);
+        (void)blood_ui_close(lh);
+    }
     (void)GetProcessHandleCount(GetCurrentProcess(), &h_after);
     int64_t h_delta = (int64_t)h_after - (int64_t)h_before;
     bool leak_ok = (h_delta <= 0);
