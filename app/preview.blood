@@ -643,6 +643,7 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
         .Key { key, .. } => .Send(.Key { key, mods: e.mods })
         _ => .Pass
     } }
+    if a.drag is .Reel { .. } { v.cursor(.Pointer) }
 }
 
 /// What is seen, which is number `i` of `seen`, in the glass of the card `f`.

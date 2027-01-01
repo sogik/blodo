@@ -750,6 +750,38 @@ priv fn auth_card(a: App, look: Look, c: AuthCard, mut v: ui.View<Msg>) {
                 }
             }
         }
+        // Last, so the painted card is not covered by their boxes.
+        if c.question {
+            if c.choices.len() == 0u64 {
+                hit_button("cancel", x + g.w - 128.0, y + g.choices_y, 104.0, AUTH_CHOICE_H, .Cancel, mut v)
+            } else if g.two_cols {
+                let half = ((g.inner - 12.0) / 2.0).floor()
+                for i in 0u64..c.choices.len() {
+                    let row = i / 2u64
+                    let right = (i % 2u64) == 1u64
+                    let cy = y + g.choices_y + row.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+                    let cx = if right { x + 24.0 + half + 12.0 } else { x + 24.0 }
+                    let cw = if right { g.inner - half - 12.0 } else { half }
+                    hit_button_at("choice", i, cx, cy, cw, AUTH_CHOICE_H, .AuthChoice { ix: i }, mut v)
+                }
+            } else {
+                for i in 0u64..c.choices.len() {
+                    let cy = y + g.choices_y + i.to_f32() * (AUTH_CHOICE_H + AUTH_CHOICE_GAP)
+                    hit_button_at("choice", i, x + 24.0, cy, g.inner, AUTH_CHOICE_H, .AuthChoice { ix: i }, mut v)
+                }
+            }
+        } else {
+            let has_anon = (c.flags & ASK_ANONYMOUS) != 0u32
+            let has_save = !c.anonymous && (c.flags & ASK_SAVING) != 0u32
+            let cx = x + 24.0
+            if has_anon {
+                hit_button("anon", cx, y + g.chips_y, chip_w(a.t.auth.anonymous), CHIP, .AuthAnon, mut v)
+                cx += chip_w(a.t.auth.anonymous) + 8.0
+            }
+            if has_save { hit_button("remember", cx, y + g.chips_y, chip_w(a.t.auth.remember), CHIP, .AuthRemember, mut v) }
+            hit_button("cancel", x + g.w - 264.0, y + g.h - 52.0, 104.0, 32.0, .Cancel, mut v)
+            hit_button("connect", x + g.w - 152.0, y + g.h - 52.0, 128.0, 32.0, .Accept, mut v)
+        }
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => match auth_spot(c, a.t, a.size.w, a.size.h, e.x - x, e.y - y) {
