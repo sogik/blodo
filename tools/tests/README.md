@@ -14,6 +14,12 @@ Scripts create temporary fixtures in `/dev/shm`, `/var/tmp/explorer-prueba`, and
 scripts clean up after themselves; shell scripts leave fixtures for inspection and
 `limpiar.sh` removes everything. None of them touch the user's real trash.
 
+## Window frame on Wayland
+
+Run `python3 tools/tests/window_frame.py ./blodo` with Weston (X11 backend), Xvfb,
+xdotool and Pillow. It opens a private desktop without server decorations and checks
+dragging, resizing, maximizing, restoring, cancelling a close, minimizing and closing.
+
 ## Real-window tests (headless KWin Wayland)
 
 `nest.sh` launches an isolated off-screen KWin desktop with a virtual keyboard and mouse.
