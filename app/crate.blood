@@ -158,6 +158,10 @@ priv fn crate_card(a: App, look: Look, ways: Vec<std.bytes.Bytes>, mut v: ui.Vie
             v.on_key(.Tab, ui.Mods {}, .NextFormat { back: false })
             v.on_key(.Tab, ui.Mods { shift: true }, .NextFormat { back: true })
         }
+        // Last, so the painted card is not covered by their boxes.
+        for i in 0u64..OFFERED.len() { hit_button_at("form", i, x + 24.0 + chip_x(forms, i), y + FORMS_Y, chip_w(forms[i]), CHIP, .PackAs { form: OFFERED[i].0 }, mut v) }
+        hit_button("cancel", x + CARD_W - 264.0, y + CRATE_H - 52.0, 104.0, 32.0, .Cancel, mut v)
+        hit_button("accept", x + CARD_W - 152.0, y + CRATE_H - 52.0, 128.0, 32.0, .Accept, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => match crate_spot(e.x - x, e.y - y) {

@@ -96,7 +96,6 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     if l.disks_changed() { a.weigh() }
 
     let dirty = a.resize(w.vp())
-    let _ = sh.set_cursor(a.pointer())
     // A drop comes before anything moves: it goes where the lists were drawn, as last seen.
     if drag_watch(sh, mut a, mut st) { dirty = true }
     if a.tick(dt) { dirty = true }
@@ -178,6 +177,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     let kind = w.step_host(a, mut sh)
     if st.trace && !(kind is .Idle) { st.drawn.push(std.perf.now_ns() - woke) }
     if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    let _ = sh.set_cursor(w.cursor())
     if st.trace && st.sought != a.pane.quest {
         st.sought = a.pane.quest
         st.sought_at = woke

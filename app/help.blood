@@ -67,6 +67,7 @@ priv fn help(a: App, look: Look, mut v: ui.View<Msg>) {
                 }
             }
         }
+        hit_button("close", at.x + w - 50.0, at.y, 50.0, 50.0, .Cancel, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => {
