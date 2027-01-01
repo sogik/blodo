@@ -264,18 +264,28 @@ fn App.trim_prints(mut a: App) {
 }
 
 /// Takes to the graphics card what has come, and out of it what nobody keeps.
-fn hang_prints(mut sh: ui.Window, mut a: App) needs { ui.WindowHost } {
+fn hang_prints(mut sh: ui.Window, mut a: App, trace: bool) needs { ui.WindowHost, std.sys.Stdio } {
     for id in std.mem.replace(mut a.prints.gone, []) { sh.release_image(id) }
     if a.prints.fresh == 0u64 { return }
+    let began = if trace { std.perf.now_ns() } else { 0u64 }
+    let attempts: u64 = 0u64
+    let failed: u64 = 0u64
     a.prints.fresh = 0u64
     let now = a.now
     let freed: u64 = 0u64
     a.prints.made.for_each_mut({ _path, mut p =>
         if p.points.len() > 0u64 {
             let id = sh.upload_image(p.points, p.w, p.h)
+            if trace {
+                attempts += 1u64
+                if id.is_none() { failed += 1u64 }
+            }
             freed += p.take_upload(id, now)
         }
     })
+    if trace && attempts > 0u64 {
+        std.sys.Stdio.eprintln("${took_text(std.perf.now_ns() - began)} for $attempts thumbnail uploads ($failed failed)")
+    }
     if freed > 0u64 { a.prints.held = a.prints.held.saturating_sub(freed) }
 }
 
@@ -360,7 +370,7 @@ priv fn poor_way(s: Sight) -> bool {
 }
 
 /// Makes small pictures until the line is hung up. Several of these run.
-pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process } {
+pub fn printer(l: Line, trace: bool = false) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process, std.sys.Stdio } {
     while true {
         let _ = try { l.rings.recv()? } catch { _ => return }
         loop {
@@ -368,8 +378,14 @@ pub fn printer(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys
             if some.is_empty() { break }
             // In this order, so that `look_away` never misses one that has just begun.
             let _ = l.looking.fetch_add(1u64, .SeqCst)
+            let began = if trace { std.perf.now_ns() } else { 0u64 }
             if some.len() > 1u64 { l.print_reel(some) } else { l.print_one(some[0u64]) }
             let _ = l.looking.fetch_sub(1u64, .SeqCst)
+            if trace {
+                let spent = std.perf.now_ns() - began
+                let kind = if file_icon(leaf(some[0u64].path), 0u8) == ICON_VIDEO { "video" } else { "other" }
+                std.sys.Stdio.eprintln("${took_text(spent)} for ${some.len()} $kind thumbnail requests")
+            }
         }
     }
 }

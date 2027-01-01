@@ -1629,9 +1629,11 @@ priv fn copy_bytes(src: std.os.Fd, dst: std.os.Fd, st: std.sys.CStat, p: Progres
     needs { std.os.Libc, std.sys.FsSys } fails { std.os.Errno, Stopped }
 {
     let size = std.sys.stat_size(st).to_u64()
-    let used = std.sys.stat_blocks(st).to_u64() * 512u64
-    // The disks of virtual machines are mostly holes, and a copy has to keep them or it would not fit.
-    if size >= 1_048_576u64 && used + 65_536u64 < size && copy_written(src, dst, size, p, mut buf)? { return }
+    if std.os.target() is .Linux {
+        let used = std.sys.stat_blocks(st).to_u64() * 512u64
+        // The disks of virtual machines are mostly holes, and a copy has to keep them or it would not fit.
+        if size >= 1_048_576u64 && used + 65_536u64 < size && copy_written(src, dst, size, p, mut buf)? { return }
+    }
     copy_span(src, dst, 0u64, std.u64.MAX, p, mut buf)?
 }
 
@@ -1661,18 +1663,20 @@ priv fn copy_written(src: std.os.Fd, dst: std.os.Fd, size: u64, p: Progress, mut
 priv fn copy_span(src: std.os.Fd, dst: std.os.Fd, from: u64, to: u64, p: Progress, mut buf: std.bytes.Bytes)
     needs { std.os.Libc, std.sys.FsSys } fails { std.os.Errno, Stopped }
 {
-    let from_at = from.to_i64()
     let to_at = from.to_i64()
-    let a = src.borrow().raw_fd()
-    let b = dst.borrow().raw_fd()
-    // The kernel copies inside one disk without the bytes passing through here.
-    while to_at.to_u64() < to {
-        p.check()?
-        let n = try { std.sys.FsSys.copy_file_range(a, mut from_at, b, mut to_at, std.num.min(COPY_STEP, to - to_at.to_u64()), 0u32)? } catch { e =>
-            if std.os.copy_range_unsupported(e.code) { 0 } else { fail std.os.Errno { code: e.code } }
+    if std.os.target() is .Linux {
+        let from_at = from.to_i64()
+        let a = src.borrow().raw_fd()
+        let b = dst.borrow().raw_fd()
+        // The kernel copies inside one disk without the bytes passing through here.
+        while to_at.to_u64() < to {
+            p.check()?
+            let n = try { std.sys.FsSys.copy_file_range(a, mut from_at, b, mut to_at, std.num.min(COPY_STEP, to - to_at.to_u64()), 0u32)? } catch { e =>
+                if std.os.copy_range_unsupported(e.code) { 0 } else { fail std.os.Errno { code: e.code } }
+            }
+            if n <= 0 { break }
+            let _ = p.done.fetch_add(n.to_u64(), .Relaxed)
         }
-        if n <= 0 { break }
-        let _ = p.done.fetch_add(n.to_u64(), .Relaxed)
     }
     // What it could not do (or if copy_file_range returned 0 early). That one needs little room.
     let at = to_at.to_u64()

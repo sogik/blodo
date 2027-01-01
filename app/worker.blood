@@ -351,10 +351,12 @@ pub fn Line.changed(l: Line, mut buf: [u8]) -> Vec<i32> needs { Sys } {
 
 /// Whether a disk was mounted or taken away since last time.
 pub fn Line.disks_changed(l: Line) -> bool needs { std.os.Libc } {
-    if l.mounts < 0 { return false }
-    // POLLPRI: the kernel raises it once for each change.
-    let fds = std.os.poll_batch(l.mounts, 2)
-    try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1u64), 0)? > 0 } catch { _ => false }
+    if std.os.target() is .Linux {
+        if l.mounts < 0 { return false }
+        // POLLPRI: the kernel raises it once for each change.
+        let fds = std.os.poll_batch(l.mounts, 2)
+        try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1u64), 0)? > 0 } catch { _ => false }
+    } else { false }
 }
 
 /// Stops watching a folder.

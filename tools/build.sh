@@ -78,8 +78,11 @@ XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
     blood build explorer.shots.main --opt 2 -o "$tmp/bin/shots"
 XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
     blood build explorer.optest.main --opt 2 -o "$tmp/bin/optest"
+XDG_CACHE_HOME="$tmp/cache-gen" EXPLORER_PGO_GEN="$prof_dir" \
+    blood build explorer.browse.main --opt 2 -o "$tmp/bin/browse"
 
-# 2. Headless PGO training: real UI scenes + archive compression/extraction/copy.
+# 2. Headless PGO training: large folder sort/filter, UI scenes and file operations.
+LLVM_PROFILE_FILE="$prof_dir/browse-%m.profraw" "$tmp/bin/browse" >/dev/null
 python3 "$root/tools/tests/demo.py" "$tmp/home" >/dev/null
 "$tmp/bin/shots" "$tmp/shots-out" "$tmp/home" >/dev/null 2>&1
 
