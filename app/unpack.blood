@@ -499,9 +499,6 @@ priv fn Porter.put_link(mut me: Porter, top: std.os.DirFd, links: Load, i: u64) 
     }
 }
 
-/// "Too many links": that file has all the names it can have.
-priv const EMLINK: i32 = 31
-
 /// Gives the file at `lead` another name, or copies it where a file can only have one.
 priv fn Porter.put_twin(mut me: Porter, top: std.os.DirFd, lead: [u8], name: [u8], it: Thing) needs { Sys, std.os.Libc } fails { std.os.Errno } {
     let from = open_way(top, bytes_of(home_of(lead)), 0u64)?
@@ -509,7 +506,7 @@ priv fn Porter.put_twin(mut me: Porter, top: std.os.DirFd, lead: [u8], name: [u8
     let to = std.os.DirFd.from_raw(me.dir)
     let code = try { std.os.DirFd.link_at_bytes(from, last_part(lead), to, name, 0)?; 0 } catch { e => e.code }
     let _ = std.os.DirFd.into_raw(move to)
-    if code != std.os.EPERM && code != std.os.ENOTSUP && code != std.os.ENOSYS && code != EMLINK && code != std.os.EACCES {
+    if code != std.os.EPERM && code != std.os.ENOTSUP && code != std.os.ENOSYS && code != std.os.EMLINK && code != std.os.EACCES {
         if code != 0 { fail std.os.Errno { code } }
         return
     }

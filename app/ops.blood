@@ -1622,8 +1622,6 @@ priv fn copy_file(from_dir: std.os.DirFd, name: [u8], to_dir: std.os.DirFd, as_n
 
 priv const SEEK_DATA: i32 = 3
 priv const SEEK_HOLE: i32 = 4
-/// "No such device or address": there is nothing written from there on.
-priv const ENXIO: i32 = 6
 
 priv fn copy_bytes(src: std.os.Fd, dst: std.os.Fd, st: std.sys.CStat, p: Progress, mut buf: std.bytes.Bytes)
     needs { std.os.Libc, std.sys.FsSys } fails { std.os.Errno, Stopped }
@@ -1649,7 +1647,7 @@ priv fn copy_written(src: std.os.Fd, dst: std.os.Fd, size: u64, p: Progress, mut
             code = e.code
             size
         } }
-        if code != 0 && code != ENXIO { if at == 0u64 { return false } else { fail std.os.Errno { code } } }
+        if code != 0 && code != std.os.ENXIO { if at == 0u64 { return false } else { fail std.os.Errno { code } } }
         let _ = p.done.fetch_add(std.num.min(from, size) - at, .Relaxed)
         if from >= size { break }
         at = std.num.min(src.lseek(from.to_i64(), SEEK_HOLE)?, size)
