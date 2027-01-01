@@ -1,0 +1,17 @@
+Source: blodo
+Section: utils
+Priority: optional
+Maintainer: sogik <itssogik@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.4
+Homepage: https://github.com/sogik/blodo
+
+Package: blodo
+Architecture: any
+Depends: libc6, libgcc-s1, libfontconfig1, libfreetype6, libfribidi0, libharfbuzz0b, libwayland-client0, libxcb1, libvulkan1, hicolor-icon-theme, ${misc:Depends}
+Recommends: xdg-utils, ffmpeg
+Suggests: poppler-utils, p7zip-full, libarchive-tools, lz4, gvfs
+Description: Look at your files, find them and move them around
+ Blodo is a fast file manager for Linux written in Blood: tabs, split
+ panes, file previews and bulk rename, with search and file operations
+ running in the background so you can keep browsing.

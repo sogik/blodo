@@ -1,0 +1,29 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	# nothing to build: the package repacks the release AppImage
+	:
+
+override_dh_shlibdeps:
+	# the minimal build chroot has no runtime libs to map, and the
+	# bundled libraries have no shlibs metadata; Depends are written
+	# by hand in control after reading the binary (readelf -d).
+	:
+
+override_dh_auto_install:
+	arch=$$(dpkg --print-architecture); \
+	case $$arch in \
+	  amd64) ai=x86_64 ;; \
+	  arm64) ai=aarch64 ;; \
+	  *) echo "unsupported architecture $$arch" >&2; exit 1 ;; \
+	esac; \
+	./Blodo-$$ai.AppImage --appimage-extract; \
+	mkdir -p debian/blodo/usr/bin debian/blodo/usr/lib debian/blodo/usr/share/applications; \
+	cp -a squashfs-root/usr/bin/blodo debian/blodo/usr/bin/; \
+	cp -a squashfs-root/usr/lib/. debian/blodo/usr/lib/; \
+	cp -a squashfs-root/usr/share/blodo squashfs-root/usr/share/icons squashfs-root/usr/share/licenses debian/blodo/usr/share/; \
+	grep -v X-AppImage squashfs-root/blodo.desktop > debian/blodo/usr/share/applications/blodo.desktop; \
+	rm -rf squashfs-root

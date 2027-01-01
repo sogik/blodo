@@ -1,0 +1,34 @@
+name: Ubuntu PPA
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  series:
+    strategy:
+      fail-fast: false
+      matrix:
+        series: [noble, resolute, stonking, tenacious]
+    runs-on: ubuntu-latest
+    env:
+      PPA_GPG_PRIVATE_KEY: ${{ secrets.PPA_GPG_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build and upload tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y devscripts dput-ng dpkg-dev fakeroot
+      - name: Build, sign and upload
+        run: packaging/ppa/update.sh "${{ matrix.series }}" "${TAG#v}"
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
