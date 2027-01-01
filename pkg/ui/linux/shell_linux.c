@@ -680,6 +680,66 @@ UI_LINUX_INTERNAL void shell_die(LinuxShell *s) {
     pthread_mutex_unlock(&s->mu);
 }
 
+// The device behind the renderer was lost: make it anew on the same surface, with the faces the app
+// registered and the theme it had. A loss that keeps coming inside ten seconds closes the window
+// cleanly instead of spinning on a driver that will not come back.
+static bool linux_recover_gpu(LinuxShell *s) {
+    if (!s || atomic_load_explicit(&s->dead, memory_order_acquire)) return false;
+    uint64_t now = mono_ns();
+    if (s->gpu_recover_window_ns == 0uLL || now >= s->gpu_recover_window_ns + 10000000000uLL) {
+        s->gpu_recover_window_ns = now;
+        s->gpu_recover_count = 0u;
+    }
+    s->gpu_recover_count++;
+    if (s->gpu_recover_count > 3u) {
+        fprintf(stderr, "ui linux: GPU device lost repeatedly; closing window cleanly\n");
+        shell_die(s);
+        return false;
+    }
+    ui_gpu_destroy(s->gpu);
+    s->gpu = NULL;
+    if (s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
+    float es = effective_scale(s);
+    if (s->kind == UI_SURFACE_HEADLESS) {
+        s->gpu = ui_gpu_create(NULL, s->w_pt, s->h_pt, es);
+        if (s->gpu) resize_gpu_for_shell(s);
+    } else if (s->kind == UI_SURFACE_WAYLAND) {
+        if (s->wl_dpy && s->wl_surf) {
+            UiSurface surf = { UI_SURFACE_WAYLAND, s->wl_dpy, s->wl_surf, 0u };
+            s->gpu = ui_gpu_create(&surf, s->w_pt, s->h_pt, es);
+            if (s->gpu) resize_gpu_for_shell(s);
+        }
+    } else if (s->kind == UI_SURFACE_XCB) {
+        if (s->xcb && s->xwin != XCB_WINDOW_NONE && !xcb_connection_has_error(s->xcb)) {
+            UiSurface surf = { UI_SURFACE_XCB, s->xcb, NULL, s->xwin };
+            s->gpu = ui_gpu_create(&surf, s->w_pt, s->h_pt, es);
+            if (s->gpu) {
+                if (s->x11_w_px > 0u && s->x11_h_px > 0u) {
+                    ui_gpu_resize_px(s->gpu, s->w_pt, s->h_pt, s->x11_w_px, s->x11_h_px, es);
+                } else {
+                    resize_gpu_for_shell(s);
+                }
+            }
+        }
+    }
+    if (!s->gpu) {
+        fprintf(stderr, "ui linux: could not make the GPU renderer again after a device loss\n");
+        shell_die(s);
+        return false;
+    }
+    if (s->gpu_transparent) ui_gpu_enable_transparency(s->gpu);
+    ui_gpu_set_theme(s->gpu, s->theme_light);
+    for (uint32_t f = 0; s->saved_faces && f < UI_FACE_SLOTS; f++) {
+        LinuxSavedFace *sf = &s->saved_faces[f];
+        if (sf->used) (void)ui_gpu_register_face(s->gpu, f, sf->spec, sf->spec_len, sf->weight);
+    }
+    s->gpu_epoch++;
+    fprintf(stderr, "ui linux: recovered GPU renderer after device loss (epoch %llu)\n",
+            (unsigned long long)s->gpu_epoch);
+    ui_linux_request_repaint(s);
+    return true;
+}
+
 // The HostEvent key code of a named key (pkg/ui/shell_core.blood's mac_key reads the same table):
 // Tab 9, Enter 13, Escape 27, Backspace 127, Space 32, arrows 0xF700..0xF703, function keys
 // 0xF704..0xF70F (F1..F12), and navigation/edit keys 0xF727..0xF72D (Insert, Delete, Home, End,
@@ -1189,6 +1249,7 @@ uint64_t blood_linux_open_kind(uint64_t w, uint64_t h, const uint8_t *title, uin
     }
     if (s->is_panel && (s->kind == UI_SURFACE_WAYLAND || s->x11_argb_colormap)) {
         ui_gpu_enable_transparency(s->gpu);
+        s->gpu_transparent = true;
     }
     ui_gpu_set_theme(s->gpu, s->theme_light);
     uint64_t handle = ui_host_table_alloc(&g_shells, s);
@@ -2091,6 +2152,8 @@ static uint64_t present_scene(
     linux_oob_filter_free(&oob_owned);
     // No frame, no commit: the compositor will never answer this request.
     if (us == 0 && s->kind == UI_SURFACE_WAYLAND) wayland_drop_frame(s);
+    // The device died under the frame: make the renderer anew, and the next frame draws again.
+    if (us == 0uLL && s->gpu && ui_gpu_is_device_lost(s->gpu)) (void)linux_recover_gpu(s);
     if (us > 0) s->wl_scale_pending = false;
     if (s->kind == UI_SURFACE_WAYLAND && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) {
         shell_die(s);
@@ -2160,13 +2223,64 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host) {
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu || face > 255u) return 0;
-    return ui_gpu_register_face(s->gpu, (uint32_t)face, spec, spec_len, (uint32_t)(weight > 3u ? 3u : weight)) ? 1u : 0u;
+    uint32_t w = (uint32_t)(weight > 3u ? 3u : weight);
+    if (!ui_gpu_register_face(s->gpu, (uint32_t)face, spec, spec_len, w)) return 0;
+    // Kept, so a renderer made again after a device loss knows the face too.
+    if (!s->saved_faces) {
+        s->saved_faces = calloc(UI_FACE_SLOTS, sizeof(*s->saved_faces));
+        if (!s->saved_faces) return 1;
+    }
+    LinuxSavedFace *sf = &s->saved_faces[face];
+    free(sf->spec);
+    sf->spec = NULL;
+    sf->spec_len = 0u;
+    sf->used = false;
+    sf->weight = w;
+    if (spec && spec_len > 0u) {
+        uint8_t *copy = malloc((size_t)spec_len);
+        if (copy) {
+            memcpy(copy, spec, (size_t)spec_len);
+            sf->spec = copy;
+            sf->spec_len = spec_len;
+            sf->used = true;
+        }
+    }
+    return 1;
 }
 
 uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
     BORROW_SHELL(s, host);
     if (!s || !s->gpu || image > UINT32_MAX || w > UINT32_MAX || h > UINT32_MAX) return 0;
-    return ui_gpu_upload_image(s->gpu, (uint32_t)image, rgba, rgba_len, (uint32_t)w, (uint32_t)h);
+    uint32_t id = ui_gpu_upload_image(s->gpu, (uint32_t)image, rgba, rgba_len, (uint32_t)w, (uint32_t)h);
+    // While inside an upload batch, defer GPU recovery until batch end so the whole batch fails
+    // atomically instead of mixing old and new renderer handles mid-batch.
+    if (id == 0u && s->gpu && ui_gpu_is_device_lost(s->gpu) && !ui_gpu_in_upload_batch(s->gpu)) {
+        (void)linux_recover_gpu(s);
+    }
+    return id;
+}
+
+// Batching a frame's image uploads: begin, pack every image into chunked staging memory, then let
+// the 0 submit them all through one command buffer. Answers 1 when the batch reached the queue.
+uint64_t blood_linux_image_batch(uint64_t host, uint64_t begin) {
+    BORROW_SHELL(s, host);
+    if (!s || !s->gpu) return 0;
+    if (begin != 0u) { ui_gpu_upload_batch_begin(s->gpu, begin); return 1u; }
+    if (ui_gpu_upload_batch_end(s->gpu)) return 1u;
+    if (s->gpu && ui_gpu_is_device_lost(s->gpu)) (void)linux_recover_gpu(s);
+    return 0;
+}
+
+uint64_t blood_linux_gpu_epoch(uint64_t host) {
+    BORROW_SHELL(s, host);
+    return s ? s->gpu_epoch : 0u;
+}
+
+uint64_t blood_linux_gpu_force_lost(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || !s->gpu) return 0;
+    ui_gpu_force_device_lost(s->gpu);
+    return 1;
 }
 
 uint64_t blood_linux_image_release(uint64_t host, uint64_t image) {
@@ -2261,6 +2375,11 @@ static void destroy_shell(LinuxShell *s, bool save_png) {
     free(s->icon_runs);
     free(s->icon_text);
     free(s->icon_clips);
+    if (s->saved_faces) {
+        for (uint32_t i = 0u; i < UI_FACE_SLOTS; i++) free(s->saved_faces[i].spec);
+        free(s->saved_faces);
+        s->saved_faces = NULL;
+    }
 #if UI_LINUX_HAS_TEXT_INPUT
     ui_ime_buf_free(&s->ime_preedit);
     ui_ime_buf_free(&s->ti_preedit_pend);
@@ -2966,6 +3085,23 @@ uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, u
 
 uint64_t blood_linux_image_release(uint64_t host, uint64_t image) {
     (void)host; (void)image;
+    errno = ENOSYS;
+    return 0;
+}
+
+uint64_t blood_linux_image_batch(uint64_t host, uint64_t begin) {
+    (void)host; (void)begin;
+    errno = ENOSYS;
+    return 0;
+}
+
+uint64_t blood_linux_gpu_epoch(uint64_t host) {
+    (void)host;
+    return 0;
+}
+
+uint64_t blood_linux_gpu_force_lost(uint64_t host) {
+    (void)host;
     errno = ENOSYS;
     return 0;
 }

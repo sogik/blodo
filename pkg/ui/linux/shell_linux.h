@@ -94,6 +94,14 @@ typedef struct LinuxPosts {
     uint64_t  quit_pending_ns;
 } LinuxPosts;
 
+// A face the app registered, kept so a renderer made again after a device loss knows it too.
+typedef struct {
+    bool      used;
+    uint32_t  weight;
+    uint8_t  *spec;
+    uint64_t  spec_len;
+} LinuxSavedFace;
+
 typedef struct LinuxShell {
     UiSurfaceKind kind;
     UiGpu        *gpu;
@@ -294,6 +302,13 @@ typedef struct LinuxShell {
 #endif
 
     bool      theme_light;
+    // Whether the renderer shows a transparent background, restored with the faces after a loss.
+    bool      gpu_transparent;
+    // How many times the renderer was made anew, and how often that happened in a row lately.
+    uint64_t          gpu_epoch;
+    uint32_t          gpu_recover_count;
+    uint64_t          gpu_recover_window_ns;
+    LinuxSavedFace   *saved_faces;
 
     // Reusable per-shell scratch buffers for lowering IconRun entries into TextRuns.
     TextRun  *icon_runs;

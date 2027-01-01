@@ -43,6 +43,10 @@ priv const PRINTS_BYTES: u64 = 64_000_000u64
 priv const PRINTS_WAIT: u64 = 5_000u64 * MS
 /// The most that are wanted at once, however large the screen is. The graphics card has room for 1024.
 priv const WANTED_MOST: u64 = 1_000u64
+/// How many pictures reach the graphics card in one frame, and how many bytes with them. The rest
+/// wait for the next frame, so a burst never holds the drawing of one up for long.
+priv const UPLOAD_BUDGET_COUNT: u64 = 16u64
+priv const UPLOAD_BUDGET_BYTES: u64 = 4_000_000u64
 
 /// Whether something can be seen of a file that is called so.
 fn has_looks(name: [u8]) -> bool {
@@ -177,6 +181,7 @@ fn App.printed(mut a: App, move model: Model, move made: Option<image.Image>) ->
     }
     a.prints.made.insert(move path, move p)
     a.trim_prints()
+    a.schedule_trim()
     a.settings.grid
 }
 
@@ -189,6 +194,7 @@ fn App.no_looks(mut a: App, move model: Model) -> bool {
     a.prints.drop(path)
     a.prints.made.insert(move path, Print { model: move model, used: a.now })
     a.trim_prints()
+    a.schedule_trim()
     a.settings.grid
 }
 
@@ -263,30 +269,138 @@ fn App.trim_prints(mut a: App) {
     a.prints.trim(ranks)
 }
 
-/// Takes to the graphics card what has come, and out of it what nobody keeps.
-fn hang_prints(mut sh: ui.Window, mut a: App, trace: bool) needs { ui.WindowHost, std.sys.Stdio } {
-    for id in std.mem.replace(mut a.prints.gone, []) { sh.release_image(id) }
-    if a.prints.fresh == 0u64 { return }
+/// Takes to the graphics card what has come, and out of it what nobody keeps. At most a frame's
+/// budget of pictures go at a time, all of them batched into one submission. True if any picture
+/// reached the card or more remain waiting, so the window draws again.
+fn hang_prints(mut sh: ui.Window, mut a: App, trace: bool) -> bool needs { ui.WindowHost, Desktop, std.sys.Stdio } {
+    let dropped = std.mem.replace(mut a.prints.gone, [])
+    let had_gone = dropped.len() > 0u64
+    for id in move dropped { sh.release_image(id) }
+    if had_gone { a.schedule_trim() }
+    let host = sh.host_handle()
+    a.hang_prints_with(
+        trace,
+        { hint => Desktop.image_batch(host, hint) },
+        { points, w, h => sh.upload_image(points, w, h) },
+        { => Desktop.image_batch(host, 0u64) },
+    )
+}
+
+/// Core budgeted and batched thumbnail upload step, decoupled from the window host for unit tests.
+fn App.hang_prints_with(
+    mut a: App,
+    trace: bool,
+    begin: |u64| -> u64 from { begin },
+    upload: |[u8], u64, u64| -> ui.ImageId from { upload },
+    end: || -> u64 from { end },
+) -> bool needs { std.sys.Stdio } {
+    if a.prints.fresh == 0u64 { return false }
     let began = if trace { std.perf.now_ns() } else { 0u64 }
     let attempts: u64 = 0u64
     let failed: u64 = 0u64
+    let bytes: u64 = 0u64
+    let deferred: u64 = 0u64
+    let staged: Vec<(std.path.OsPath, ui.ImageId)> = []
     a.prints.fresh = 0u64
     let now = a.now
     let freed: u64 = 0u64
-    a.prints.made.for_each_mut({ _path, mut p =>
-        if p.points.len() > 0u64 {
-            let id = sh.upload_image(p.points, p.w, p.h)
-            if trace {
-                attempts += 1u64
-                if id.is_none() { failed += 1u64 }
-            }
+    // Size the batch staging buffer to what this frame will actually upload, and skip batching for
+    // a single picture so small frames avoid extra staging overhead.
+    let (planned, hint_bytes) = a.prints.upload_plan()
+    let batching = planned > 1u64
+    if batching { let _ = begin(std.num.max(hint_bytes, 2u64)) }
+    a.prints.made.for_each_mut({ path, mut p =>
+        if p.points.len() == 0u64 { return }
+        let size = p.w * p.h * 4u64
+        // A frame starts with one picture however large it is, then stops before exceeding its budget.
+        if attempts > 0u64 && (attempts >= UPLOAD_BUDGET_COUNT || bytes + size > UPLOAD_BUDGET_BYTES) {
+            deferred += 1u64
+            return
+        }
+        let id = upload(p.points, p.w, p.h)
+        attempts += 1u64
+        bytes += size
+        if id.is_none() {
+            failed += 1u64
+            freed += p.take_upload(id, now)
+        } else if batching {
+            // Defer committing `id` until batch submission succeeds so a failed flush preserves
+            // prior failure backoff (`poor`).
+            staged.push((path.clone(), id))
+        } else {
             freed += p.take_upload(id, now)
         }
     })
+    let drew = !batching && attempts > failed
+    if batching {
+        let batch_ok = end() != 0u64
+        if !batch_ok { failed += staged.len() }
+        if batch_ok && staged.len() > 0u64 { drew = true }
+        freed += a.prints.commit_batch(staged, batch_ok, now)
+    }
     if trace && attempts > 0u64 {
         std.sys.Stdio.eprintln("${took_text(std.perf.now_ns() - began)} for $attempts thumbnail uploads ($failed failed)")
     }
     if freed > 0u64 { a.prints.held = a.prints.held.saturating_sub(freed) }
+    a.prints.fresh = deferred
+    a.schedule_trim()
+    drew || a.prints.fresh > 0u64
+}
+
+/// Counts how many pending thumbnails fit this frame's upload budget and their padded staging size.
+priv fn Prints.upload_plan(p: Prints) -> (u64, u64) {
+    let planned: u64 = 0u64
+    let planned_bytes: u64 = 0u64
+    let hint_bytes: u64 = 0u64
+    for i in 0u64..p.made.len() {
+        let item = p.made.values_view()[i]
+        if item.points.len() == 0u64 { continue }
+        let size = item.w * item.h * 4u64
+        if planned >= UPLOAD_BUDGET_COUNT { break }
+        if planned > 0u64 && planned_bytes + size > UPLOAD_BUDGET_BYTES { continue }
+        planned += 1u64
+        planned_bytes += size
+        let bpr = (item.w * 4u64 + 255u64) & ~255u64
+        hint_bytes += (bpr * item.h + 255u64) & ~255u64
+    }
+    (planned, hint_bytes)
+}
+
+/// Commits staged batched uploads once submission succeeds, or rolls them back preserving prior
+/// exponential failure backoff when submission fails. Returns bytes freed from `held`.
+fn Prints.commit_batch(mut p: Prints, staged: Vec<(std.path.OsPath, ui.ImageId)>, ok: bool, now: u64) -> u64 {
+    if staged.len() == 0u64 { return 0u64 }
+    let freed: u64 = 0u64
+    p.made.for_each_mut({ path, mut item =>
+        for i in 0u64..staged.len() {
+            if staged[i].0 == path {
+                freed += item.take_upload(if ok { staged[i].1 } else { ui.ImageId.none() }, now)
+                break
+            }
+        }
+    })
+    freed
+}
+
+/// The graphics card was lost and made anew: what it had is gone. Pictures it already held have
+/// nothing left to upload, so they go and are asked for again when visible; those still waiting
+/// keep what they have and only lose their image id. The Quick Look canvas goes with them.
+pub fn App.gpu_reset(mut a: App) {
+    a.prints.gone.clear()
+    let lost: Vec<std.path.OsPath> = []
+    for i in 0u64..a.prints.made.len() {
+        let p = a.prints.made.values_view()[i]
+        if !p.id.is_none() && p.points.len() == 0u64 { lost.push(p.model.path.clone()) }
+    }
+    for path in lost {
+        if a.prints.made.remove(path) is .Some(old) {
+            a.prints.held = a.prints.held.saturating_sub(old.w * old.h * 4u64)
+        }
+    }
+    a.prints.made.for_each_mut({ _path, mut p => if p.points.len() > 0u64 { p.id = ui.ImageId.none() } })
+    a.lens.canvas = ui.ImageId.none()
+    a.lens.hung = 0u64
+    a.lens.rolled = false
 }
 
 /// Lets go of what was waiting for the graphics card, once it has it or once it could not take it. A
@@ -311,13 +425,29 @@ fn Print.take_upload(mut p: Print, id: ui.ImageId, now: u64) -> u64 {
 
 // Making them
 
-/// How many are at work at once, and how many videos each of them takes together.
+/// How many are at work at once, how many of them may decode videos together, and how many videos
+/// each reel takes at once.
 pub const PRINTERS: u64 = 3u64
+pub const VIDEO_PRINTERS: u64 = 2u64
 priv const REEL: u64 = 8u64
 
 /// What the window wants now, and what is being made of it. Those that are `alone` could not be made
-/// along with others.
-struct Wall { wanted: Vec<Model> = [], making: Vec<Model> = [], alone: Vec<Model> = [] }
+/// along with others. `making_job` runs parallel to `making`, holding a non-zero job id for active
+/// video decodes (0 for photos/other) so video concurrency stays capped independently from photos.
+struct Wall { wanted: Vec<Model> = [], making: Vec<Model> = [], making_job: Vec<u64> = [], next_job: u64 = 0u64, alone: Vec<Model> = [] }
+
+priv fn Wall.video_busy(w: Wall) -> u64 {
+    let n: u64 = 0u64
+    let len = w.making_job.len()
+    for i in 0u64..len {
+        let job = w.making_job[i]
+        if job == 0u64 { continue }
+        let dup = false
+        for j in 0u64..i { if w.making_job[j] == job { dup = true; break } }
+        if !dup { n += 1u64 }
+    }
+    n
+}
 
 priv fn Wall.wants_any(w: Wall, some: Vec<Model>) -> bool {
     for m in some { if w.wanted.contains(m) { return true } }
@@ -338,17 +468,31 @@ fn Line.want(l: Line, move models: Vec<Model>) {
 priv fn Line.ring(l: Line, n: u64) { for _i in 0u64..std.num.min(n, PRINTERS) { let _ = l.rings.send(true) } }
 
 /// The next one that nobody is making. If it is a video, also those after it, as many as go together.
-fn Line.take_models(l: Line) -> Vec<Model> {
+/// When `video_cap` workers are already decoding videos, videos are skipped so remaining workers keep
+/// decoding photos and documents.
+fn Line.take_models(l: Line, video_cap: u64 = VIDEO_PRINTERS, reel_cap: u64 = REEL) -> Vec<Model> {
     l.wall.with({ mut w =>
         let out: Vec<Model> = []
+        let videos_full = w.video_busy() >= video_cap
         for m in w.wanted {
             if w.making.contains(m) { continue }
-            let film = file_icon(leaf(m.path), 0u8) == ICON_VIDEO && !w.alone.contains(m)
+            let is_video = file_icon(leaf(m.path), 0u8) == ICON_VIDEO
+            if is_video && out.len() == 0u64 && videos_full { continue }
+            let film = is_video && !w.alone.contains(m)
             if out.len() > 0u64 && !(film && m.room == out[0u64].room) { continue }
             out.push(m.clone())
-            if !film || out.len() == REEL { break }
+            if !film || out.len() == reel_cap { break }
         }
-        for m in out { w.making.push(m.clone()) }
+        if out.len() > 0u64 {
+            let job = if file_icon(leaf(out[0u64].path), 0u8) == ICON_VIDEO {
+                w.next_job += 1u64
+                w.next_job
+            } else { 0u64 }
+            for m in out {
+                w.making.push(m.clone())
+                w.making_job.push(job)
+            }
+        }
         out
     })
 }
@@ -356,10 +500,25 @@ fn Line.take_models(l: Line) -> Vec<Model> {
 /// Leaves one that was being made. One that was not `done`, because nobody wanted it, may be wanted
 /// again by now.
 fn Line.leave_model(l: Line, m: Model, done: bool) {
-    l.wall.with({ mut w =>
-        w.making.retain({ o => o != m })
+    let wake = l.wall.with({ mut w =>
+        let job: u64 = 0u64
+        let i: u64 = 0u64
+        while i < w.making.len() {
+            if w.making[i] == m {
+                job = w.making_job[i]
+                let _ = try { let _ = w.making.remove(i)?; let _ = w.making_job.remove(i)?; true } catch { _ => false }
+                break
+            }
+            i += 1u64
+        }
         if done { w.wanted.retain({ o => o != m }) }
+        if job == 0u64 || w.making_job.contains(job) { return false }
+        for want in w.wanted {
+            if !w.making.contains(want) && file_icon(leaf(want.path), 0u8) == ICON_VIDEO { return true }
+        }
+        false
     })
+    if wake { l.ring(1u64) }
 }
 
 /// Whether a sight could not be made because the way to do it is not ready now: its program is
@@ -370,11 +529,11 @@ priv fn poor_way(s: Sight) -> bool {
 }
 
 /// Makes small pictures until the line is hung up. Several of these run.
-pub fn printer(l: Line, trace: bool = false) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process, std.sys.Stdio } {
+pub fn printer(l: Line, trace: bool = false, video_cap: u64 = VIDEO_PRINTERS, reel_cap: u64 = REEL) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.Process, std.sys.Stdio } {
     while true {
         let _ = try { l.rings.recv()? } catch { _ => return }
         loop {
-            let some = l.take_models()
+            let some = l.take_models(video_cap, reel_cap)
             if some.is_empty() { break }
             // In this order, so that `look_away` never misses one that has just begun.
             let _ = l.looking.fetch_add(1u64, .SeqCst)

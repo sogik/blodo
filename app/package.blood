@@ -26,6 +26,8 @@ Package {
             "blood_linux_drag_state"
             "blood_linux_files_held"
             "blood_linux_files_read"
+            "blood_linux_gpu_epoch"
+            "blood_linux_image_batch"
             "blood_linux_stage_files"
             "blood_linux_title_colors"
             "blood_linux_title_recolor"

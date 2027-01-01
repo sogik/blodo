@@ -34,6 +34,8 @@ priv const REST: u64 = 60u64 * MS
 priv const SETTLE: u64 = 80u64 * MS
 /// A wheel notch comes in bursts too: the grid waits for the end of one before asking for pictures.
 priv const ZOOM_WAIT: u64 = 150u64 * MS
+/// Wait briefly after thumbnail bursts or closing Quick Look before returning freed heap pages.
+pub const TRIM_WAIT: u64 = 250u64 * MS
 priv const NOTE_FOR: u64 = 6_000u64 * MS
 /// `ESTALE`: a server forgot the folder.
 priv const STALE: i32 = 116
@@ -74,6 +76,8 @@ pub enum Want {
     CancelConnect { id: u64 }
     /// Replies to an interactive remote authentication or host-key prompt.
     AuthReply { answer: AuthAnswer }
+    /// Returns idle freed heap pages to the operating system.
+    Trim
 }
 
 /// An in-flight connection to a remote server.
@@ -272,6 +276,8 @@ pub struct App {
     panel_size: f32 = PANEL_DEFAULT
     /// When the scale of the grid stops changing and its pictures are wanted again, or 0.
     zoom_at: u64 = 0u64
+    /// When freed heap pages from thumbnail bursts or Quick Look should be returned, or 0.
+    trim_at: u64 = 0u64
     /// The desktop has light windows, and the watch that says when that changes.
     day: bool = false
     /// The colours that it gives, if it gives any.
@@ -1569,6 +1575,14 @@ pub fn App.tick(mut a: App, dt: u64) -> bool {
     }
     // The wheel stopped: the pictures of the new scale are wanted.
     if a.zoom_at != 0u64 && a.now >= a.zoom_at { a.zoom_at = 0u64 }
+    if a.trim_at != 0u64 && a.now >= a.trim_at {
+        if a.prints.due.len() > 0u64 || a.prints.fresh > 0u64 {
+            a.trim_at = a.now + TRIM_WAIT
+        } else {
+            a.trim_at = 0u64
+            a.wants.push(.Trim)
+        }
+    }
     let (pushed, push) = a.carry_push(dt)
     if a.moving() || push != 0.0 { dirty = true }
     a.in_both({ mut a =>
@@ -1712,12 +1726,20 @@ priv fn App.moments(a: App) -> Vec<u64> {
     out
 }
 
+/// Schedules a deferred heap trim after thumbnail work settles or Quick Look closes.
+fn App.schedule_trim(mut a: App) {
+    a.trim_at = a.now + TRIM_WAIT
+}
+
 /// The nanoseconds until `tick` has something to do.
 pub fn App.due(a: App) -> u64 {
+    // Pictures that have come wait for the graphics card: the next frame hands them over.
+    if a.prints.fresh > 0u64 { return 0u64 }
     if a.moving() { return 0u64 }
     let at = a.pane.next()
     if a.other is .Some(p) { at = std.num.min(at, p.next()) }
     if a.zoom_at != 0u64 { at = std.num.min(at, a.zoom_at) }
+    if a.trim_at != 0u64 { at = std.num.min(at, a.trim_at) }
     if a.note is .Some(n) { at = std.num.min(at, n.until) }
     for m in a.moments() { if a.now < m { at = std.num.min(at, m) } }
     if a.errands.len() > 0u64 { at = std.num.min(at, a.now + 80u64 * MS) }
