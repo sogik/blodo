@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          dnf install -y copr-cli unzip
+          # gh is not in the base image, and this step reads the release run with it.
+          dnf install -y copr-cli unzip gh curl
           # The release run of the tag keeps the SRPM as an artifact, so the release itself only
           # carries what a person installs. Artifacts expire with the Actions retention: a
           # dispatch over an old tag fails here and the Release workflow must be run again.
