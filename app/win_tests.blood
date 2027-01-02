@@ -281,7 +281,8 @@ test "Windows pointer: middle opens behind, right opens the menu, capture cancel
         assert w.focused() == explorer.list_id(a.right)
 
         // Pointer-only cancel releases a TextField pointer drag without clearing IME preedit,
-        // while a genuine keyboard blur (mods == 0) still clears preedit.
+        // while a genuine keyboard blur (mods == 0) still clears preedit — through both handle()
+        // and pointer_event().
         let f = ui.TextField {}
         f.set("hola")
         f.press(0u64, 10.0, false, 1_000u64)
@@ -292,6 +293,16 @@ test "Windows pointer: middle opens behind, right opens the menu, capture cancel
         let kb_blur = host_event(ui.engine.EV_BLUR, 0u32, 0, 0)
         assert f.handle(0u64, kb_blur) is .Handled
         assert f.marked_line == ""
+
+        let vp = ui.Rect.new(0.0, 0.0, 200.0, 28.0)
+        f.press(0u64, 10.0, false, 2_000u64)
+        f.preedit("ni", 0u64, 2u64)
+        assert f.pointer_event(vp, ptr_cancel)
+        assert !f.pointer.down && f.marked_line == "nihola"
+        f.press(0u64, 10.0, false, 3_000u64)
+        f.preedit("ni", 0u64, 2u64)
+        assert f.pointer_event(vp, kb_blur)
+        assert !f.pointer.down && f.marked_line == ""
     }
 }
 

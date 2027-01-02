@@ -128,7 +128,7 @@ pub fn TextField.pointer_event(mut f: TextField, viewport: ui.Rect, ev: ui.engin
     }
     if !f.pointer.down { return false }
     if ev.kind == ui.engine.EV_BLUR {
-        f.release()
+        if (ev.mods & ui.engine.BLUR_POINTER_ONLY) != 0u32 { f.release() } else { f.blur() }
         return true
     }
     if ev.kind == ui.engine.EV_UP {
