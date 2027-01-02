@@ -171,6 +171,10 @@ pub struct ChromeTexts {
     /// would go into.
     carry_move: str
     carry_copy: str
+    /// The video of the card, and where it is in it.
+    play: str
+    pause: str
+    seek: str
 }
 
 /// How a name is refused before anything uses it. They sit in a group of their own because what

@@ -1158,3 +1158,108 @@ test "scrolling identically named palette rows while holding one never activates
     assert a.pane.tab == start_tab
     assert w.focused() == commands_field_id()
 }
+
+test "the card of a video has controls that work, and no other card has them" {
+    let a = opened(["a.mp4", "b.png"])
+    let _ = a.resize(ui.Size { w: 1_200.0, h: 760.0 })
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = show(mut a, "a.mp4", film_long_for(a, 1_280u64, 720u64, 30_000u64))
+    assert a.has_film_controls()
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let bar = ui.key("root").child("preview").child("film_place").child("film_controls")
+    let row = bar.child("film_bar")
+    assert w.rect_of(bar) is .Some(_)
+    assert w.rect_of(row.child("film_play")) is .Some(_)
+    assert w.rect_of(row.child("film_slider")) is .Some(_)
+    assert w.rect_of(row.child("film_time")) is .Some(_)
+    // The pointer says both can be pressed.
+    assert cursor_on(mut a, mut w, mut sh, row.child("film_play")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, row.child("film_slider")) is .Pointer
+    // The button stops it, and begins it again.
+    let .Some((px, py)) = middle_of(w, row.child("film_play")) else { assert false; return }
+    w.input(mut a, .Move { x: px, y: py })
+    w.input(mut a, .Down { x: px, y: py })
+    w.input(mut a, .Up { x: px, y: py })
+    assert a.lens.film_paused && a.lens.film == 0u64
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some((px, py)) = middle_of(w, row.child("film_play")) else { assert false; return }
+    w.input(mut a, .Move { x: px, y: py })
+    w.input(mut a, .Down { x: px, y: py })
+    w.input(mut a, .Up { x: px, y: py })
+    assert !a.lens.film_paused && a.lens.film_dirty
+    // The slider takes it further on, and back again, as it is dragged.
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    let sy = sr.y + sr.h / 2.0
+    let far = sr.x + sr.w * 0.8
+    w.input(mut a, .Move { x: far, y: sy })
+    w.input(mut a, .Down { x: far, y: sy })
+    w.input(mut a, .Move { x: far, y: sy })
+    w.input(mut a, .Up { x: far, y: sy })
+    let later = a.lens.film_pos_ms
+    assert later > 20_000u64 && later <= 30_000u64
+    let near = sr.x + sr.w * 0.2
+    w.input(mut a, .Move { x: near, y: sy })
+    w.input(mut a, .Down { x: near, y: sy })
+    w.input(mut a, .Move { x: near, y: sy })
+    w.input(mut a, .Up { x: near, y: sy })
+    assert a.lens.film_pos_ms < later && a.lens.film_pos_ms < 10_000u64
+    // After dragging the slider, player keys and Space still work even while the slider holds focus.
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Char { ch: 107u32 }, mods: ui.Mods {} })
+    assert a.lens.film_paused
+    w.input(mut a, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods {} })
+    assert !a.lens.film_paused
+    // A picture is not a film, and has no controls.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = show(mut a, "b.png", picture_for(a, 20u64, 10u64))
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(bar) is .None
+    // Space closes the card even if the slider had been focused before.
+    a.key(.Up, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr2) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    w.input(mut a, .Down { x: sr2.x + sr2.w * 0.5, y: sr2.y + sr2.h / 2.0 })
+    w.input(mut a, .Up { x: sr2.x + sr2.w * 0.5, y: sr2.y + sr2.h / 2.0 })
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Space, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    // Enter also opens the file instead of incrementing the focused slider.
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr3) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    w.input(mut a, .Down { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    w.input(mut a, .Up { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    let pos_before_enter = a.lens.film_pos_ms
+    let _ = wishes(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Enter, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    assert pos_before_enter > 0u64 && a.lens.film_pos_ms == pos_before_enter
+    let opened_file = false
+    for want in a.wants { if want is .Ask { what: .Open { .. } } { opened_file = true } }
+    assert opened_file
+    let _ = turn_over(mut a)
+    assert a.lens.film_pos_ms == 0u64
+    // Nor has the panel on the right, which shows the still of a film.
+    a.take(.Panel)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.panel_on() && w.rect_of(bar) is .None
+}
