@@ -53,6 +53,33 @@ priv fn pdf_with(sheets: Vec<(u64, u64, u64)>) -> std.bytes.Bytes {
     bytes_of(out)
 }
 
+
+/// The same, with the dictionary that says who made it.
+priv fn pdf_with_info(sheets: Vec<(u64, u64, u64)>, title: str, author: str) -> std.bytes.Bytes {
+    let out = "%PDF-1.4\n"
+    let starts: Vec<u64> = []
+    let kids = ""
+    for i in 0u64..sheets.len() { kids.push("${3u64 + i * 2u64} 0 R ") }
+    let all: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [ $kids] /Count ${sheets.len()} >>"]
+    for i in 0u64..sheets.len() {
+        let (w, h, turn) = sheets[i]
+        all.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] /Rotate $turn /Contents ${4u64 + i * 2u64} 0 R >>")
+        let draw = "0.9 0 0 rg 0 ${h / 2u64} $w $h re f 0 0 0.9 rg 0 0 $w ${h / 2u64} re f\n"
+        all.push("<< /Length ${draw.len} >>\nstream\n${draw}endstream")
+    }
+    // The dictionary of the document comes after the pages, so none of their numbers move.
+    all.push("<< /Title ($title) /Author ($author) /Producer (blodo) /Creator (pruebas) >>")
+    for i in 0u64..all.len() {
+        starts.push(out.len)
+        out.push("${i + 1u64} 0 obj\n${all[i]}\nendobj\n")
+    }
+    let table = out.len
+    out.push("xref\n0 ${all.len() + 1u64}\n0000000000 65535 f \n")
+    for s in starts { out.push("${"${10_000_000_000u64 + s}"[1u64..11u64]} 00000 n \n") }
+    out.push("trailer << /Size ${all.len() + 1u64} /Root 1 0 R /Info ${all.len()} 0 R >>\nstartxref\n$table\n%%EOF\n")
+    bytes_of(out)
+}
+
 /// The colour of a point of a picture, as one letter.
 priv fn colour_at(p: Picture, x: u64, y: u64) -> str {
     let i = (y * p.image.w.to_u64() + x) * 4u64
@@ -181,6 +208,8 @@ test "a document shows a page of the size of the room, and as it is read" {
             assert (pic.page, pic.pages, pic.image.w.to_u64(), pic.image.h.to_u64()) == (page, 3u64, w, h)
             assert pic.size_in((201u64, 200u64)) == (w, h)
             assert pic.drawn && pic.size_in((402u64, 400u64)) != (w, h)
+            // What pdfinfo said of it came with it, and no program ran twice for it.
+            assert pic.pdf is .Some(m) && m.pages == 3u64 && m.page_w >= 1.0f64
             // The last one lies on its side, a quarter turn to the right: what was above is on the right.
             assert if page == 2u64 { colour_at(pic, 3u64, 50u64) == first && colour_at(pic, w - 4u64, 50u64) == last } else { colour_at(pic, w / 2u64, 3u64) == first && colour_at(pic, w / 2u64, h - 4u64) == last }
         }
@@ -601,5 +630,31 @@ test "seeking to the exact end returns the final scene even when shorter than ha
         }
         std.sys.Clock.sleep(std.time.millis(60))
         assert !runs_with(root)
+    }
+}
+
+test "what pdfinfo says of a document made here" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("pdfinfo") { return }
+        let pdf = pdf_with_info([(300u64, 400u64, 0u64), (300u64, 400u64, 90u64)], "Un documento", "Ana")
+        std.sys.Fs.write("$root/doc.pdf", pdf.view_of().to_vec())?
+        let doc = at(root, "doc.pdf")
+        let meta = try { pdf_meta_of(doc.clone(), { => true })? } catch { Stopped {} => return }
+        let .Some(m) = meta else { assert false; return }
+        assert m.title == "Un documento" && m.author == "Ana"
+        assert m.producer == "blodo" && m.creator == "pruebas"
+        assert m.pages == 2u64 && m.version.len > 0u64
+        assert m.page_w > 290.0f64 && m.page_h > 390.0f64
+        assert m.page_size_text().contains("×")
+        // A file that is not one says nothing.
+        std.sys.Fs.write("$root/nada.pdf", b"no es un pdf\n")?
+        let none = try { pdf_meta_of(at(root, "nada.pdf"), { => true })? } catch { Stopped {} => return }
+        assert none is .None
+        // Nor does a name that is not there.
+        let gone = try { pdf_meta_of(at(root, "nada-de-nada.pdf"), { => true })? } catch { Stopped {} => return }
+        assert gone is .None
     }
 }

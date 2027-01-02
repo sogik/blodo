@@ -89,6 +89,58 @@ pub struct DateTexts {
     other_year: str
 }
 
+/// What the card of properties says, and the drawer of Quick Look.
+@derive(std.Json)
+pub struct PropsTexts {
+    title: str
+    permissions: str
+    info: str
+    kind: str
+    kind_file: str
+    kind_folder: str
+    kind_symlink: str
+    kind_broken_link: str
+    kind_device: str
+    kind_pipe: str
+    kind_socket: str
+    kind_unknown: str
+    size: str
+    on_disk: str
+    location: str
+    link_target: str
+    modified: str
+    accessed: str
+    changed: str
+    created: str
+    owner: str
+    group: str
+    xattrs: str
+    volume: str
+    free_space: str
+    pdf: str
+    pdf_pages: str
+    pdf_page_size: str
+    pdf_title: str
+    pdf_author: str
+    pdf_subject: str
+    pdf_producer: str
+    pdf_creator: str
+    pdf_version: str
+    pdf_encrypted: str
+    read: str
+    write: str
+    execute: str
+    owner_column: str
+    group_column: str
+    others: str
+    read_only: str
+    permissions_button: str
+    close: str
+    many: str
+    contents: str
+    tally: str
+}
+
 /// What undo says. Apart from the rest because Blood makes no JSON of a struct with many more fields
 /// than `Texts` has.
 @derive(std.Json)
@@ -151,6 +203,8 @@ pub struct AuthTexts {
 /// struct with many more fields than `Texts` has.
 @derive(std.Json)
 pub struct ChromeTexts {
+    /// The sheet of the keys.
+    keys_title: str
     /// One pane or two.
     panes: str
     /// The panel on the right, with what is under the cursor.
@@ -199,6 +253,7 @@ pub struct Texts {
 
     numbers: NumberTexts
     dates: DateTexts
+    props: PropsTexts
 
     // Keys, as the menu calls them
 
@@ -407,9 +462,6 @@ pub struct Texts {
     hide: str
     show: str
 
-    // The sheet of the keys
-
-    keys_title: str
 
     // What the foot offers: the entries in rows, or side by side
 

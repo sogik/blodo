@@ -2,7 +2,7 @@
 namespace explorer
 
 @derive(Copy, Eq, Show)
-pub enum Act { Open, OpenTab, Preview, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, NewFile, Terminal, TerminalIn, Connect, Unmount, Trash, Restore, Erase, EraseAll, Settings, Help }
+pub enum Act { Open, OpenTab, Preview, Properties, Reveal, Copy, Cut, Paste, CopyOver, MoveOver, Rename, Pack, Unpack, CopyPath, Like, NewFolder, NewFile, Terminal, TerminalIn, Connect, Unmount, Trash, Restore, Erase, EraseAll, Settings, Help }
 
 /// An entry of the menu. `gap` leaves a space before it.
 pub struct Item { act: Act, label: str, keys: str, on: bool, gap: bool = false }
@@ -25,6 +25,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
         return [
             Item { act: .Restore, label: a.t.restore.clone(), keys: a.t.key_enter.clone(), on: some }
             Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: some }
+            Item { act: .Properties, label: a.t.props.title.clone(), keys: "alt ${a.t.key_enter}", on: some }
             Item { act: .Erase, label: a.t.erase.clone(), keys: a.t.key_delete.clone(), on: some, gap: true }
             Item { act: .EraseAll, label: a.t.erase_all.clone(), keys: "", on: a.pane.page.list.len() > 0u64 }
         ]
@@ -35,6 +36,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
             Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "", on: true }
             Item { act: .TerminalIn, label: a.t.terminal.clone(), keys: "", on: true }
             Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
+            Item { act: .Properties, label: a.t.props.title.clone(), keys: "alt ${a.t.key_enter}", on: true }
             Item { act: .Unpack, label: a.t.unpack_there.clone(), keys: "${a.t.key_ctrl} e", on: true }
             Item { act: .Reveal, label: a.t.reveal.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: a.pane.count == 1u64 }
             Item { act: .Copy, label: a.t.copy.clone(), keys: "${a.t.key_ctrl} c", on: true, gap: true }
@@ -63,9 +65,10 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
             Item { act: .Terminal, label: a.t.terminal.clone(), keys: "f4", on: true, gap: true }
             Item { act: .Connect, label: a.t.remote.connect.clone(), keys: "", on: true }
             Item { act: .CopyPath, label: a.t.copy_path.clone(), keys: "", on: true }
+            Item { act: .Properties, label: a.t.props.title.clone(), keys: "alt ${a.t.key_enter}", on: true }
             a.like_item()
             Item { act: .Settings, label: a.t.settings.clone(), keys: "${a.t.key_ctrl} ,", on: true, gap: true }
-            Item { act: .Help, label: a.t.keys_title.clone(), keys: "f1", on: true }
+            Item { act: .Help, label: a.t.chrome.keys_title.clone(), keys: "f1", on: true }
         ]
     }
     let out: Vec<Item> = [
@@ -73,6 +76,7 @@ pub fn App.menu_items(a: App) -> Vec<Item> {
         Item { act: .OpenTab, label: a.t.open_tab.clone(), keys: "${a.t.key_ctrl} ${a.t.key_enter}", on: true }
         Item { act: .TerminalIn, label: a.t.terminal.clone(), keys: "", on: true }
         Item { act: .Preview, label: a.t.preview.clone(), keys: a.t.key_space.clone(), on: true }
+        Item { act: .Properties, label: a.t.props.title.clone(), keys: "alt ${a.t.key_enter}", on: true }
         Item { act: .Unpack, label: a.t.unpack_here.clone(), keys: "${a.t.key_ctrl} e", on: true }
         Item { act: .Copy, label: a.t.copy.clone(), keys: "${a.t.key_ctrl} c", on: true, gap: true }
         Item { act: .Cut, label: a.t.cut.clone(), keys: "${a.t.key_ctrl} x", on: true }
@@ -142,6 +146,7 @@ pub fn App.act(mut a: App, what: Act) {
         .OpenTab => { if about is .Some(path) { a.open_behind(path) } else { a.open_picked_behind() } }
         .Like => a.like(if about is .Some(path) { [path.clone()] } else { a.liked() })
         .Preview => a.preview()
+        .Properties => a.open_properties()
         .Reveal => a.go_to_result()
         .Copy => a.hold(false)
         .Cut => a.hold(true)
@@ -399,6 +404,10 @@ pub fn path_from(text: str, home: std.path.OsPath, here: std.path.OsPath) -> std
 
 /// Escape: leaves whatever is most recent.
 pub fn App.cancel(mut a: App) {
+    if a.mode is .Properties { .. } {
+        a.close_properties()
+        return
+    }
     if a.mode is .Auth { .. } {
         a.auth_cancel()
         return
@@ -522,8 +531,12 @@ pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
         a.settings_key(key, at)
         return
     }
+    if a.mode is .Properties { .. } {
+        a.props_key(key)
+        return
+    }
     if a.mode is .Preview {
-        a.card_key(key)
+        a.card_key(key, mods)
         return
     }
     let last = a.pane.rows.len()
@@ -539,7 +552,12 @@ pub fn App.key(mut a: App, key: ui.KeyIn, mods: ui.Mods) {
         // In the grid there is somebody at each side.
         .Left => { if mods.opt { a.go_back() } else if a.settings.grid { a.step_to(if a.pane.cursor == NONE { last } else { a.pane.cursor }, 1u64, true, mods) } else { a.go_up() } }
         .Right => { if mods.opt { a.go_ahead() } else if a.settings.grid { a.step_to(a.pane.cursor, 1u64, false, mods) } else if a.pane.count == 1u64 && a.pane.page.list.is_dir(a.picks()[0u64]) { a.open_picked() } }
-        .Enter => { if !mods.cmd { a.open_picked() } else if a.finds() { a.go_to_result() } else { a.open_picked_behind() } }
+        .Enter => {
+            if mods.opt && !mods.cmd { a.open_properties() }
+            else if !mods.cmd { a.open_picked() }
+            else if a.finds() { a.go_to_result() }
+            else { a.open_picked_behind() }
+        }
         .Escape => a.cancel()
         .Backspace => {
             if a.pane.query.value.len > 0u64 {

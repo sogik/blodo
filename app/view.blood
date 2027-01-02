@@ -56,6 +56,12 @@ pub enum Msg {
     Dig { on: bool }
     /// Opens the card of the settings.
     Settings
+    /// Opens the card of the properties of what is selected.
+    Properties
+    /// Shows the drawer of details beside the picture of Quick Look, or puts it away.
+    ToggleInfo
+    /// Turns one of the nine boxes of the permissions of the card the other way.
+    PropsToggleBit { bit: u32 }
     Help
     /// The entries as a grid, or as a list.
     ShowAs { grid: bool }
@@ -118,7 +124,7 @@ pub fn query_id(a: App) -> ui.Id { pane_stem(a, a.right).child("bar").child("que
 pub fn path_id(a: App) -> ui.Id { pane_stem(a, a.right).child("bar").child("path") }
 pub fn name_id(right: bool) -> ui.Id { list_id(right).child("name").child("field") }
 /// The menu, the question, the settings or the preview, which take the keyboard while they cover the list.
-pub fn over_id(a: App) -> ui.Id { ui.Id.root().child("root").child(match a.mode { .Menu { .. } => "menu", .Auth { .. } => "auth", .Settings { .. } => "settings", .Help => "help", .Preview => "preview", _ => "confirm" }) }
+pub fn over_id(a: App) -> ui.Id { ui.Id.root().child("root").child(match a.mode { .Menu { .. } => "menu", .Auth { .. } => "auth", .Settings { .. } => "settings", .Properties { .. } => "props", .Help => "help", .Preview => "preview", _ => "confirm" }) }
 
 priv fn fixed(w: f32, h: f32, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style } }
 
@@ -233,6 +239,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .Help => help(a, look, mut v)
             .Commands { at } => palette(a, look, at, mut v)
             .Preview => glass(a, look, mut v)
+            .Properties { props } => props_card(a, look, props, mut v)
             _ => ()
         }
     }
@@ -929,7 +936,7 @@ priv fn foot_contents(a: App, look: Look, mut v: ui.View<Msg>) {
     tool_button(look, "panes", .Panes, a.two(), a.t.chrome.panes, .Split, mut v)
     tool_button(look, "panel", .Panel, a.panel_on(), a.t.chrome.panel, .Panel, mut v)
     group_line(look, "g3", mut v)
-    tool_button(look, "help", .Keys, a.mode is .Help, a.t.keys_title, .Help, mut v)
+    tool_button(look, "help", .Keys, a.mode is .Help, a.t.chrome.keys_title, .Help, mut v)
     tool_button(look, "settings", .Settings, a.mode is .Settings { .. }, a.t.settings, .Settings, mut v)
 }
 
@@ -1166,7 +1173,7 @@ priv fn App.modal_focus(a: App) -> Focus {
     match a.mode {
         .Pack { .. } | .Batch { .. } | .Commands { .. } => .Field
         .Auth { auth } => if auth.has_fields() { .Field } else { .Over }
-        .Menu { .. } | .Confirm { .. } | .Settings { .. } | .Help | .Preview => .Over
+        .Menu { .. } | .Confirm { .. } | .Settings { .. } | .Help | .Preview | .Properties { .. } => .Over
         _ => .List
     }
 }
@@ -1285,6 +1292,9 @@ pub fn App.take(mut a: App, move msg: Msg) {
             a.focus = .Query
         }
         .Settings => a.open_settings()
+        .Properties => a.open_properties()
+        .ToggleInfo => a.toggle_info()
+        .PropsToggleBit { bit } => a.props_toggle_bit(bit)
         .Help => a.open_help()
         .ShowAs { grid } => {
             a.show_as(grid)

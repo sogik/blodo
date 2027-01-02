@@ -33,6 +33,11 @@ pub enum Ask {
     ScanGvfs { root: std.path.OsPath }
     /// Unmounts a verified GVfs share.
     Unmount { path: std.path.OsPath }
+    /// What one entry is, or what several are, for the card of its properties and the drawer of
+    /// Quick Look. `tally` asks for how much a folder holds, which comes later and in parts.
+    Inspect { seq: u64, paths: Vec<std.path.OsPath>, local: bool, in_bin: bool, tally: bool }
+    /// Gives one entry other permissions.
+    Chmod { seq: u64, path: std.path.OsPath, mode: u32 }
 }
 
 pub enum Said {
@@ -88,6 +93,12 @@ pub enum Said {
     AuthPrompt { id: u64, round: u64, request: AuthRequest }
     /// Result of unmounting a GVfs share. `None` means it succeeded; `gen` advances the UI's GVfs generation.
     Unmounted { path: std.path.OsPath, why: Option<RemoteError>, gen: u64 = 0u64 }
+    /// What one entry is, or what the first of several is.
+    Inspected { seq: u64, data: PropsData }
+    /// How far the size of a folder has got. The last one has `done`.
+    PropsTally { seq: u64, files: u64, folders: u64, size: u64, disk_size: u64, done: bool, partial: bool }
+    /// What came of asking for other permissions, and what they are now when the disk still says.
+    PropsChmod { seq: u64, path: std.path.OsPath, mode: Option<u32>, error: i32 }
 }
 
 /// What the card asks to be played, and the size its frames are made.
@@ -210,6 +221,11 @@ pub struct Line {
     glance: std.sync.Atomic<u64>
     /// How many are being answered.
     looking: std.sync.Atomic<u64>
+    /// What the card of properties and the drawer of Quick Look ask, on a thread of their own, so
+    /// that a large folder is counted without holding up the folders that are being browsed.
+    props: std.sync.Channel<Ask>
+    /// The newest question about properties. An older one stops where it is.
+    props_seq: std.sync.Atomic<u64>
     /// The film wanted now, 0 for none, what it is made of, and its newest frame.
     film: std.sync.Atomic<u64>
     films: std.sync.Channel<FilmAsk>
@@ -277,6 +293,8 @@ pub fn Line.new(move bin: std.path.OsPath) -> Line needs { Sys, std.os.Libc } {
         quest: Newest.new()
         glance: std.sync.Atomic.new(0u64)
         looking: std.sync.Atomic.new(0u64)
+        props: std.sync.Channel.unbounded<Ask>()
+        props_seq: std.sync.Atomic.new(0u64)
         film: std.sync.Atomic.new(0u64)
         films: std.sync.Channel.unbounded<FilmAsk>()
         frame: std.sync.Mutex.new<Option<Frame>>(.None)
@@ -305,6 +323,8 @@ pub fn Line.hang_up(l: Line) {
     l.film.store(0u64, .SeqCst)
     for i in 0u64..l.hands.len() { l.hands[i].halt() }
     l.asks.close()
+    let _ = l.props_seq.fetch_add(1u64, .SeqCst)
+    l.props.close()
     l.rings.close()
     l.views.close()
     l.jobs.close()
@@ -318,7 +338,7 @@ pub fn Line.hang_up(l: Line) {
 }
 
 pub fn Line.release(move l: Line) {
-    let Line { asks, views, tasks, jobs, shop, said, finds, near, nets, post, bell, connects, auth_replies, gio_handle, gvfs_shares, kept, pen, wall, rings, films, frame, .. } = move l
+    let Line { asks, views, tasks, jobs, shop, said, finds, near, nets, post, bell, connects, auth_replies, gio_handle, gvfs_shares, kept, pen, wall, rings, films, frame, props, .. } = move l
     let _ = std.sync.Mutex.into_inner(move wall)
     std.sync.Channel.release(move rings)
     std.sync.Channel.release(move films)
@@ -336,6 +356,7 @@ pub fn Line.release(move l: Line) {
     let _ = std.sync.Mutex.into_inner(move gio_handle)
     let _ = std.sync.Mutex.into_inner(move gvfs_shares)
     std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move props)
     std.sync.Channel.release(move views)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move said)
@@ -378,7 +399,9 @@ pub fn Line.forget(l: Line, watch: i32) needs { Sys } {
     if watch >= 0 { let _ = try { let _ = Sys.inotify_rm_watch(l.notify, watch)?; true } catch { _ => false } }
 }
 
-pub fn Line.ask(l: Line, move what: Ask) { let _ = if what is .View { .. } { l.views.send(move what) } else { l.asks.send(move what) } }
+pub fn Line.ask(l: Line, move what: Ask) {
+    let _ = if what is .View { .. } { l.views.send(move what) } else if what is .Inspect { .. } { l.props.send(move what) } else { l.asks.send(move what) }
+}
 
 /// Drops every `View` and every small picture, and gives those who make them a moment to stop the
 /// programs they started, which would go on by themselves.
@@ -470,7 +493,7 @@ priv fn attend(l: Line, asks: std.sync.Channel<Ask>) needs { Sys, Wake, std.os.L
         }
         let nets = l.net_list()
         let net: Option<u64> = match ask {
-            .Folder { path, .. } | .Few { path, .. } | .Ahead { path, .. } | .Open { path } | .Terminal { path } | .View { path, .. } => far_net(path, nets)
+            .Folder { path, .. } | .Few { path, .. } | .Ahead { path, .. } | .Open { path } | .Terminal { path } | .View { path, .. } | .Chmod { path, .. } => far_net(path, nets)
             .Bin { own, .. } => far_net(own, nets)
             .Colours | .Keep => far_net(l.config, nets)
             _ => .None
@@ -537,6 +560,12 @@ fn Line.answer(l: Line, move ask: Ask, far: bool) needs { Sys, Wake, std.os.Libc
                 let list = read_one_bin(l, turn, root, true)
                 if !l.turn.past(turn) { l.say(.MoreBin { turn, page: page_of_one(root, move list, began) }) }
             }
+        }
+        .Inspect { .. } => ()
+        .Chmod { seq, path, mode } => {
+            let error = chmod_entry(path.clone(), mode)
+            let now = mode_now(path.clone())
+            l.say(.PropsChmod { seq, path, mode: now, error })
         }
         .Links { turn, at, paths } => {
             let meta: Vec<Meta> = []

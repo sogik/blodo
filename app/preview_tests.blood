@@ -1126,3 +1126,31 @@ test "the keys of a player pause and play the video of the card" {
     a.key(.Space, PLAIN_KEYS)
     assert a.mode is .Browse
 }
+
+test "a document says who made it and how large its pages are, in the panel" {
+    let a = looking(["a.pdf"])
+    let _ = a.look_closer()
+    let _ = show(mut a, "a.pdf", .Picture { pic: Picture { image: image.Image { w: 10u32, h: 10u32, pixels: Vec.filled<u8>(400u64, 1u8) }, w: 100u64, h: 200u64, page: 0u64, pages: 4u64, pdf: .Some(PdfMeta { title: "Un documento", author: "Ana", pages: 4u64, page_w: 595.276f64, page_h: 841.89f64, paper: "A4" }) } })
+    let lines = a.panel_lines(0u64)
+    let title = false
+    let size = false
+    for (text, _) in lines {
+        if text.contains("Un documento") { title = true }
+        if text.contains("pt") && text.contains("A4") { size = true }
+    }
+    assert title && size
+    // What it says is the size of the page, not of the picture.
+    assert lines.len() <= PANEL_LINES.to_u64() + 1u64
+}
+
+test "the drawer of details takes its room from the picture only when there is a wide window" {
+    let a = looking(["a.png"])
+    let _ = a.look_closer()
+    let wide = a.room()
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    let _ = a.resize(ui.Size { w: 1_180.0, h: 760.0 })
+    assert a.info_w() == INFO_W
+    assert a.room().0 < wide.0
+    let _ = a.resize(ui.Size { w: 620.0, h: 700.0 })
+    assert a.info_w() == 0.0
+}

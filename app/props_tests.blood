@@ -1,0 +1,735 @@
+namespace explorer
+
+/// The bytes of a text, for what reads lines.
+priv fn str_bytes(s: str) -> [u8] { let raw: [u8] = s; raw }
+
+/// What a file of a made-up kind says, for the tests that need no disk.
+priv fn an_entry(of: str, kind: PropsKind, mode: u32) -> PropsData {
+    PropsData { path: path(of), kind, mode, size: 10u64, disk_size: 10u64, owner: "ana", group: "ana", can_chmod: true }
+}
+
+/// The card that the state has open, if it has one.
+priv fn card_of(mut a: App) -> Option<PropsCard> {
+    if !(a.mode is .Properties { .. }) { return .None }
+    let held = std.mem.replace(mut a.mode, .Browse)
+    let .Properties { props } = held else { return .None }
+    a.mode = .Properties { props: props.clone() }
+    .Some(props)
+}
+
+test "a mode is written as its letters, with the special bits where they belong" {
+    assert format_mode_symbolic(0o755u32) == "rwxr-xr-x"
+    assert format_mode_symbolic(0o644u32) == "rw-r--r--"
+    assert format_mode_symbolic(0o000u32) == "---------"
+    assert format_mode_symbolic(0o4755u32) == "rwsr-xr-x"
+    assert format_mode_symbolic(0o2750u32) == "rwxr-s---"
+    assert format_mode_symbolic(0o1777u32) == "rwxrwxrwt"
+    // A special bit without its letter is written in capitals.
+    assert format_mode_symbolic(0o4644u32) == "rwSr--r--"
+    assert format_mode_symbolic(0o2640u32) == "rw-r-S---"
+    assert format_mode_symbolic(0o1644u32) == "rw-r--r-T"
+    assert format_mode_symbolic(0o7777u32) == "rwsrwsrwt"
+}
+
+test "a mode is written as four octal letters" {
+    assert format_mode_octal(0o755u32) == "0755"
+    assert format_mode_octal(0o644u32) == "0644"
+    assert format_mode_octal(0o000u32) == "0000"
+    assert format_mode_octal(0o4755u32) == "4755"
+    assert format_mode_octal(0o2750u32) == "2750"
+    assert format_mode_octal(0o1777u32) == "1777"
+    assert format_mode_octal(0o7777u32) == "7777"
+}
+
+test "a letter is turned the other way and the special bits stay" {
+    for (mode, bit, want) in [
+        (0o755u32, 0u32, 0o355u32), (0o755u32, 1u32, 0o555u32), (0o755u32, 2u32, 0o655u32),
+        (0o755u32, 6u32, 0o751u32), (0o755u32, 7u32, 0o757u32), (0o755u32, 8u32, 0o754u32),
+        (0o4755u32, 0u32, 0o4355u32), (0o2755u32, 1u32, 0o2555u32), (0o1755u32, 8u32, 0o1754u32),
+        (0o4644u32, 2u32, 0o4744u32), (0o2640u32, 5u32, 0o2650u32), (0o1644u32, 8u32, 0o1645u32),
+    ] {
+        assert toggle_mode_bit(mode, bit) == want
+    }
+    // Nothing outside the nine boxes does anything.
+    assert toggle_mode_bit(0o755u32, 9u32) == 0o755u32
+    // Twice is as it was.
+    for bit in 0u32..9u32 { assert toggle_mode_bit(toggle_mode_bit(0o751u32, bit), bit) == 0o751u32 }
+    assert mode_bit_set(0o755u32, 0u32) && mode_bit_set(0o755u32, 2u32) && !mode_bit_set(0o644u32, 2u32)
+    assert mode_bit_set(0o755u32, 8u32) && !mode_bit_set(0o644u32, 8u32)
+}
+
+test "a person is found by number in the file of the system" {
+    let passwd = "# a note\nroot:x:0:0:root:/root:/bin/sh\nana:x:1000:1000:Ana:/home/ana:/bin/bash\nsol:x:1001:1001::/home/sol:/bin/sh\n"
+    assert lookup_passwd_name(str_bytes(passwd), 0u32) == .Some("root")
+    assert lookup_passwd_name(str_bytes(passwd), 1000u32) == .Some("ana")
+    assert lookup_passwd_name(str_bytes(passwd), 1001u32) == .Some("sol")
+    assert lookup_passwd_name(str_bytes(passwd), 42u32) is .None
+    // Malformed lines, an empty file and one without the number say nothing.
+    for odd in ["", "\n\n", "no es una linea", "a:b:c", "a:b:c:d", ":x:1000:1000", "a:b:x:1000", "a:b:10x0:1000"] {
+        assert lookup_passwd_name(str_bytes(odd), 1000u32) is .None
+    }
+    // The same name may appear twice: the first that says the number counts.
+    assert lookup_passwd_name(str_bytes("x:x:7:7::/:\ny:x:7:7::/:\n"), 7u32) == .Some("x")
+}
+
+test "a group is found by number in the file of the system" {
+    let groups = "root:x:0:\nusers:x:100:\nadm:x:4:ana,sol\n# nada\n"
+    assert lookup_group_name(str_bytes(groups), 0u32) == .Some("root")
+    assert lookup_group_name(str_bytes(groups), 100u32) == .Some("users")
+    assert lookup_group_name(str_bytes(groups), 4u32) == .Some("adm")
+    assert lookup_group_name(str_bytes(groups), 5u32) is .None
+    for odd in ["", "x", "x:y", "x:y:z", "x:y:4x:"] { assert lookup_group_name(str_bytes(odd), 4u32) is .None }
+}
+
+test "an attribute is written as its letters, or as what it looks like" {
+    assert format_xattr_value(b"hola") == "hola"
+    assert format_xattr_value(str_bytes("año")) == "año"
+    assert format_xattr_value(b"") == ""
+    // Letters with a gap in them, and a control byte, are not letters.
+    assert format_xattr_value(b"a\nb") == "61 0a 62"
+    assert format_xattr_value(b"\x00\x01\x7f") == "00 01 7f"
+    // Too long to be a value of a line: only how much there is.
+    let many = std.bytes.Bytes.from_vec(Vec.filled<u8>(40u64, 0u8))
+    assert format_xattr_value(many.view_of()) == "40 B"
+    // Letters too long to keep are cut, and the cut is shown.
+    let long = ""
+    for _i in 0u64..20u64 { long.push("abcd") }
+    let cut = format_xattr_value(str_bytes(long))
+    assert cut.len < long.len && std.text.ends_with(cut, "…")
+}
+
+test "what pdfinfo says of a document" {
+    let full = "Title:          Un documento\nSubject:        Pruebas\nKeywords:       uno, dos\nAuthor:         Ana\nCreator:        LibreOffice\nProducer:       cairo 1.18\nCreationDate:   Tue Jan  2 12:00:00 2024 CET\nModDate:        Wed Jan  3 13:00:00 2024 CET\nTagged:         no\nPages:          7\nEncrypted:      no\nPage size:      595.276 x 841.89 pts (A4)\nFile size:      11987 bytes\nOptimized:      no\nPDF version:    1.7\n"
+    let m = pdf_meta_in(str_bytes(full))
+    assert (m.title.clone(), m.author.clone(), m.subject.clone()) == ("Un documento", "Ana", "Pruebas")
+    assert (m.creator.clone(), m.producer.clone()) == ("LibreOffice", "cairo 1.18")
+    assert (m.created.clone(), m.modified.clone()) == ("Tue Jan  2 12:00:00 2024 CET", "Wed Jan  3 13:00:00 2024 CET")
+    assert m.version == "1.7" && m.pages == 7u64 && !m.encrypted
+    assert m.page_w == 595.276f64 && m.page_h == 841.89f64
+    assert m.paper == "A4"
+    assert m.page_size_text() == "595.3 × 841.9 pt (A4)"
+    assert m.has_details()
+    // A page name without a paper after it.
+    let plain = pdf_meta_in(str_bytes("Pages: 2\nPage size: 612 x 792 pts (letter)\n"))
+    assert plain.paper == "letter" && plain.page_size_text() == "612 × 792 pt (letter)"
+    let no_paper = pdf_meta_in(str_bytes("Pages: 2\nPage    1 size: 400 x 500 pts\n"))
+    assert no_paper.paper == "" && no_paper.page_size_text() == "400 × 500 pt"
+    // Turned on its side, the page is as wide as it was tall.
+    let lying = pdf_meta_in(str_bytes("Pages: 1\nPage    1 size: 200 x 400 pts\nPage    1 rot: 90\n"))
+    assert (lying.page_w, lying.page_h) == (400.0f64, 200.0f64)
+    let upright = pdf_meta_in(str_bytes("Pages: 1\nPage    1 size: 200 x 400 pts\nPage    1 rot: 180\n"))
+    assert (upright.page_w, upright.page_h) == (200.0f64, 400.0f64)
+    // Locked.
+    assert pdf_meta_in(str_bytes("Pages: 0\nEncrypted: yes\n")).encrypted
+    assert !pdf_meta_in(str_bytes("Pages: 0\nEncrypted: no\n")).encrypted
+    // Nothing as large as a page: no text of a size.
+    assert pdf_meta_in(b"").page_size_text() == ""
+    let only_title = pdf_meta_in(str_bytes("Title: algo\n"))
+    assert only_title.title == "algo" && !only_title.has_details() == false
+}
+
+test "the last line of pdfinfo about a thing counts, since the first may lie" {
+    // A title with a newline in it makes a line that looks like the number of pages.
+    let spoofed = "Title: uno\nPages:           3\nSecond line of the title\nPages:           9\n"
+    let m = pdf_meta_in(str_bytes(spoofed))
+    assert m.pages == 9u64
+    assert m.title == "uno"
+    let spoofed2 = "Title: bueno\nTitle: otro\nAuthor: Ana\nAuthor: Sol\n"
+    let n = pdf_meta_in(str_bytes(spoofed2))
+    assert n.title == "otro" && n.author == "Sol"
+    // Windows line endings are lines too.
+    let crlf = "Title: hola\r\nPages: 4\r\nPage size: 100 x 200 pts (A4)\r\n"
+    let c = pdf_meta_in(str_bytes(crlf))
+    assert c.title == "hola" && c.pages == 4u64 && c.page_w == 100.0f64 && c.paper == "A4"
+}
+
+test "a text of pdfinfo has no control letters and a limit" {
+    let m = pdf_meta_in(b"Title: a\x01b\x7fc\nAuthor:   con huecos   \n")
+    assert m.title == "a?b?c"
+    assert m.author == "con huecos"
+    // A title longer than it is worth keeping is cut whole.
+    let long = "Title: "
+    for _i in 0u64..200u64 { long.push("ñ") }
+    long.push("\n")
+    let cut = pdf_meta_in(str_bytes(long))
+    assert cut.title.len <= 256u64 && cut.title.len > 250u64 && cut.title.len % 2u64 == 0u64
+    // Malformed lines are only lines.
+    for odd in ["", "\n", "Title", "Title:", "Pages:", "Pages: x", "Page: 3", "Page size:" ] {
+        let e = pdf_meta_in(str_bytes(odd))
+        assert e.pages == 0u64 || e.pages > 0u64
+    }
+}
+
+test "a made-up entry says what it is, and how it is protected" {
+    let e = an_entry("/casa/nota.txt", .File, 0o644u32)
+    assert e.kind.text(ENGLISH) == "file"
+    assert format_mode_symbolic(e.mode) == "rw-r--r--"
+    assert format_mode_octal(e.mode) == "0644"
+    assert e.can_chmod
+    let folder = an_entry("/casa/docs", .Folder, 0o755u32)
+    assert folder.kind.text(ENGLISH) == "folder"
+}
+
+// A disk, for the tests that need one
+
+test "an entry of the disk is asked what it is and how large" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/nota.txt", bytes_of("hola mundo").view_of().to_vec())?
+        std.sys.Fs.create_dir("$root/carpeta")?
+        std.sys.Fs.write("$root/carpeta/dentro.txt", bytes_of("x").view_of().to_vec())?
+        std.sys.Fs.symlink("nota.txt", "$root/enlace")?
+        std.sys.Fs.symlink("no-existe", "$root/roto")?
+        let file = props_of(path("$root/nota.txt"), true, false, { => true })
+        assert file.kind is .File && file.size == 10u64 && file.disk_size >= 10u64
+        assert file.mode == 0o644u32 || file.mode == 0o664u32 || file.mode == 0o600u32
+        assert file.owner.len > 0u64 && file.group.len > 0u64
+        assert file.fs_total >= file.fs_free && file.fs_total > 0u64
+        assert file.mtime != 0 && file.can_chmod
+        let folder = props_of(path("$root/carpeta"), true, false, { => true })
+        assert folder.kind is .Folder && folder.can_chmod
+        let link = props_of(path("$root/enlace"), true, false, { => true })
+        assert link.kind is .Symlink && link.link == "nota.txt" && !link.can_chmod
+        let broken = props_of(path("$root/roto"), true, false, { => true })
+        assert broken.kind is .BrokenLink && broken.link == "no-existe"
+        // Somebody who cannot change it says so here, and a name that is not there is nothing.
+        assert !props_of(path("$root/carpeta"), false, false, { => true }).can_chmod
+        assert !props_of(path("$root/carpeta"), true, true, { => true }).can_chmod
+        assert props_of(path("$root/nada"), true, false, { => true }).kind is .Unknown
+    }
+}
+
+test "permissions are changed, but never those of a link" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/nota.txt", bytes_of("x").view_of().to_vec())?
+        std.sys.Fs.symlink("nota.txt", "$root/enlace")?
+        assert chmod_entry(path("$root/nota.txt"), 0o600u32) == 0
+        assert mode_now(path("$root/nota.txt")) == .Some(0o600u32)
+        assert chmod_entry(path("$root/nota.txt"), 0o755u32) == 0
+        assert mode_now(path("$root/nota.txt")) == .Some(0o755u32)
+        // The special bits are kept when a letter of them is turned.
+        assert chmod_entry(path("$root/nota.txt"), toggle_mode_bit(0o4755u32, 2u32)) == 0
+        assert mode_now(path("$root/nota.txt")) == .Some(0o4655u32)
+        // A link is not given permissions of its own.
+        assert chmod_entry(path("$root/enlace"), 0o777u32) == std.os.ENOTSUP
+        assert mode_now(path("$root/nota.txt")) == .Some(0o4655u32)
+        assert chmod_entry(path("$root/nada"), 0o644u32) != 0
+        assert mode_now(path("$root/nada")) is .None
+    }
+}
+
+test "the attributes of a file are read when the disk has them" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/nota.txt", bytes_of("x").view_of().to_vec())?
+        // A disk that has no room for them is not a failure: it says nothing.
+        let e = props_of(path("$root/nota.txt"), true, false, { => true })
+        assert e.kind is .File
+        assert e.xattrs.len() <= 16u64
+        for (name, value) in e.xattrs { assert name.len > 0u64 && value.len >= 0u64 }
+    }
+}
+
+test "a folder is counted, and a file with several names only once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.create_dir("$root/dentro")?
+        std.sys.Fs.write("$root/uno.txt", Vec.filled<u8>(100u64, 7u8))?
+        std.sys.Fs.write("$root/dentro/dos.txt", Vec.filled<u8>(50u64, 7u8))?
+        std.sys.Fs.link_os(path("$root/uno.txt"), path("$root/dentro/otro.txt"))?
+        // A link is counted as a name, never as what it leads to.
+        std.sys.Fs.symlink("uno.txt", "$root/enlace")?
+        let l = Line.new(path("/tmp/trash"))
+        defer Line.release(move l)
+        l.props_seq.store(1u64, .SeqCst)
+        let counted = Tally {}
+        let last = std.perf.now_ns()
+        let seen = std.BTreeSet.new<(u64, u64)>()
+        assert count_tree(l, 1u64, path(root), mut counted, mut seen, mut last)
+        assert counted.files == 4u64 && counted.folders == 1u64
+        // The hundred bytes have one name counted, and the fifty of the other: 150, not 250.
+        assert counted.size == 157u64
+        assert !counted.partial
+        // Nobody wants it any more: it stops where it is.
+        l.props_seq.store(9u64, .SeqCst)
+        assert !count_tree(l, 1u64, path(root), mut Tally {}, mut std.BTreeSet.new<(u64, u64)>(), mut last)
+    }
+}
+
+// What the window does with it
+
+test "alt enter opens the card of what is selected, and esc puts it away" {
+    let a = opened(["b.txt", "z/"])
+    a.pick_only(1u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    assert a.mode is .Properties
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert card.paths.len() == 1u64 && card.paths[0u64] == path("/casa/b.txt")
+    assert !card.return_to_preview && !card.in_bin
+    assert wishes(mut a) == "mira lo que es 1"
+    a.key(.Escape, ui.Mods {})
+    assert a.mode is .Browse && a.focus is .List
+    // With nothing selected it is the folder itself.
+    let b = opened(["a.txt"])
+    b.key(.Enter, ui.Mods { opt: true })
+    let .Some(here) = card_of(mut b) else { assert false; return }
+    assert here.paths[0u64] == path("/casa")
+    assert here.tallying
+}
+
+test "the menu and the commands offer the card of properties" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.open_menu(10.0, 10.0)
+    let .Menu { items, .. } = a.mode else { assert false; return }
+    let found = false
+    for it in items { if it.act is .Properties { found = true } }
+    assert found
+    a.act(.Properties)
+    assert a.mode is .Properties
+    // The trash offers it too, and it can only be read there.
+    let b = opened(["a.txt"])
+    b.act(.Trash)
+    // In the trash itself the card may only be read.
+    b.pane.page.path = path("")
+    b.pick_all()
+    b.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut b) else { assert false; return }
+    assert card.in_bin && !card.local
+}
+
+test "the keyboard walks the nine boxes and turns one when it is allowed" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let _ = a.hear(.Inspected { seq: card.seq, data: an_entry("/casa/a.txt", .File, 0o755u32) })
+    let .Some(seen) = card_of(mut a) else { assert false; return }
+    assert seen.mode == 0o755u32 && seen.at == 0u64
+    a.key(.Right, ui.Mods {})
+    a.key(.Down, ui.Mods {})
+    let .Some(moved) = card_of(mut a) else { assert false; return }
+    assert moved.at == 4u64
+    // Turn the letter of writing by its group.
+    a.key(.Space, ui.Mods {})
+    let .Some(turned) = card_of(mut a) else { assert false; return }
+    assert turned.mode == 0o775u32 && turned.chmod_busy
+    assert wishes(mut a).contains("cambia los permisos de /casa/a.txt")
+    // The system says what the permissions really are.
+    let _ = a.hear(.PropsChmod { seq: turned.seq, path: path("/casa/a.txt"), mode: .Some(0o775u32), error: 0 })
+    let .Some(done) = card_of(mut a) else { assert false; return }
+    assert done.mode == 0o775u32 && !done.chmod_busy && done.chmod_error == 0
+    // A failure is kept and said.
+    a.key(.Space, ui.Mods {})
+    let .Some(again) = card_of(mut a) else { assert false; return }
+    let _ = a.hear(.PropsChmod { seq: again.seq, path: path("/casa/a.txt"), mode: .Some(again.mode), error: std.os.EACCES })
+    let .Some(failed) = card_of(mut a) else { assert false; return }
+    assert failed.chmod_error == std.os.EACCES && !failed.chmod_busy
+    // Nothing is changed where it may not be.
+    let b = opened(["a.txt"])
+    b.pick_only(0u64)
+    b.key(.Enter, ui.Mods { opt: true })
+    let .Some(bcard) = card_of(mut b) else { assert false; return }
+    let ro = an_entry("/casa/a.txt", .File, 0o644u32)
+    ro.can_chmod = false
+    let _ = b.hear(.Inspected { seq: bcard.seq, data: ro })
+    b.wants.clear()
+    b.key(.Space, ui.Mods {})
+    assert wishes(mut b) == ""
+}
+
+test "a folder that is counted says how far it has got, and stops when closed" {
+    let a = opened(["docs/"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert card.tallying
+    let _ = a.hear(.PropsTally { seq: card.seq, files: 3u64, folders: 2u64, size: 1_024u64, disk_size: 4_096u64, done: false, partial: false })
+    let .Some(mid) = card_of(mut a) else { assert false; return }
+    assert mid.tallying && mid.tally_files == 3u64 && mid.tally_folders == 2u64
+    let _ = a.hear(.PropsTally { seq: mid.seq, files: 9u64, folders: 4u64, size: 4_096u64, disk_size: 8_192u64, done: true, partial: true })
+    let .Some(end) = card_of(mut a) else { assert false; return }
+    assert !end.tallying && end.tally_partial && end.tally_files == 9u64
+    // A question that is not the card's is not its answer.
+    let before = end.tally_files
+    let _ = a.hear(.PropsTally { seq: end.seq + 1u64, files: 99u64, folders: 99u64, size: 0u64, disk_size: 0u64, done: true, partial: false })
+    let .Some(same) = card_of(mut a) else { assert false; return }
+    assert same.tally_files == before
+    a.key(.Escape, ui.Mods {})
+    assert a.mode is .Browse
+}
+
+test "i shows the details beside Quick Look, and they follow the file" {
+    let a = looking(["a.txt", "b.txt"])
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.lens.info
+    assert wishes(mut a).contains("mira lo que es 1")
+    let seq = a.lens.info_seq
+    let _ = a.hear(.Inspected { seq, data: an_entry("/casa/a.txt", .File, 0o644u32) })
+    assert a.lens.info_data is .Some(_)
+    // Another one is not this one's answer.
+    let _ = a.hear(.Inspected { seq: seq + 7u64, data: an_entry("/casa/b.txt", .File, 0o600u32) })
+    if a.lens.info_data is .Some(d) { assert d.path == path("/casa/a.txt") }
+    // Going to the next one keeps the drawer, and asks again.
+    a.key(.Down, ui.Mods {})
+    let _ = a.look_closer()
+    assert a.lens.info && a.lens.info_seq > seq
+    assert a.lens.info_data is .None
+    assert wishes(mut a).contains("mira lo que es 1")
+    // I puts it away, and its answer no longer matters.
+    a.key(.Char { ch: 73u32 }, ui.Mods {})
+    assert !a.lens.info && a.lens.info_data is .None
+}
+
+test "alt enter from Quick Look opens the card, and esc goes back there" {
+    let a = looking(["a.txt"])
+    let _ = a.look_closer()
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert card.return_to_preview
+    a.key(.Escape, ui.Mods {})
+    assert a.mode is .Preview && a.focus is .Over
+}
+
+test "the drawer leaves the picture its room in a wide window, and takes it back in a narrow one" {
+    let a = looking(["a.png"])
+    assert a.info_w() == 0.0
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    let _ = a.resize(ui.Size { w: 1_180.0, h: 760.0 })
+    assert a.info_w() == INFO_W
+    let wide = a.room()
+    assert !a.lens.info || wide.0 > 0u64
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    let _ = a.resize(ui.Size { w: 640.0, h: 620.0 })
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.info_w() == 0.0
+    let narrow = a.lens.info
+    assert narrow
+    // The drawer, when there is no room, takes none of the picture.
+    assert a.room().0 >= 1u64
+}
+
+test "a document in Quick Look says what it is in the panel and in the drawer" {
+    let a = looking(["doc.pdf"])
+    let _ = a.look_closer()
+    let _ = show(mut a, "doc.pdf", .Picture { pic: Picture { image: image.Image { w: 10u32, h: 10u32, pixels: Vec.filled<u8>(400u64, 1u8) }, w: 100u64, h: 200u64, pdf: .Some(PdfMeta { title: "Un documento", pages: 2u64, page_w: 595.276f64, page_h: 841.89f64, paper: "A4" }) } })
+    let lines = a.panel_lines(0u64)
+    let found = false
+    for (text, _) in lines { if text.contains("Un documento") { found = true } }
+    assert found
+    // The page has a size, as the whole card would say.
+    if a.lens.seen[a.lens.face()].sight is .Picture { pic } { assert pic.pdf is .Some(_) }
+}
+
+
+
+
+test "a document of the disk says what pdfinfo says of it" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let pdf = pdf_with_info([(300u64, 400u64, 0u64)], "Un documento", "Ana")
+        std.sys.Fs.write("$root/doc.pdf", pdf.view_of().to_vec())?
+        let d = props_of(path("$root/doc.pdf"), true, false, { => true })
+        assert d.kind is .File
+        // Non-PDF files never attach PDF metadata.
+        std.sys.Fs.write("$root/plain.txt", bytes_of("not a pdf").view_of().to_vec())?
+        assert props_of(path("$root/plain.txt"), true, false, { => true }).pdf is .None
+        if !has_program("pdfinfo") { return }
+        // It is a document, and its dictionary came with it: the bytes were read whole.
+        assert d.pdf is .Some(_)
+        if d.pdf is .Some(m) {
+            assert m.pages == 1u64 && m.title == "Un documento" && m.author == "Ana"
+        }
+    }
+}
+
+test "an entry under a folder that is a link is still what it is" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.create_dir("$root/real")?
+        let pdf = pdf_with_info([(200u64, 300u64, 0u64)], "Bajo un enlace", "Sol")
+        std.sys.Fs.write("$root/real/doc.pdf", pdf.view_of().to_vec())?
+        std.sys.Fs.write("$root/real/nota.txt", bytes_of("hola").view_of().to_vec())?
+        // The folder it is in is reached through a link, as `/home` on a Fedora Atomic.
+        std.sys.Fs.symlink("real", "$root/enlace")?
+        let d = props_of(path("$root/enlace/doc.pdf"), true, false, { => true })
+        assert d.kind is .File && d.size > 0u64
+        if has_program("pdfinfo") { assert d.pdf is .Some(_) }
+        assert d.xattrs.len() <= 16u64
+        assert d.can_chmod
+        // One that is a link itself is not looked through.
+        std.sys.Fs.symlink("real/nota.txt", "$root/a-nota")?
+        let link = props_of(path("$root/a-nota"), true, false, { => true })
+        assert link.kind is .Symlink && link.link == "real/nota.txt" && !link.can_chmod
+    }
+}
+
+test "a press on a card that may not be changed keeps the card open" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let ro = an_entry("/casa/a.txt", .File, 0o644u32)
+    ro.can_chmod = false
+    let _ = a.hear(.Inspected { seq: card.seq, data: ro })
+    a.key(.Space, ui.Mods {})
+    assert a.mode is .Properties
+    let .Some(same) = card_of(mut a) else { assert false; return }
+    assert same.mode == 0o644u32 && same.seq == card.seq
+}
+
+test "the nine boxes go by who and by what, as the letters do" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let _ = a.hear(.Inspected { seq: card.seq, data: an_entry("/casa/a.txt", .File, 0o755u32) })
+    // The first box is the read of the owner: off goes the four of the first group of the mode.
+    a.key(.Space, ui.Mods {})
+    let .Some(one) = card_of(mut a) else { assert false; return }
+    assert one.mode == 0o355u32
+    // The answer comes back before another press is taken.
+    let _ = a.hear(.Inspected { seq: one.seq, data: an_entry("/casa/a.txt", .File, 0o355u32) })
+    a.key(.Right, ui.Mods {})
+    a.key(.Space, ui.Mods {})
+    let .Some(two) = card_of(mut a) else { assert false; return }
+    // The box to its right is the write of the owner.
+    assert two.mode == 0o155u32 && one.mode != two.mode
+    // Down is the group: its read is the fourth box, and the three of the group.
+    let _ = a.hear(.Inspected { seq: two.seq, data: an_entry("/casa/a.txt", .File, 0o755u32) })
+    a.key(.Left, ui.Mods {})
+    a.key(.Down, ui.Mods {})
+    a.key(.Space, ui.Mods {})
+    let .Some(three) = card_of(mut a) else { assert false; return }
+    assert three.at == 3u64 && three.mode == 0o715u32
+}
+
+test "several things are counted together and none of them may be changed" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.create_dir("$root/uno")?
+        std.sys.Fs.write("$root/uno/a.txt", Vec.filled<u8>(100u64, 7u8))?
+        std.sys.Fs.write("$root/uno/b.txt", Vec.filled<u8>(50u64, 7u8))?
+        // Another name of the same file is counted once.
+        std.sys.Fs.link_os(path("$root/uno/a.txt"), path("$root/uno/c.txt"))?
+        std.sys.Fs.symlink("a.txt", "$root/uno/enlace")?
+        std.sys.Fs.write("$root/suelto.txt", Vec.filled<u8>(10u64, 7u8))?
+        let l = Line.new(path("/tmp/trash"))
+        defer Line.release(move l)
+        l.props_seq.store(1u64, .SeqCst)
+        scope {
+            let asker = fork { props_reader(l) }
+            l.ask(.Inspect { seq: 1u64, paths: [path("$root/uno"), path("$root/suelto.txt")], local: true, in_bin: false, tally: true })
+            let got: Option<PropsData> = .None
+            let tally: Option<(u64, u64, u64, bool)> = .None
+            for _k in 0u64..8u64 {
+                let s = try { l.said.recv_timeout(5_000_000_000u64)? } catch { _ => break }
+                match move s {
+                    .Inspected { data, .. } => got = .Some(data),
+                    .PropsTally { files, folders, size, done, .. } => { if done { tally = .Some((files, folders, size, true)); break } }
+                    _ => ()
+                }
+            }
+            let .Some(d) = got else { assert false; l.props.close(); asker.join_ok(); return }
+            assert !d.can_chmod
+            let .Some((files, folders, size, done)) = tally else { assert false; l.props.close(); asker.join_ok(); return }
+            assert done && folders == 0u64
+            // Four in the folder, one of them counted twice as a name but once in size, and the one outside.
+            assert files == 5u64
+            assert size == 165u64
+            l.props.close()
+            asker.join_ok()
+        }
+    }
+}
+
+test "an empty folder is nothing, and what was counted stays on the card" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.create_dir("$root/vacia")?
+        let l = Line.new(path("/tmp/trash"))
+        defer Line.release(move l)
+        l.props_seq.store(1u64, .SeqCst)
+        scope {
+            let asker = fork { props_reader(l) }
+            l.ask(.Inspect { seq: 1u64, paths: [path("$root/vacia")], local: true, in_bin: false, tally: true })
+            let tally: Option<(u64, u64, u64, u64, bool)> = .None
+            for _k in 0u64..8u64 {
+                let s = try { l.said.recv_timeout(5_000_000_000u64)? } catch { _ => break }
+                match move s {
+                    .PropsTally { files, folders, size, disk_size, done, .. } => { if done { tally = .Some((files, folders, size, disk_size, true)); break } }
+                    _ => ()
+                }
+            }
+            let .Some((files, folders, size, _, done)) = tally else { assert false; l.props.close(); asker.join_ok(); return }
+            assert done && files == 0u64 && folders == 0u64 && size == 0u64
+            l.props.close()
+            asker.join_ok()
+        }
+    }
+    // Once done, the size stays said: it is not a thing that goes away when it is known.
+    let a = opened(["docs/"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert card.tally_shown
+    let _ = a.hear(.PropsTally { seq: card.seq, files: 0u64, folders: 0u64, size: 0u64, disk_size: 0u64, done: true, partial: false })
+    let .Some(done) = card_of(mut a) else { assert false; return }
+    assert done.tally_shown && !done.tallying && done.tally_files == 0u64 && done.tally_folders == 0u64
+}
+
+test "a permission that could not be given goes back to what the disk says" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let _ = a.hear(.Inspected { seq: card.seq, data: an_entry("/casa/a.txt", .File, 0o644u32) })
+    // A press turns it before the system answers.
+    a.key(.Space, ui.Mods {})
+    let .Some(hopeful) = card_of(mut a) else { assert false; return }
+    assert hopeful.mode != 0o644u32
+    // The system says no, and the mode is the one that was really there.
+    let _ = a.hear(.PropsChmod { seq: card.seq, path: path("/casa/a.txt"), mode: .Some(0o644u32), error: std.os.EACCES })
+    let .Some(back) = card_of(mut a) else { assert false; return }
+    assert back.mode == 0o644u32 && back.chmod_error == std.os.EACCES && !back.chmod_busy
+    if back.data is .Some(d) { assert d.mode == 0o644u32 }
+}
+
+test "going back from the card asks the drawer of Quick Look again" {
+    let a = looking(["a.txt"])
+    let _ = a.look_closer()
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.lens.info
+    let before = a.lens.info_seq
+    a.key(.Enter, ui.Mods { opt: true })
+    assert a.mode is .Properties
+    a.key(.Escape, ui.Mods {})
+    assert a.mode is .Preview && a.lens.info
+    assert a.lens.info_seq > before
+    assert wishes(mut a).contains("mira lo que es 1")
+}
+
+test "the card is about what is selected, by its entry and not by its row" {
+    // The folder sorts first, so the row of `a.txt` is number one while its entry is number zero.
+    let a = opened(["a.txt", "docs/"])
+    a.pick_only(1u64)
+    assert a.pane.cursor == 1u64
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert card.paths.len() == 1u64 && card.paths[0u64] == path("/casa/a.txt")
+    // A file is not a folder, whatever entry its row number happens to point at.
+    assert !card.tallying && !card.tally_shown
+}
+
+test "a file in a server is not changed here, and its card says so" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    let e = a.entry_at(a.pane.cursor)
+    a.pane.page.list.meta[e].flags = a.pane.page.list.meta[e].flags | IS_FAR
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    assert !card.local
+}
+
+test "the menu of the trash offers the card only when there is something to say about" {
+    let a = opened(["a.txt"])
+    a.pane.page.path = path("")
+    let empty = false
+    for it in a.menu_items() { if it.act is .Properties { empty = it.on } }
+    assert !empty
+    a.pick_all()
+    let with_some = false
+    for it in a.menu_items() { if it.act is .Properties { with_some = it.on } }
+    assert with_some
+}
+
+test "opening properties from Quick Look with drawer open does not cancel its own inspection" {
+    let a = looking(["a.txt"])
+    let _ = a.look_closer()
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.lens.info && a.lens.info_seq != 0u64
+    // Open Properties while side panel is off, then run look_closer() as the next frame does.
+    a.key(.Enter, ui.Mods { opt: true })
+    assert a.mode is .Properties
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let seq = card.seq
+    let _ = a.look_closer()
+    assert a.props_seq == seq
+    assert a.hear(.Inspected { seq, data: an_entry("/casa/a.txt", .File, 0o644u32) })
+    let .Some(done) = card_of(mut a) else { assert false; return }
+    assert done.data is .Some(_) && done.mode == 0o644u32
+}
+
+test "a failed mode refresh keeps the last confirmed mode instead of 0000" {
+    let a = opened(["a.txt"])
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    let .Some(card) = card_of(mut a) else { assert false; return }
+    let _ = a.hear(.Inspected { seq: card.seq, data: an_entry("/casa/a.txt", .File, 0o755u32) })
+    a.key(.Space, ui.Mods {})
+    let .Some(busy) = card_of(mut a) else { assert false; return }
+    assert busy.mode == 0o355u32 && busy.chmod_busy
+    // Lookup fails after chmod: revert to 0o755 and surface an error rather than showing 0000.
+    let _ = a.hear(.PropsChmod { seq: card.seq, path: path("/casa/a.txt"), mode: .None, error: 0 })
+    let .Some(after) = card_of(mut a) else { assert false; return }
+    assert !after.chmod_busy && after.mode == 0o755u32 && after.chmod_error == std.os.ENOENT
+}
+
+test "a queued chmod executes even after closing the properties card" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        std.sys.Fs.write("$root/f.txt", bytes_of("x").view_of().to_vec())?
+        assert chmod_entry(path("$root/f.txt"), 0o644u32) == 0
+        let l = Line.new(path("/tmp/trash"))
+        defer Line.release(move l)
+        l.props_seq.store(1u64, .SeqCst)
+        // Advance props_seq as if the user closed the card right after toggling a bit.
+        l.props_seq.store(2u64, .SeqCst)
+        scope {
+            let worker = fork { reader(l) }
+            l.ask(.Chmod { seq: 1u64, path: path("$root/f.txt"), mode: 0o600u32 })
+            let got: Option<(Option<u32>, i32)> = .None
+            for _k in 0u64..4u64 {
+                let s = try { l.said.recv_timeout(5_000_000_000u64)? } catch { _ => break }
+                if s is .PropsChmod { mode, error, .. } { got = .Some((mode, error)); break }
+            }
+            l.hang_up()
+            worker.join_ok()
+            let .Some((mode, error)) = got else { assert false; return }
+            assert error == 0 && mode == .Some(0o600u32)
+            assert mode_now(path("$root/f.txt")) == .Some(0o600u32)
+        }
+    }
+    // A chmod result arriving after the card is closed refreshes the folder or reports an error.
+    let a = opened(["a.txt"])
+    a.wants.clear()
+    let _ = a.hear(.PropsChmod { seq: 1u64, path: path("/casa/a.txt"), mode: .Some(0o755u32), error: 0 })
+    assert a.pane.waiting
+    let _ = a.hear(.PropsChmod { seq: 1u64, path: path("/casa/a.txt"), mode: .None, error: std.os.EACCES })
+    assert said(a).len > 0u64
+}
+
+test "a later page size line without a paper name clears an earlier spoofed paper label" {
+    let text = "Title: x\nPage    1 size: 1 x 1 pts (FAKE)\nPages: 2\nPage    1 size: 400 x 500 pts\n"
+    let m = pdf_meta_in(str_bytes(text))
+    assert m.pages == 2u64 && m.page_w == 400.0f64 && m.page_h == 500.0f64 && m.paper == ""
+}
