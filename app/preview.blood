@@ -772,6 +772,7 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
         block(mut v, f.x + 1.0, f.y + CARD_TOP, f.w - 2.0, h, look.paper)
         block(mut v, f.x + 1.0, f.y + CARD_TOP - 1.0, f.w - 2.0, 1.0, look.line)
         block(mut v, f.x + 1.0, f.y + CARD_TOP + h, f.w - 2.0, 1.0, look.line)
+        if a.info_w() > 0.0 { block(mut v, f.x + f.w - a.info_w(), f.y + CARD_TOP, 1.0, h, look.line) }
 
         // The name on its stamp, and what is known of it in the room it leaves.
         let raw = last_part(a.pane.page.list.name(e))

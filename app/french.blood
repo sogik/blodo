@@ -42,6 +42,7 @@ pub const FRENCH: Texts = Texts {
         owner: "propriétaire"
         group: "groupe"
         xattrs: "attributs"
+        volume: "volume"
         free_space: "{0} libres sur {1}"
         pdf: "document"
         pdf_pages: "{0} pages"
@@ -63,6 +64,7 @@ pub const FRENCH: Texts = Texts {
         permissions_button: "autorisations…"
         close: "fermer"
         many: "{0} éléments"
+        contents: "contenu"
         tally: "{0} dossiers · {1} fichiers · {2}"
     }
 

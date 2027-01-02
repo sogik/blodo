@@ -682,11 +682,33 @@ priv fn prop_row(look: Look, label: str, value: str, x: f32, y: f32, w: f32, mut
     say(mut v, value, x + 112.0, y, std.num.max(w - 112.0, 1.0), 20.0, look.text, font(SMALL))
 }
 
+/// An extended attribute row: slightly wider label column so `user.xdg.tags` never collides with its value.
+priv fn xattr_row(look: Look, name: str, value: str, x: f32, y: f32, w: f32, mut v: ui.View<Msg>) {
+    let split = std.num.min(148.0, w * 0.42)
+    say(mut v, name, x, y, std.num.max(split - 6.0, 1.0), 20.0, look.dim, font(SMALL))
+    say(mut v, value, x + split, y, std.num.max(w - split, 1.0), 20.0, look.soft, font(SMALL))
+}
+
+/// One permission toggle pill: a pure-geometry state dot (filled when on, hollow ring when off) and its label.
+priv fn perm_pill(look: Look, label: str, x: f32, y: f32, w: f32, h: f32, on: bool, focused: bool, mut v: ui.View<Msg>) {
+    let fill = if on { look.wash } else { look.raised }
+    let border = if focused { if on { look.bright } else { look.blood } } else if on { look.blood } else { look.edge }
+    let bw = if focused { 1.5 } else { 1.0 }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill, border_w: bw, border_color: border, radius: 3.0 })
+    let dot_y = y + ((h - 6.0) / 2.0).round()
+    if on {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 11.0, dot_y, 6.0, 6.0), fill: look.blood, radius: 3.0 })
+    } else {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + 11.0, dot_y, 6.0, 6.0), fill, border_w: 1.0, border_color: look.dim, radius: 3.0 })
+    }
+    let ink = if on { look.bright } else if focused { look.text } else { look.dim }
+    say(mut v, label, x + 23.0, y, std.num.max(w - 28.0, 1.0), h - 1.0, ink, if on { font_bold(SMALL) } else { font(SMALL) })
+}
+
 /// What it is, as the card says: a line for each thing that is known.
 priv fn card_lines(a: App, d: PropsData, x: f32, mut y: f32, w: f32, mut v: ui.View<Msg>) -> f32 {
     let look = a.look()
     let t = a.t
-    let top = y
     prop_row(look, t.props.kind.clone(), d.kind.text(t), x, y, w, mut v)
     y += 22.0
     prop_row(look, t.props.size.clone(), t.size_text(d.size), x, y, w, mut v)
@@ -700,142 +722,234 @@ priv fn card_lines(a: App, d: PropsData, x: f32, mut y: f32, w: f32, mut v: ui.V
     if d.btime != 0 { prop_row(look, t.props.created.clone(), t.date_text(d.btime, a.wall, a.zone), x, y, w, mut v); y += 22.0 }
     prop_row(look, t.props.owner.clone(), "${d.owner}:${d.group}", x, y, w, mut v)
     y += 22.0
-    let _ = top
     y
+}
+
+/// Exact scrollable height of the properties card body, matching the paint pass step for step.
+priv fn props_content_h(sheet: PropsCard, multiple: bool, perms: bool, pdf_n: u64, shown_tally: bool, show_free: bool) -> f32 {
+    let h: f32 = 0.0
+    if sheet.data is .Some(_) && multiple {
+        h += 44.0
+        if shown_tally || show_free {
+            h += 16.0
+            if shown_tally { h += 22.0 }
+            if show_free { h += 22.0 }
+        }
+    } else if sheet.data is .Some(d) {
+        h += 22.0 * 4.0
+        if d.disk_size != d.size { h += 22.0 }
+        if d.link.len > 0u64 { h += 22.0 }
+        if d.mtime != 0 { h += 22.0 }
+        if d.atime != 0 { h += 22.0 }
+        if d.btime != 0 { h += 22.0 }
+        // Permissions section (divider + header + 3 toggle rows or read-only note).
+        h += 18.0 + 32.0 + (if perms { 34.0 * 3.0 + 4.0 } else { 24.0 })
+        if sheet.chmod_error != 0 { h += 22.0 }
+        if pdf_n > 0u64 { h += 18.0 + 26.0 + pdf_n.to_f32() * 22.0 }
+        if d.xattrs.len() > 0u64 { h += 18.0 + 26.0 + d.xattrs.len().to_f32() * 22.0 }
+        if shown_tally || show_free {
+            h += 16.0
+            if shown_tally { h += 22.0 }
+            if show_free { h += 22.0 }
+        }
+    } else {
+        h += 24.0
+        if shown_tally { h += 24.0 }
+    }
+    h + 12.0
 }
 
 /// The card of what a file is and who may change it.
 pub fn props_card(a: App, look: Look, sheet: PropsCard, mut v: ui.View<Msg>) {
     let t = a.t
-    let w = std.num.min(520.0, a.size.w - 32.0)
-    let h = std.num.min(620.0, a.size.h - 40.0)
-    let x = ((a.size.w - w) / 2.0).round()
-    let y = ((a.size.h - h) / 2.0).round()
-    let at = ui.Rect.new(x, y, w, h)
+    let w = std.num.min(540.0, a.size.w - 32.0)
     let multiple = sheet.paths.len() > 1u64
     let perms = sheet.data is .Some(d) && d.can_chmod && !multiple
     let shown_tally = sheet.tallying || sheet.tally_shown
+    let show_free = sheet.data is .Some(d) && d.fs_total > 0u64 && (multiple || d.kind is .Folder)
+    let icon_flags = if !multiple && sheet.data is .Some(d) {
+        match d.kind {
+            .Folder => IS_DIR
+            .Symlink => IS_LINK
+            .BrokenLink => IS_LINK | IS_BROKEN
+            _ => if (sheet.mode & 0o111u32) != 0u32 { IS_EXEC } else { 0u8 }
+        }
+    } else { 0u8 }
+    let inner = std.num.max(w - 48.0, 1.0)
+    let pdf_rows: Vec<(str, str)> = if !multiple && sheet.data is .Some(d) && d.pdf is .Some(m) { pdf_lines(t, m) } else { [] }
+    let content = props_content_h(sheet, multiple, perms, pdf_rows.len(), shown_tally, show_free)
+    let max_h = std.num.min(640.0, a.size.h - 40.0)
+    let h = std.num.min(std.num.max(content + 108.0, 240.0), max_h)
+    let x = ((a.size.w - w) / 2.0).round()
+    let y = ((a.size.h - h) / 2.0).round()
+    let at = ui.Rect.new(x, y, w, h)
+    let body_h = std.num.max(h - 66.0 - 42.0, 1.0)
+    let foot = if perms { "${t.key_space} ${t.props.permissions.clone()}   esc ${t.props.close.clone()}" } else { "esc ${t.props.close.clone()}" }
+
     v.stack("props", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        // Paint every chrome element of the card before adding child boxes.
         card(a, look, at, mut v)
         let paths = sheet.paths
         let title = if paths.len() == 1u64 { line_of(leaf(paths[0u64])) } else { fill(t.props.many, ["${paths.len()}"]) }
-        say(mut v, file_icon(leaf(if paths.len() > 0u64 { paths[0u64].clone() } else { a.pane.page.path.clone() }), 0u8), x + 20.0, y + 14.0, 22.0, 22.0, look.bright, font_icon(22.0))
+        say(mut v, file_icon(leaf(if paths.len() > 0u64 { paths[0u64].clone() } else { a.pane.page.path.clone() }), icon_flags), x + 20.0, y + 14.0, 22.0, 22.0, look.bright, font_icon(22.0))
         let (shown, wide) = fit_label(mut v, title, ((std.num.max(w - 100.0, 40.0)) / ADVANCE).to_u64(), font_bold(17.0))
         say(mut v, shown, x + 50.0, y + 10.0, wide + 8.0, 30.0, look.text, font_bold(17.0))
         say(mut v, t.props.title.clone(), x + 50.0, y + 32.0, std.num.max(w - 120.0, 1.0), 18.0, look.dim, font(SMALL))
         say_mid(mut v, "×", x + w - 44.0, y + 8.0, 30.0, 30.0, look.soft, font(20.0))
-        hit_button("props_close", x + w - 50.0, y + 4.0, 44.0, 40.0, .Cancel, mut v)
-        block(mut v, x, y + 56.0, w, 1.0, look.line)
+        block(mut v, x + 1.0, y + 56.0, w - 2.0, 1.0, look.line)
+        block(mut v, x + 1.0, y + h - 36.0, w - 2.0, 1.0, look.line)
+        say(mut v, foot, x + 24.0, y + h - 32.0, inner, 28.0, look.soft, font(SMALL))
 
         // Everything else scrolls, when there is more than fits.
-        let body_h = std.num.max(h - 62.0 - 38.0, 1.0)
-        let inner = std.num.max(w - 48.0, 1.0)
-        let content: f32 = 22.0 * 6.0
-        let pdf_rows: Vec<(str, str)> = if !multiple && sheet.data is .Some(d) && d.pdf is .Some(m) { pdf_lines(t, m) } else { [] }
-        let xattr_n: f32 = if !multiple && sheet.data is .Some(d) { d.xattrs.len().to_f32() } else { 0.0 }
-        let free = sheet.data is .Some(d) && d.fs_total > 0u64
-        if sheet.data is .Some(d) {
-            if !multiple {
-                if d.disk_size != d.size { content += 22.0 }
-                if d.link.len > 0u64 { content += 22.0 }
-                if d.atime != 0 { content += 22.0 }
-                if d.btime != 0 { content += 22.0 }
-            }
-            content += if perms { 196.0 } else if multiple { 0.0 } else { 86.0 }
-            if free { content += 24.0 }
-            if xattr_n > 0.0 { content += 22.0 + xattr_n * 20.0 }
-        }
-        content += pdf_rows.len().to_f32() * 22.0
-        if shown_tally { content += 24.0 }
-        if sheet.chmod_error != 0 { content += 22.0 }
-        v.col("props_body", ui.Box { pad: ui.Insets { left: x + 24.0, top: y + 62.0, right: 0.0, bottom: 0.0 }, w: .Fixed { pt: inner }, h: .Fixed { pt: body_h } }) { mut v =>
+        v.col("props_body", ui.Box { pad: ui.Insets { left: x + 24.0, top: y + 66.0, right: 0.0, bottom: 0.0 }, w: .Fixed { pt: inner }, h: .Fixed { pt: body_h } }) { mut v =>
             v.scroll("props_scroll", ui.Box { w: .Fixed { pt: inner }, h: .Fixed { pt: body_h } }) { mut v =>
                 v.stack("props_all", fixed(inner, std.num.max(content, body_h), ui.StyleId.none())) { mut v =>
                     let cy: f32 = 0.0
+                    let grid_top: f32 = 0.0
+                    let cell0: f32 = 112.0
+                    let pill_gap: f32 = 8.0
+                    let pill_w = (std.num.max(inner - cell0, 210.0) - pill_gap * 2.0) / 3.0
+                    let row_h: f32 = 28.0
+                    let row_step: f32 = 34.0
+
+                    // Paint every line and pill first; hit targets go last so nothing is covered or dropped.
                     if sheet.data is .Some(d) && multiple {
-                        // Several things at once: what they are together, not one of their modes.
                         prop_row(look, t.props.kind.clone(), fill(t.props.many, ["${sheet.paths.len()}"]), 0.0, cy, inner, mut v)
                         cy += 22.0
                         prop_row(look, t.props.location.clone(), a.folder_name(parent_of(d.path.clone())), 0.0, cy, inner, mut v)
                         cy += 22.0
-                        if free {
-                            say(mut v, fill(t.props.free_space, [t.size_text(d.fs_free), t.size_text(d.fs_total)]), 0.0, cy + 6.0, inner, 20.0, look.soft, font(SMALL))
-                            cy += 24.0
+                        if shown_tally || show_free {
+                            cy += 6.0
+                            block(mut v, 0.0, cy, inner, 1.0, look.line)
+                            cy += 10.0
+                            if shown_tally {
+                                let line = fill(t.props.tally, ["${sheet.tally_folders}", "${sheet.tally_files}", t.size_text(sheet.tally_size)])
+                                let more = sheet.tallying || sheet.tally_partial
+                                prop_row(look, t.props.contents.clone(), if more { "${line}…" } else { line }, 0.0, cy, inner, mut v)
+                                cy += 22.0
+                            }
+                            if show_free {
+                                prop_row(look, t.props.volume.clone(), fill(t.props.free_space, [t.size_text(d.fs_free), t.size_text(d.fs_total)]), 0.0, cy, inner, mut v)
+                                cy += 22.0
+                            }
                         }
                     } else if sheet.data is .Some(d) {
                         cy = card_lines(a, d, 0.0, mut cy, inner, mut v)
+
+                        // Permissions section: symbolic + octal badge in header, then clean 3×3 toggle pills.
+                        cy += 6.0
+                        block(mut v, 0.0, cy, inner, 1.0, look.line)
+                        cy += 12.0
+                        let shown_mode = if perms { sheet.mode } else { d.mode }
+                        let badge_w: f32 = 54.0
+                        let bx_oct = inner - badge_w
+                        say(mut v, t.props.permissions.clone(), 0.0, cy, std.num.max(bx_oct - 108.0, 1.0), 24.0, look.bright, font_bold(TEXT))
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(bx_oct, cy + 1.0, badge_w, 22.0), fill: look.raised, border_w: 1.0, border_color: look.edge, radius: 3.0 })
+                        say_mid(mut v, format_mode_octal(shown_mode), bx_oct, cy + 1.0, badge_w, 21.0, look.bright, font_bold(SMALL))
+                        say_right(mut v, format_mode_symbolic(shown_mode), bx_oct - 10.0, cy + 1.0, 22.0, look.text)
+                        cy += 32.0
+
                         if perms {
-                            cy += 10.0
-                            say(mut v, t.props.permissions.clone(), 0.0, cy, inner, 20.0, look.bright, font_bold(TEXT))
-                            say(mut v, "${format_mode_symbolic(sheet.mode)}  (${format_mode_octal(sheet.mode)})", 0.0, cy + 22.0, inner, 20.0, look.text, font(SMALL))
-                            // Rows are who, columns are what: read, write, execute.
+                            grid_top = cy
                             let cols3: [str; 3] = [t.props.read.clone(), t.props.write.clone(), t.props.execute.clone()]
                             let rows3: [str; 3] = [t.props.owner_column.clone(), t.props.group_column.clone(), t.props.others.clone()]
-                            let cell0: f32 = 86.0
-                            let c = 0u64
-                            for head in cols3 { say(mut v, head, cell0 + c.to_f32() * 86.0, cy + 48.0, 80.0, 18.0, look.dim, font(SMALL)); c += 1u64 }
                             let row = 0u64
                             while row < 3u64 {
-                                say(mut v, rows3[row], 0.0, cy + 70.0 + row.to_f32() * 34.0, 80.0, 28.0, look.soft, font(SMALL))
+                                let ry = grid_top + row.to_f32() * row_step
+                                let row_focus = sheet.at / 3u64 == row
+                                if row_focus { block(mut v, 0.0, ry + 7.0, 3.0, 14.0, look.blood) }
+                                say(mut v, rows3[row], 10.0, ry, cell0 - 14.0, row_h, if row_focus { look.text } else { look.soft }, font(SMALL))
                                 let col = 0u64
                                 while col < 3u64 {
                                     let bit = (row * 3u64 + col).to_u32()
                                     let on = mode_bit_set(sheet.mode, bit)
                                     let focused = sheet.at == bit.to_u64()
-                                    let bx = cell0 + col.to_f32() * 86.0
-                                    let by = cy + 70.0 + row.to_f32() * 34.0
-                                    let label = if col == 0u64 { "r" } else if col == 1u64 { "w" } else { "x" }
-                                    let drawn = if on { "${label} ✓" } else { "${label} ·" }
-                                    chip_wide(look, drawn, bx, by, 74.0, on, mut v)
-                                    // The keyboard is on this one: a line under it says so.
-                                    if focused { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(bx, by + 30.0, 74.0, 2.0), fill: look.blood }) }
-                                    hit_button_at("props_bit", bit.to_u64(), bx, by, 74.0, 28.0, .PropsToggleBit { bit }, mut v)
+                                    let bx = cell0 + col.to_f32() * (pill_w + pill_gap)
+                                    perm_pill(look, cols3[col], bx, ry, pill_w, row_h, on, focused, mut v)
                                     col += 1u64
                                 }
                                 row += 1u64
                             }
-                            cy += 10.0 + 20.0 + 22.0 + 24.0 + 34.0 * 3.0
+                            cy = grid_top + row_step * 3.0 + 4.0
                         } else {
-                            cy += 10.0
-                            say(mut v, t.props.permissions.clone(), 0.0, cy, inner, 20.0, look.bright, font_bold(TEXT))
-                            say(mut v, "${format_mode_symbolic(d.mode)}  (${format_mode_octal(d.mode)})", 0.0, cy + 22.0, inner, 20.0, look.text, font(SMALL))
-                            say(mut v, t.props.read_only.clone(), 0.0, cy + 44.0, inner, 20.0, look.dim, font(SMALL))
-                            cy += 10.0 + 20.0 + 22.0 + 22.0
-                        }
-                        if free {
-                            say(mut v, fill(t.props.free_space, [t.size_text(d.fs_free), t.size_text(d.fs_total)]), 0.0, cy + 6.0, inner, 20.0, look.soft, font(SMALL))
+                            say(mut v, t.props.read_only.clone(), 0.0, cy, inner, 20.0, look.dim, font(SMALL))
                             cy += 24.0
                         }
-                        if d.xattrs.len() > 0u64 {
-                            say(mut v, t.props.xattrs.clone(), 0.0, cy + 6.0, inner, 20.0, look.dim, font(SMALL))
+                        if sheet.chmod_error != 0 {
+                            say(mut v, t.reason(sheet.chmod_error), 0.0, cy, inner, 20.0, look.bright, font(SMALL))
                             cy += 22.0
+                        }
+
+                        if pdf_rows.len() > 0u64 {
+                            cy += 6.0
+                            block(mut v, 0.0, cy, inner, 1.0, look.line)
+                            cy += 12.0
+                            say(mut v, t.props.pdf.clone(), 0.0, cy, inner, 22.0, look.bright, font_bold(TEXT))
+                            cy += 26.0
+                            for (label, value) in pdf_rows {
+                                prop_row(look, label, value, 0.0, cy, inner, mut v)
+                                cy += 22.0
+                            }
+                        }
+
+                        if d.xattrs.len() > 0u64 {
+                            cy += 6.0
+                            block(mut v, 0.0, cy, inner, 1.0, look.line)
+                            cy += 12.0
+                            say(mut v, t.props.xattrs.clone(), 0.0, cy, inner, 22.0, look.bright, font_bold(TEXT))
+                            cy += 26.0
                             for (name, value) in d.xattrs {
-                                say(mut v, "$name: $value", 0.0, cy, inner, 20.0, look.soft, font(SMALL))
-                                cy += 20.0
+                                xattr_row(look, name, value, 0.0, cy, inner, mut v)
+                                cy += 22.0
+                            }
+                        }
+
+                        if shown_tally || show_free {
+                            cy += 6.0
+                            block(mut v, 0.0, cy, inner, 1.0, look.line)
+                            cy += 10.0
+                            if shown_tally {
+                                let line = fill(t.props.tally, ["${sheet.tally_folders}", "${sheet.tally_files}", t.size_text(sheet.tally_size)])
+                                let more = sheet.tallying || sheet.tally_partial
+                                prop_row(look, t.props.contents.clone(), if more { "${line}…" } else { line }, 0.0, cy, inner, mut v)
+                                cy += 22.0
+                            }
+                            if show_free {
+                                prop_row(look, t.props.volume.clone(), fill(t.props.free_space, [t.size_text(d.fs_free), t.size_text(d.fs_total)]), 0.0, cy, inner, mut v)
+                                cy += 22.0
                             }
                         }
                     } else {
                         say(mut v, fill(t.reading, [title.clone()]), 0.0, 0.0, inner, 22.0, look.dim, font(SMALL))
-                        cy = 22.0
+                        cy = 24.0
+                        if shown_tally {
+                            let line = fill(t.props.tally, ["${sheet.tally_folders}", "${sheet.tally_files}", t.size_text(sheet.tally_size)])
+                            let more = sheet.tallying || sheet.tally_partial
+                            prop_row(look, t.props.contents.clone(), if more { "${line}…" } else { line }, 0.0, cy, inner, mut v)
+                            cy += 24.0
+                        }
                     }
-                    for (label, value) in pdf_rows {
-                        prop_row(look, label, value, 0.0, cy + 4.0, inner, mut v)
-                        cy += 22.0
+
+                    // Hit targets last, so none of the painted content above is lost behind them.
+                    if perms {
+                        let row = 0u64
+                        while row < 3u64 {
+                            let ry = grid_top + row.to_f32() * row_step
+                            let col = 0u64
+                            while col < 3u64 {
+                                let bit = (row * 3u64 + col).to_u32()
+                                let bx = cell0 + col.to_f32() * (pill_w + pill_gap)
+                                hit_button_at("props_bit", bit.to_u64(), bx, ry, pill_w, row_h, .PropsToggleBit { bit }, mut v)
+                                col += 1u64
+                            }
+                            row += 1u64
+                        }
                     }
-                    if shown_tally {
-                        let line = fill(t.props.tally, ["${sheet.tally_folders}", "${sheet.tally_files}", t.size_text(sheet.tally_size)])
-                        let more = sheet.tallying || sheet.tally_partial
-                        say(mut v, if more { "${line}…" } else { line }, 0.0, cy + 6.0, inner, 20.0, look.soft, font(SMALL))
-                        cy += 24.0
-                    }
-                    if sheet.chmod_error != 0 { say(mut v, t.reason(sheet.chmod_error), 0.0, cy + 4.0, inner, 20.0, look.bright, font(SMALL)) }
                 }
             }
         }
-        // The foot: how to leave, and what to press.
-        block(mut v, x, y + h - 34.0, w, 1.0, look.line)
-        let foot = if perms { "${t.key_space} ${t.props.permissions.clone()}   esc ${t.props.close.clone()}" } else { "esc ${t.props.close.clone()}" }
-        say(mut v, foot, x + 24.0, y + h - 30.0, inner, 26.0, look.soft, font(SMALL))
+        // Close hit target last, after every card chrome paint.
+        hit_button("props_close", x + w - 50.0, y + 4.0, 44.0, 40.0, .Cancel, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => {
@@ -856,7 +970,6 @@ pub fn info_drawer(a: App, look: Look, f: ui.Rect, h: f32, mut v: ui.View<Msg>) 
     let t = a.t
     let x = f.x + f.w - iw
     let top = f.y + CARD_TOP
-    block(mut v, x, top, 1.0, h, look.line)
     let i = a.lens.face()
     let pic_pdf: Option<PdfMeta> = .None
     if i != NONE && a.lens.seen[i].path == a.lens.at {
@@ -872,7 +985,7 @@ pub fn info_drawer(a: App, look: Look, f: ui.Rect, h: f32, mut v: ui.View<Msg>) 
         if d.disk_size != d.size { head.push((t.props.on_disk.clone(), t.size_text(d.disk_size))) }
         head.push((t.props.location.clone(), a.folder_name(parent_of(d.path.clone()))))
         if d.link.len > 0u64 { head.push((t.props.link_target.clone(), d.link.clone())) }
-        head.push((t.props.modified.clone(), t.date_text(d.mtime, a.wall, a.zone)))
+        if d.mtime != 0 { head.push((t.props.modified.clone(), t.date_text(d.mtime, a.wall, a.zone))) }
         if d.btime != 0 { head.push((t.props.created.clone(), t.date_text(d.btime, a.wall, a.zone))) }
         head.push((t.props.permissions.clone(), "${format_mode_symbolic(d.mode)} (${format_mode_octal(d.mode)})"))
         head.push((t.props.owner.clone(), "${d.owner}:${d.group}"))

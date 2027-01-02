@@ -115,6 +115,7 @@ pub struct PropsTexts {
     owner: str
     group: str
     xattrs: str
+    volume: str
     free_space: str
     pdf: str
     pdf_pages: str
@@ -136,6 +137,7 @@ pub struct PropsTexts {
     permissions_button: str
     close: str
     many: str
+    contents: str
     tally: str
 }
 

@@ -42,6 +42,7 @@ pub const CATALAN: Texts = Texts {
         owner: "propietari"
         group: "grup"
         xattrs: "atributs"
+        volume: "volum"
         free_space: "{0} lliures de {1}"
         pdf: "document"
         pdf_pages: "{0} pàgines"
@@ -63,6 +64,7 @@ pub const CATALAN: Texts = Texts {
         permissions_button: "permisos…"
         close: "tancar"
         many: "{0} elements"
+        contents: "contingut"
         tally: "{0} carpetes · {1} fitxers · {2}"
     }
 

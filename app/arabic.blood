@@ -42,6 +42,7 @@ pub const ARABIC: Texts = Texts {
         owner: "المالك"
         group: "المجموعة"
         xattrs: "السمات"
+        volume: "وحدة التخزين"
         free_space: "{0} متاح من {1}"
         pdf: "مستند"
         pdf_pages: "{0} صفحات"
@@ -63,6 +64,7 @@ pub const ARABIC: Texts = Texts {
         permissions_button: "الأذونات…"
         close: "إغلاق"
         many: "{0} عنصر"
+        contents: "المحتوى"
         tally: "{0} مجلدات · {1} ملفات · {2}"
     }
 

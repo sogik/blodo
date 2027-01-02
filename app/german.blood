@@ -42,6 +42,7 @@ pub const GERMAN: Texts = Texts {
         owner: "eigentümer"
         group: "gruppe"
         xattrs: "attribute"
+        volume: "laufwerk"
         free_space: "{0} frei von {1}"
         pdf: "dokument"
         pdf_pages: "{0} seiten"
@@ -63,6 +64,7 @@ pub const GERMAN: Texts = Texts {
         permissions_button: "berechtigungen…"
         close: "schließen"
         many: "{0} einträge"
+        contents: "inhalt"
         tally: "{0} ordner · {1} dateien · {2}"
     }
 

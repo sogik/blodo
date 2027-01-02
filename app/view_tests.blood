@@ -1270,22 +1270,43 @@ test "the card of properties is drawn over the window, and its boxes are where t
     a.key(.Enter, ui.Mods { opt: true })
     assert a.mode is .Properties
     let seq = if a.mode is .Properties { props } { props.seq } else { 0u64 }
-    let _ = a.hear(.Inspected { seq, data: an_entry("/home/test/Work/current/2026/december/assets/source/project-document-100000.txt", .File, 0o755u32) })
+    let data = an_entry("/home/test/Work/current/2026/december/assets/source/project-document-100000.pdf", .File, 0o755u32)
+    data.xattrs.push(("user.xdg.tags", "demo"))
+    data.pdf = .Some(PdfMeta { title: "Demo Report", author: "Blodo", pages: 3u64, page_w: 595.0, page_h: 842.0, paper: "A4", version: "1.7" })
+    let _ = a.hear(.Inspected { seq, data })
     let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
     let sh = ChromeCapture {}
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(over_id(a)) is .Some(_)
+    let props = over_id(a)
+    assert w.rect_of(props) is .Some(_)
+    assert cursor_on(mut a, mut w, mut sh, props.child("props_close").child("hit")) is .Pointer
+    // Every one of the 9 permission pills (3 rows x 3 columns) has a pointer hit target in order.
+    let all = props.child("props_body").child("props_scroll").child("props_all")
+    let prev_row_y: f32 = -1.0
+    for row in 0u64..3u64 {
+        let prev_col_x: f32 = -1.0
+        for col in 0u64..3u64 {
+            let bit = row * 3u64 + col
+            let id = all.child("props_bit").index(bit).child("hit")
+            let .Some(r) = w.rect_of(id) else { assert false; return }
+            assert r.w > 40.0 && r.h >= 24.0
+            assert r.x > prev_col_x
+            if col == 0u64 { assert r.y > prev_row_y; prev_row_y = r.y }
+            prev_col_x = r.x + r.w - 1.0
+            assert cursor_on(mut a, mut w, mut sh, id) is .Pointer
+        }
+    }
     // The keyboard says which box is waiting to be turned, and the same card is drawn again.
     a.key(.Down, ui.Mods {})
     a.key(.Right, ui.Mods {})
     w.invalidate()
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(over_id(a)) is .Some(_)
+    assert w.rect_of(props) is .Some(_)
     // A window too short still has a card, and nothing escapes it.
     let _ = a.resize(ui.Size { w: 900.0, h: 420.0 })
     w.input(mut a, .Resize { width: a.size.w, height: a.size.h })
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
-    assert w.rect_of(over_id(a)) is .Some(_)
+    assert w.rect_of(props) is .Some(_)
 }
 
 test "Quick Look with the drawer of details is drawn beside the picture" {

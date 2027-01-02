@@ -42,6 +42,7 @@ pub const CHINESE: Texts = Texts {
         owner: "所有者"
         group: "组"
         xattrs: "属性"
+        volume: "卷"
         free_space: "{1} 中 {0} 可用"
         pdf: "文档"
         pdf_pages: "{0} 页"
@@ -63,6 +64,7 @@ pub const CHINESE: Texts = Texts {
         permissions_button: "权限…"
         close: "关闭"
         many: "{0} 项"
+        contents: "内容"
         tally: "{0} 个文件夹 · {1} 个文件 · {2}"
     }
 
