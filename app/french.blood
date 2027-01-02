@@ -18,6 +18,54 @@ pub const FRENCH: Texts = Texts {
         other_year: "{0} {1} {2}"
     }
 
+    props: PropsTexts {
+        title: "propriétés"
+        permissions: "autorisations"
+        info: "détails"
+        kind: "type"
+        kind_file: "fichier"
+        kind_folder: "dossier"
+        kind_symlink: "lien"
+        kind_broken_link: "lien rompu"
+        kind_device: "périphérique"
+        kind_pipe: "tube"
+        kind_socket: "socket"
+        kind_unknown: "inconnu"
+        size: "taille"
+        on_disk: "sur le disque"
+        location: "emplacement"
+        link_target: "mène à"
+        modified: "modifié"
+        accessed: "ouvert"
+        changed: "changé"
+        created: "créé"
+        owner: "propriétaire"
+        group: "groupe"
+        xattrs: "attributs"
+        free_space: "{0} libres sur {1}"
+        pdf: "document"
+        pdf_pages: "{0} pages"
+        pdf_page_size: "taille de page"
+        pdf_title: "titre"
+        pdf_author: "auteur"
+        pdf_subject: "sujet"
+        pdf_producer: "fait avec"
+        pdf_creator: "créateur"
+        pdf_version: "version PDF"
+        pdf_encrypted: "demande un mot de passe"
+        read: "lire"
+        write: "écrire"
+        execute: "exécuter"
+        owner_column: "propriétaire"
+        group_column: "groupe"
+        others: "autres"
+        read_only: "non modifiable ici"
+        permissions_button: "autorisations…"
+        close: "fermer"
+        many: "{0} éléments"
+        tally: "{0} dossiers · {1} fichiers · {2}"
+    }
+
     key_ctrl: "ctrl"
     key_enter: "entrée"
     key_shift: "maj"
@@ -176,7 +224,6 @@ pub const FRENCH: Texts = Texts {
     hide: "cacher"
     show: "afficher"
 
-    keys_title: "touches"
 
     as_list: "liste"
     as_grid: "grille"
@@ -336,6 +383,7 @@ pub const FRENCH: Texts = Texts {
         play: "lire"
         pause: "pause"
         seek: "position"
+        keys_title: "touches"
     }
     packed: "{0}\u{A0}: {1} dans {2}{3}"
     pack_stopped: "arrêté\u{A0}: rien n’a été compressé"
@@ -348,7 +396,7 @@ pub const FRENCH: Texts = Texts {
     no_fonts: "les polices manquent\u{A0}: le dossier assets doit être à côté du programme"
 }
 
-pub const FRENCH_KEYS: [str; 56] = [
+pub const FRENCH_KEYS: [str; 58] = [
     "se déplacer"
     "entrée = ouvrir"
     "alt ← = revenir"
@@ -379,6 +427,8 @@ pub const FRENCH_KEYS: [str; 56] = [
     "ctrl a = tout"
     "fichiers"
     "espace = aperçu"
+    "alt enter = propriétés"
+    "i = détails"
     "ctrl c = copier"
     "ctrl x = couper"
     "ctrl v = coller"

@@ -16,13 +16,13 @@ priv fn write_in(mut a: App, text: str) {
 test "taking apart is offered only when all that is selected is an archive" {
     let a = opened(["carpeta.zip/", "a.zip", "b.tar.gz", "c.txt"])
     a.pick_only(1u64)
-    assert menu_text(a) == "abrir, vista previa, extraer aquí, copiar, cortar, pegar, cambiar el nombre, comprimir…, copiar la ruta, tirar a la papelera, "
+    assert menu_text(a) == "abrir, vista previa, propiedades, extraer aquí, copiar, cortar, pegar, cambiar el nombre, comprimir…, copiar la ruta, tirar a la papelera, "
     a.pick_toggle(2u64)
     a.act(.Unpack)
     // Each one is a job, so one that fails does not hold up the other.
     assert wishes(mut a) == "extrae /casa/a.zip, extrae /casa/b.tar.gz"
     a.pick_toggle(3u64)
-    assert menu_text(a) == "abrir, vista previa, copiar, cortar, pegar, cambiar nombres…, comprimir…, copiar la ruta, tirar a la papelera, "
+    assert menu_text(a) == "abrir, vista previa, propiedades, copiar, cortar, pegar, cambiar nombres…, comprimir…, copiar la ruta, tirar a la papelera, "
     a.key(.Char { ch: 101u32 }, ui.Mods { cmd: true })
     assert wishes(mut a) == ""
     assert said(a) == "no todos son archivos comprimidos"

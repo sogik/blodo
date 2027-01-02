@@ -81,37 +81,129 @@ fn is_document(b: [u8], name: [u8]) -> bool {
     std.bytes.starts_with(b, b"%PDF-") || ends_like(name, ".pdf") && says(b[0u64..std.num.min(b.len, 1_024u64)], "%PDF-")
 }
 
-/// A page, in points as it is read, and how many there are.
-@derive(Copy)
-priv struct Folio { pages: u64 = 0u64, w: f64 = 0.0, h: f64 = 0.0 }
+/// What `pdfinfo` says of a document: its details, and the size of a page in points.
+pub struct PdfMeta {
+    title: str = ""
+    author: str = ""
+    subject: str = ""
+    creator: str = ""
+    producer: str = ""
+    created: str = ""
+    modified: str = ""
+    version: str = ""
+    encrypted: bool = false
+    pages: u64 = 0u64
+    page_w: f64 = 0.0
+    page_h: f64 = 0.0
+    /// The name of the paper, as in `A4` or `letter`, when `pdfinfo` says it.
+    paper: str = ""
+}
 
-/// What `pdfinfo` says of a page. The title goes first and may say anything, so of two lines about
-/// the same the last one counts.
-priv fn folio_in(text: [u8]) -> Folio {
-    let s = Folio {}
+/// Whether it says anything beyond a size.
+pub fn PdfMeta.has_details(m: PdfMeta) -> bool {
+    m.title.len > 0u64 || m.author.len > 0u64 || m.subject.len > 0u64 || m.creator.len > 0u64 || m.producer.len > 0u64
+        || m.created.len > 0u64 || m.modified.len > 0u64 || m.version.len > 0u64 || m.encrypted || m.pages > 0u64 || m.paper.len > 0u64
+}
+
+/// A length in points, with no decimals when it has none worth saying.
+fn pt_text(v: f64) -> str {
+    let whole = std.f64.round(v)
+    if std.f64.abs(v - whole) < 0.05 { "${whole.to_u64()}" } else { "${std.f64.round(v * 10.0) / 10.0}" }
+}
+
+/// Its page size, as in "595 × 842 pt (A4)", or "" when nobody said how large it is.
+pub fn PdfMeta.page_size_text(m: PdfMeta) -> str {
+    if m.page_w < 1.0 || m.page_h < 1.0 { return "" }
+    let base = "${pt_text(m.page_w)} × ${pt_text(m.page_h)} pt"
+    if m.paper.len > 0u64 { "$base (${m.paper})" } else { base }
+}
+
+/// A text of `pdfinfo` without control letters, trimmed, and no longer than it is worth keeping.
+priv fn pdf_value(value: [u8]) -> str {
+    let clean = line_of(std.bytes.trim_ascii(value))
+    if clean.len <= 256u64 { return clean }
+    let raw: [u8] = clean
+    let n = 256u64
+    while n > 0u64 && (raw[n] & 0xC0u8) == 0x80u8 { n -= 1u64 }
+    clean[0u64..n].clone()
+}
+
+/// The paper named after the size of a page, as in "A4" of "595.276 x 841.89 pts (A4)".
+priv fn paper_of(rest: [u8]) -> str {
+    let open = std.bytes.find_byte(rest, 0u64, rest.len, '(')
+    if open >= rest.len { return "" }
+    let close = std.bytes.find_byte(rest, open + 1u64, rest.len, ')')
+    if close >= rest.len { return "" }
+    pdf_value(rest[open + 1u64..close])
+}
+
+/// What `pdfinfo` says of a document. The title goes first and may say anything, so of two lines
+/// about the same the last one counts.
+pub fn pdf_meta_in(text: [u8]) -> PdfMeta {
+    let m = PdfMeta {}
     let lying = false
     let at: u64 = 0u64
     while at < text.len {
         let end = line_end(text, at)
-        let line = text[at..end]
+        let raw = text[at..end]
         at = end + 1u64
-        if std.bytes.starts_with(line, b"Pages:") { s.pages = first_number(line) }
-        if !std.bytes.starts_with(line, b"Page ") { continue }
-        let colon = std.bytes.find_byte(line, 0u64, line.len, ':')
-        let rest = line[std.num.min(colon + 1u64, line.len)..line.len]
-        if std.bytes.ends_with(line[0u64..colon], b" size") {
-            s.w = number_at(rest)
-            s.h = number_at(rest[std.num.min(std.bytes.find_byte(rest, 0u64, rest.len, 'x') + 1u64, rest.len)..rest.len])
-        } else if std.bytes.ends_with(line[0u64..colon], b" rot") { lying = first_number(rest) % 180u64 == 90u64 }
+        // A line may end the way a Windows program writes it.
+        let line = if raw.len > 0u64 && raw[raw.len - 1u64] == '\r' { raw[0u64..raw.len - 1u64] } else { raw }
+        if std.bytes.starts_with(line, b"Pages:") { m.pages = first_number(line) }
+        else if std.bytes.starts_with(line, b"Encrypted:") { m.encrypted = says(line, "yes") }
+        else if std.bytes.starts_with(line, b"PDF version:") { m.version = pdf_value(line[12u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Title:") { m.title = pdf_value(line[6u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Author:") { m.author = pdf_value(line[7u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Subject:") { m.subject = pdf_value(line[8u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Creator:") { m.creator = pdf_value(line[8u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Producer:") { m.producer = pdf_value(line[9u64..line.len]) }
+        else if std.bytes.starts_with(line, b"CreationDate:") { m.created = pdf_value(line[13u64..line.len]) }
+        else if std.bytes.starts_with(line, b"ModDate:") { m.modified = pdf_value(line[8u64..line.len]) }
+        else if std.bytes.starts_with(line, b"Page ") {
+            let colon = std.bytes.find_byte(line, 0u64, line.len, ':')
+            let rest = line[std.num.min(colon + 1u64, line.len)..line.len]
+            if std.bytes.ends_with(line[0u64..colon], b" size") {
+                m.page_w = number_at(rest)
+                m.page_h = number_at(rest[std.num.min(std.bytes.find_byte(rest, 0u64, rest.len, 'x') + 1u64, rest.len)..rest.len])
+                m.paper = paper_of(rest)
+            } else if std.bytes.ends_with(line[0u64..colon], b" rot") { lying = first_number(rest) % 180u64 == 90u64 }
+        }
     }
-    if lying { Folio { pages: s.pages, w: s.h, h: s.w } } else { s }
+    if lying {
+        let (w, h) = (m.page_w, m.page_h)
+        m.page_w = h
+        m.page_h = w
+    }
+    m
+}
+
+/// A page, in points as it is read, and how many there are.
+@derive(Copy)
+priv struct Folio { pages: u64 = 0u64, w: f64 = 0.0, h: f64 = 0.0 }
+
+/// What `pdfinfo` says of a page.
+priv fn folio_in(text: [u8]) -> Folio {
+    let m = pdf_meta_in(text)
+    Folio { pages: m.pages, w: m.page_w, h: m.page_h }
+}
+
+/// What `pdfinfo` says of a document already known to be one, or nothing if it cannot be read.
+fn pdf_meta_of(path: std.path.OsPath, wanted: || -> bool from { wanted }) -> Option<PdfMeta> needs { std.sys.Process } fails { Stopped } {
+    let told = try {
+        Order { argv: words(["pdfinfo", "-f", "1", "-l", "1", ""], path), missing: NO_PDFTOPPM, aloud: true, most: TEXT_MOST }.run(wanted)?
+    } catch { std.os.Errno { .. } => return .None, Stopped {} => fail Stopped {} }
+    if told.late || !told.fine { return .None }
+    let m = pdf_meta_in(told.text.view_of())
+    if m.page_w < 1.0 && m.page_h < 1.0 && !m.has_details() { return .None }
+    .Some(move m)
 }
 
 /// Page `page` of a PDF, the first being 0, as large as it fits in `room`.
 fn page_at(path: std.path.OsPath, page: u64, room: (u64, u64), wanted: || -> bool from { wanted }) -> Sight needs { std.sys.Process } fails { std.os.Errno, Stopped } {
     let n = "${page + 1u64}"
     let told = Order { argv: words(["pdfinfo", "-f", "$n", "-l", "$n", ""], path), missing: NO_PDFTOPPM, aloud: true, most: TEXT_MOST }.run(wanted)?
-    let s = folio_in(told.text.view_of())
+    let meta = pdf_meta_in(told.text.view_of())
+    let s = Folio { pages: meta.pages, w: meta.page_w, h: meta.page_h }
     if told.late { fail std.os.Errno { code: std.os.ETIMEDOUT } }
     if !told.fine || s.w < 1.0 || s.h < 1.0 {
         // It may have had more pages when this one was asked for.
@@ -130,7 +222,7 @@ fn page_at(path: std.path.OsPath, page: u64, room: (u64, u64), wanted: || -> boo
     // It could be as large as anybody wanted, so what counts of its size is its shape.
     let w = im.w.to_u64() * 8u64
     let h = im.h.to_u64() * 8u64
-    .Picture { pic: Picture { image: move im, w, h, drawn: true, page, pages: s.pages } }
+    .Picture { pic: Picture { image: move im, w, h, drawn: true, page, pages: s.pages, pdf: .Some(move meta) } }
 }
 
 /// The picture a program wrote, or nothing if it is not whole.

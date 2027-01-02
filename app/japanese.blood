@@ -18,6 +18,54 @@ pub const JAPANESE: Texts = Texts {
         other_year: "{2}年{1}{0}日"
     }
 
+    props: PropsTexts {
+        title: "プロパティ"
+        permissions: "権限"
+        info: "詳細"
+        kind: "種類"
+        kind_file: "ファイル"
+        kind_folder: "フォルダー"
+        kind_symlink: "リンク"
+        kind_broken_link: "壊れたリンク"
+        kind_device: "デバイス"
+        kind_pipe: "パイプ"
+        kind_socket: "ソケット"
+        kind_unknown: "不明"
+        size: "サイズ"
+        on_disk: "ディスク上"
+        location: "場所"
+        link_target: "リンク先"
+        modified: "変更日"
+        accessed: "開いた日"
+        changed: "更新日"
+        created: "作成日"
+        owner: "所有者"
+        group: "グループ"
+        xattrs: "属性"
+        free_space: "{1} 中 {0} 空き"
+        pdf: "文書"
+        pdf_pages: "{0} ページ"
+        pdf_page_size: "ページサイズ"
+        pdf_title: "タイトル"
+        pdf_author: "作成者"
+        pdf_subject: "件名"
+        pdf_producer: "作成ソフト"
+        pdf_creator: "作成元"
+        pdf_version: "PDF バージョン"
+        pdf_encrypted: "パスワードが必要"
+        read: "読み取り"
+        write: "書き込み"
+        execute: "実行"
+        owner_column: "所有者"
+        group_column: "グループ"
+        others: "その他"
+        read_only: "ここでは変更できません"
+        permissions_button: "権限…"
+        close: "閉じる"
+        many: "{0} 項目"
+        tally: "{0} フォルダー · {1} ファイル · {2}"
+    }
+
     key_ctrl: "ctrl"
     key_enter: "enter"
     key_shift: "shift"
@@ -176,7 +224,6 @@ pub const JAPANESE: Texts = Texts {
     hide: "隠す"
     show: "表示"
 
-    keys_title: "キー"
 
     as_list: "リスト"
     as_grid: "グリッド"
@@ -336,6 +383,7 @@ pub const JAPANESE: Texts = Texts {
         play: "再生"
         pause: "一時停止"
         seek: "位置"
+        keys_title: "キー"
     }
     packed: "{0}：{1} → {2}{3}"
     pack_stopped: "停止：何も圧縮していません"
@@ -348,7 +396,7 @@ pub const JAPANESE: Texts = Texts {
     no_fonts: "フォントがありません。assets フォルダをプログラムの隣に置く必要があります"
 }
 
-pub const JAPANESE_KEYS: [str; 56] = [
+pub const JAPANESE_KEYS: [str; 58] = [
     "移動"
     "enter = 開く"
     "alt ← = 戻る"
@@ -379,6 +427,8 @@ pub const JAPANESE_KEYS: [str; 56] = [
     "ctrl a = すべて"
     "ファイル"
     "space = プレビュー"
+    "alt enter = プロパティ"
+    "i = 詳細"
     "ctrl c = コピー"
     "ctrl x = 切り取り"
     "ctrl v = 貼り付け"

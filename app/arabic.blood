@@ -18,6 +18,54 @@ pub const ARABIC: Texts = Texts {
         other_year: "\u{200F}{0} {1} {2}"
     }
 
+    props: PropsTexts {
+        title: "الخصائص"
+        permissions: "الأذونات"
+        info: "التفاصيل"
+        kind: "النوع"
+        kind_file: "ملف"
+        kind_folder: "مجلد"
+        kind_symlink: "رابط"
+        kind_broken_link: "رابط معطوب"
+        kind_device: "جهاز"
+        kind_pipe: "أنبوب"
+        kind_socket: "مقبس"
+        kind_unknown: "غير معروف"
+        size: "الحجم"
+        on_disk: "على القرص"
+        location: "الموقع"
+        link_target: "يشير إلى"
+        modified: "آخر تعديل"
+        accessed: "آخر فتح"
+        changed: "آخر تغيير"
+        created: "تاريخ الإنشاء"
+        owner: "المالك"
+        group: "المجموعة"
+        xattrs: "السمات"
+        free_space: "{0} متاح من {1}"
+        pdf: "مستند"
+        pdf_pages: "{0} صفحات"
+        pdf_page_size: "حجم الصفحة"
+        pdf_title: "العنوان"
+        pdf_author: "المؤلف"
+        pdf_subject: "الموضوع"
+        pdf_producer: "أُنشئ بـ"
+        pdf_creator: "المنشئ"
+        pdf_version: "إصدار PDF"
+        pdf_encrypted: "يحتاج كلمة مرور"
+        read: "قراءة"
+        write: "كتابة"
+        execute: "تنفيذ"
+        owner_column: "المالك"
+        group_column: "المجموعة"
+        others: "الآخرون"
+        read_only: "لا يمكن تغييرها هنا"
+        permissions_button: "الأذونات…"
+        close: "إغلاق"
+        many: "{0} عنصر"
+        tally: "{0} مجلدات · {1} ملفات · {2}"
+    }
+
     key_ctrl: "ctrl"
     key_enter: "enter"
     key_shift: "shift"
@@ -176,7 +224,6 @@ pub const ARABIC: Texts = Texts {
     hide: "إخفاء"
     show: "إظهار"
 
-    keys_title: "المفاتيح"
 
     as_list: "قائمة"
     as_grid: "شبكة"
@@ -336,6 +383,7 @@ pub const ARABIC: Texts = Texts {
         play: "\u{200F}تشغيل"
         pause: "\u{200F}إيقاف مؤقت"
         seek: "\u{200F}الموضع"
+        keys_title: "المفاتيح"
     }
     packed: "\u{200F}{0}: {1} في {2}{3}"
     pack_stopped: "\u{200F}متوقف: لم يُضغط شيء"
@@ -348,7 +396,7 @@ pub const ARABIC: Texts = Texts {
     no_fonts: "\u{200F}الخطوط مفقودة: يجب أن يكون مجلد assets بجانب البرنامج"
 }
 
-pub const ARABIC_KEYS: [str; 56] = [
+pub const ARABIC_KEYS: [str; 58] = [
     "التنقل"
     "enter = فتح"
     "alt ← = رجوع"
@@ -379,6 +427,8 @@ pub const ARABIC_KEYS: [str; 56] = [
     "ctrl a = الكل"
     "الملفات"
     "space = معاينة"
+    "alt enter = الخصائص"
+    "i = التفاصيل"
     "ctrl c = نسخ"
     "ctrl x = قص"
     "ctrl v = لصق"

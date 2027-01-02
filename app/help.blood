@@ -1,7 +1,7 @@
 /// The sheet that says what each key does.
 namespace explorer
 
-pub fn Tongue.keys(t: Tongue) -> [str; 56] {
+pub fn Tongue.keys(t: Tongue) -> [str; 58] {
     match t {
         .English => ENGLISH_KEYS
         .Spanish => SPANISH_KEYS
@@ -56,7 +56,7 @@ priv fn help(a: App, look: Look, mut v: ui.View<Msg>) {
     let at = ui.Rect.new(((a.size.w - w) / 2.0).round(), ((a.size.h - h) / 2.0).round(), w, h)
     v.stack("help", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
         card(a, look, at, mut v)
-        say(mut v, a.t.keys_title, at.x + 24.0, at.y + 18.0, w - 80.0, 28.0, look.text, font_bold(18.0))
+        say(mut v, a.t.chrome.keys_title, at.x + 24.0, at.y + 18.0, w - 80.0, 28.0, look.text, font_bold(18.0))
         say_mid(mut v, "×", at.x + w - 46.0, at.y + 18.0, 28.0, 28.0, look.soft, font(20.0))
         v.col("in", ui.Box { pad: ui.Insets { left: at.x, top: at.y + KEYS_TOP, right: 0.0, bottom: 0.0 } }) { mut v =>
             // In a small window the wheel moves them.

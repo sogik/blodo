@@ -163,6 +163,8 @@ pub enum Mode {
     Auth { auth: AuthCard }
     /// The card of the settings, with the keyboard on one of them.
     Settings { at: u64 }
+    /// What a file is and who may change it.
+    Properties { props: PropsCard }
     /// Looking at what the cursor is on without opening it.
     Preview
     /// The sheet with the keys.
@@ -324,6 +326,8 @@ pub struct App {
     spare_quest: u64 = OTHERS
     lens: Lens = Lens {}
     prints: Prints = Prints {}
+    /// The newest question about properties, which makes an older one stop.
+    props_seq: u64 = 0u64
 
     /// Watches nobody needs any more.
     stale: Vec<i32> = []
@@ -1264,6 +1268,63 @@ priv fn App.told(mut a: App, move s: Said) -> bool {
         .NotMade { model } => a.printed(move model, .None),
         .NotStarted { path } => {
             a.tell(if path is .Some(p) { fill(a.t.cannot_start, [shown_name(leaf(p))]) } else { a.t.cannot_terminal.clone() }, true)
+            true
+        }
+
+        .Inspected { seq, data } => {
+            if a.mode is .Properties { .. } {
+                let card = std.mem.replace(mut a.mode, .Browse)
+                let .Properties { props } = card else { return false }
+                if props.seq != seq { a.mode = .Properties { props: props }; return false }
+                props.data = .Some(data.clone())
+                props.mode = data.mode
+                props.chmod_busy = false
+                a.mode = .Properties { props: props }
+                return true
+            }
+            if a.lens.info && seq == a.lens.info_seq { a.lens.info_data = .Some(move data); return true }
+            false
+        }
+        .PropsTally { seq, files, folders, size, disk_size, done, partial } => {
+            if !(a.mode is .Properties { .. }) { return false }
+            let card = std.mem.replace(mut a.mode, .Browse)
+            let .Properties { props } = card else { return false }
+            if props.seq != seq { a.mode = .Properties { props: props }; return false }
+            props.tally_files = files
+            props.tally_folders = folders
+            props.tally_size = size
+            props.tally_disk = disk_size
+            props.tally_partial = partial
+            props.tallying = !done
+            props.tally_shown = true
+            a.mode = .Properties { props: props }
+            true
+        }
+        .PropsChmod { seq, path, mode, error } => {
+            if error == 0 && parent_of(path.clone()) == a.pane.page.path { a.reread() }
+            if !(a.mode is .Properties { .. }) {
+                if error != 0 { a.tell(a.t.reason(error), true); return true }
+                return false
+            }
+            let card = std.mem.replace(mut a.mode, .Browse)
+            let .Properties { props } = card else { return false }
+            if props.seq != seq {
+                a.mode = .Properties { props: props }
+                if error != 0 { a.tell(a.t.reason(error), true); return true }
+                return false
+            }
+            props.chmod_busy = false
+            let held = std.mem.replace(mut props.data, Option.None)
+            if mode is .Some(m) {
+                props.mode = m
+                props.chmod_error = error
+                if held is .Some(d) { d.mode = m; props.data = Option.Some(d) }
+            } else {
+                // If the entry can no longer be read, keep the last confirmed mode instead of 0000.
+                if held is .Some(d) { props.mode = d.mode; props.data = Option.Some(d) }
+                props.chmod_error = if error != 0 { error } else { std.os.ENOENT }
+            }
+            a.mode = .Properties { props: props }
             true
         }
     }

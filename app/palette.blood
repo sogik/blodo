@@ -52,7 +52,7 @@ fn App.commands(a: App) -> Vec<Command> {
     if a.pane.shut.len() > 0u64 { out.push(Command { label: a.t.chrome.reopen_tab.clone(), keys: "${a.t.key_ctrl} ${a.t.key_shift} t", msg: .ReopenTab }) }
     out.push(Command { label: a.t.remote.connect.clone(), keys: "", msg: .Connect })
     out.push(Command { label: a.t.settings.clone(), keys: "${a.t.key_ctrl} ,", msg: .Settings })
-    out.push(Command { label: a.t.keys_title.clone(), keys: "f1", msg: .Help })
+    out.push(Command { label: a.t.chrome.keys_title.clone(), keys: "f1", msg: .Help })
     // The places, the trash, and the disks.
     let names = a.place_names()
     for i in 0u64..a.places.len() {

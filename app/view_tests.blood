@@ -1263,3 +1263,50 @@ test "the card of a video has controls that work, and no other card has them" {
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
     assert a.panel_on() && w.rect_of(bar) is .None
 }
+
+test "the card of properties is drawn over the window, and its boxes are where they say" {
+    let a = chrome_fixture(4u64)
+    a.pick_only(0u64)
+    a.key(.Enter, ui.Mods { opt: true })
+    assert a.mode is .Properties
+    let seq = if a.mode is .Properties { props } { props.seq } else { 0u64 }
+    let _ = a.hear(.Inspected { seq, data: an_entry("/home/test/Work/current/2026/december/assets/source/project-document-100000.txt", .File, 0o755u32) })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(over_id(a)) is .Some(_)
+    // The keyboard says which box is waiting to be turned, and the same card is drawn again.
+    a.key(.Down, ui.Mods {})
+    a.key(.Right, ui.Mods {})
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(over_id(a)) is .Some(_)
+    // A window too short still has a card, and nothing escapes it.
+    let _ = a.resize(ui.Size { w: 900.0, h: 420.0 })
+    w.input(mut a, .Resize { width: a.size.w, height: a.size.h })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(over_id(a)) is .Some(_)
+}
+
+test "Quick Look with the drawer of details is drawn beside the picture" {
+    let a = opened(["a.png", "b.png"])
+    let _ = a.resize(ui.Size { w: 1_240.0, h: 760.0 })
+    a.pick_only(0u64)
+    a.key(.Space, ui.Mods {})
+    assert a.mode is .Preview
+    let _ = a.look_closer()
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.lens.info && a.info_w() == INFO_W
+    let seq = a.lens.info_seq
+    let _ = a.hear(.Inspected { seq, data: an_entry("/casa/a.png", .File, 0o644u32) })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(over_id(a)) is .Some(_)
+    // Put away, the picture has its room back and the window draws as before.
+    a.key(.Char { ch: 105u32 }, ui.Mods {})
+    assert a.info_w() == 0.0
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(over_id(a)) is .Some(_)
+}

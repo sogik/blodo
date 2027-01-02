@@ -18,6 +18,54 @@ pub const GERMAN: Texts = Texts {
         other_year: "{0}. {1} {2}"
     }
 
+    props: PropsTexts {
+        title: "eigenschaften"
+        permissions: "berechtigungen"
+        info: "details"
+        kind: "art"
+        kind_file: "datei"
+        kind_folder: "ordner"
+        kind_symlink: "verknüpfung"
+        kind_broken_link: "kaputte verknüpfung"
+        kind_device: "gerät"
+        kind_pipe: "pipe"
+        kind_socket: "socket"
+        kind_unknown: "unbekannt"
+        size: "größe"
+        on_disk: "auf der platte"
+        location: "ort"
+        link_target: "führt zu"
+        modified: "geändert"
+        accessed: "geöffnet"
+        changed: "verändert"
+        created: "erstellt"
+        owner: "eigentümer"
+        group: "gruppe"
+        xattrs: "attribute"
+        free_space: "{0} frei von {1}"
+        pdf: "dokument"
+        pdf_pages: "{0} seiten"
+        pdf_page_size: "seitengröße"
+        pdf_title: "titel"
+        pdf_author: "autor"
+        pdf_subject: "thema"
+        pdf_producer: "erstellt mit"
+        pdf_creator: "erzeuger"
+        pdf_version: "PDF-version"
+        pdf_encrypted: "braucht ein passwort"
+        read: "lesen"
+        write: "schreiben"
+        execute: "ausführen"
+        owner_column: "eigentümer"
+        group_column: "gruppe"
+        others: "andere"
+        read_only: "hier nicht änderbar"
+        permissions_button: "berechtigungen…"
+        close: "schließen"
+        many: "{0} einträge"
+        tally: "{0} ordner · {1} dateien · {2}"
+    }
+
     key_ctrl: "strg"
     key_enter: "enter"
     key_shift: "umsch"
@@ -176,7 +224,6 @@ pub const GERMAN: Texts = Texts {
     hide: "ausblenden"
     show: "einblenden"
 
-    keys_title: "Tasten"
 
     as_list: "Liste"
     as_grid: "Raster"
@@ -336,6 +383,7 @@ pub const GERMAN: Texts = Texts {
         play: "abspielen"
         pause: "pausieren"
         seek: "Position"
+        keys_title: "Tasten"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "gestoppt: nichts wurde gepackt"
@@ -348,7 +396,7 @@ pub const GERMAN: Texts = Texts {
     no_fonts: "die Schriften fehlen: der Ordner assets muss neben dem Programm liegen"
 }
 
-pub const GERMAN_KEYS: [str; 56] = [
+pub const GERMAN_KEYS: [str; 58] = [
     "bewegen"
     "enter = öffnen"
     "alt ← = zurück"
@@ -379,6 +427,8 @@ pub const GERMAN_KEYS: [str; 56] = [
     "strg a = alles"
     "Dateien"
     "leertaste = Vorschau"
+    "alt enter = eigenschaften"
+    "i = details"
     "strg c = kopieren"
     "strg x = ausschneiden"
     "strg v = einfügen"

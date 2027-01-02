@@ -327,6 +327,7 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
     let off = false
     // What belongs to an older question stops.
     l.glance.store(a.lens.since, .Release)
+    l.props_seq.store(a.props_seq, .Release)
     for (turn, quest) in a.numbers() {
         l.turn.set(turn)
         l.quest.set(quest)
@@ -556,6 +557,7 @@ pub fn main() -> u8 {
             let thirteen = fork { finder(l, 1u64) }
             let fourteen = fork { connector(l) }
             let fifteen = fork { player(l) }
+            let sixteen = fork { props_reader(l) }
             // The window needs the list of the system's fonts, which takes a while to load.
             let five = fork { let _ = Fonts.load() }
 
@@ -625,6 +627,7 @@ pub fn main() -> u8 {
             thirteen.join_ok()
             fourteen.join_ok()
             fifteen.join_ok()
+            sixteen.join_ok()
         }
         Line.release(move l)
     }

@@ -18,6 +18,54 @@ pub const CHINESE: Texts = Texts {
         other_year: "{2}年{1}{0}日"
     }
 
+    props: PropsTexts {
+        title: "属性"
+        permissions: "权限"
+        info: "详情"
+        kind: "类型"
+        kind_file: "文件"
+        kind_folder: "文件夹"
+        kind_symlink: "链接"
+        kind_broken_link: "失效链接"
+        kind_device: "设备"
+        kind_pipe: "管道"
+        kind_socket: "套接字"
+        kind_unknown: "未知"
+        size: "大小"
+        on_disk: "占用磁盘"
+        location: "位置"
+        link_target: "指向"
+        modified: "修改时间"
+        accessed: "打开时间"
+        changed: "变更时间"
+        created: "创建时间"
+        owner: "所有者"
+        group: "组"
+        xattrs: "属性"
+        free_space: "{1} 中 {0} 可用"
+        pdf: "文档"
+        pdf_pages: "{0} 页"
+        pdf_page_size: "页面大小"
+        pdf_title: "标题"
+        pdf_author: "作者"
+        pdf_subject: "主题"
+        pdf_producer: "制作软件"
+        pdf_creator: "创建者"
+        pdf_version: "PDF 版本"
+        pdf_encrypted: "需要密码"
+        read: "读取"
+        write: "写入"
+        execute: "执行"
+        owner_column: "所有者"
+        group_column: "组"
+        others: "其他"
+        read_only: "此处无法更改"
+        permissions_button: "权限…"
+        close: "关闭"
+        many: "{0} 项"
+        tally: "{0} 个文件夹 · {1} 个文件 · {2}"
+    }
+
     key_ctrl: "ctrl"
     key_enter: "enter"
     key_shift: "shift"
@@ -176,7 +224,6 @@ pub const CHINESE: Texts = Texts {
     hide: "隐藏"
     show: "显示"
 
-    keys_title: "快捷键"
 
     as_list: "列表"
     as_grid: "网格"
@@ -336,6 +383,7 @@ pub const CHINESE: Texts = Texts {
         play: "播放"
         pause: "暂停"
         seek: "位置"
+        keys_title: "快捷键"
     }
     packed: "{0}：{1} → {2}{3}"
     pack_stopped: "已停止：没有压缩任何内容"
@@ -348,7 +396,7 @@ pub const CHINESE: Texts = Texts {
     no_fonts: "缺少字体：assets 文件夹必须放在程序旁边"
 }
 
-pub const CHINESE_KEYS: [str; 56] = [
+pub const CHINESE_KEYS: [str; 58] = [
     "移动"
     "enter = 打开"
     "alt ← = 后退"
@@ -379,6 +427,8 @@ pub const CHINESE_KEYS: [str; 56] = [
     "ctrl a = 全选"
     "文件"
     "空格 = 预览"
+    "alt enter = 属性"
+    "i = 详情"
     "ctrl c = 复制"
     "ctrl x = 剪切"
     "ctrl v = 粘贴"
