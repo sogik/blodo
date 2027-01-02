@@ -955,11 +955,20 @@ test "a video goes to a moment of itself, playing or still" {
     a.take(.FilmToggle)
     assert a.lens.film_paused && wishes(mut a) == "para"
     a.take(.FilmSeek { secs: 8.0 })
-    assert a.lens.film_pos_ms == 8_000u64 && a.lens.film_paused
+    assert a.lens.film_pos_ms == 8_000u64 && a.lens.film_paused && a.lens.film_pending_seek
     let _ = turn_over(mut a)
     let one = plays(a)
     assert one.len() == 1u64 && one[0u64].1 == 8_000u64 && one[0u64].3
     assert a.lens.film_single && a.lens.film != 0u64
+    let _ = wishes(mut a)
+    // Rapid resume + pause before that paused seek lands preserves the pending seek as a single-frame decode.
+    a.take(.FilmToggle)
+    assert !a.lens.film_paused && a.lens.film_pending_seek
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film_single && a.lens.film_dirty && a.lens.film_delay_ms == 0u64
+    let _ = turn_over(mut a)
+    let rapid = plays(a)
+    assert rapid.len() == 1u64 && rapid[0u64].1 == 8_000u64 && rapid[0u64].3 && rapid[0u64].4 == 0u64
     // What is outside the film is brought back inside it, and what is not a number does nothing.
     a.take(.FilmSeek { secs: -5.0 })
     assert a.lens.film_pos_ms == 0u64

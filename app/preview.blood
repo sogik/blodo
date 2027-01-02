@@ -427,10 +427,12 @@ pub fn App.toggle_film(mut a: App) {
     }
     a.lens.film_paused = false
     a.lens.film_single = false
-    a.lens.film_pending_seek = false
     a.lens.film_over = false
     // From the end it goes round to the start, instead of playing nothing at all.
-    if a.lens.film_dur_ms > 0u64 && a.lens.film_pos_ms >= a.lens.film_dur_ms { a.lens.film_pos_ms = 0u64 }
+    if a.lens.film_dur_ms > 0u64 && a.lens.film_pos_ms >= a.lens.film_dur_ms {
+        a.lens.film_pos_ms = 0u64
+        a.lens.film_pending_seek = true
+    }
     a.lens.film_dirty = true
     a.lens.film_delay_ms = 0u64
 }

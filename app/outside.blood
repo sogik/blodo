@@ -411,7 +411,7 @@ priv fn cut_tail_frame(path: std.path.OsPath, w: u64, h: u64, frame: u64, patien
     let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: true }
     let argv: Vec<std.bytes.Bytes> = []
     let head: [str; 6] = ["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file"]
-    let tail: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "fps=fps='min(source_fps,30)',scale=$w:$h", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    let tail: [str] = ["-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=$w:$h", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
     for part in [words(head, path), words(["-sseof", "-0.5", "-threads", "1", "-i", ""], path), words(tail, path)] {
         for word in part { argv.push(word.clone()) }
     }
@@ -422,13 +422,13 @@ priv fn cut_tail_frame(path: std.path.OsPath, w: u64, h: u64, frame: u64, patien
     let count: u64 = 0u64
     let until = std.perf.now_ns() + patience
     let more = true
-    while more && count < 60u64 && std.perf.now_ns() < until {
+    while more && count < 120u64 && std.perf.now_ns() < until {
         if !wanted() {
             (move c).abort()
             return .None
         }
         more = try { c.read_within(mut buf, GLANCE_EVERY)? > 0u64 } catch { e => e.kind is .TimedOut }
-        while buf.len() >= frame && count < 60u64 {
+        while buf.len() >= frame && count < 120u64 {
             latest = .Some(buf.view_range(0u64, frame).to_vec())
             buf.consume(frame)
             count += 1u64
