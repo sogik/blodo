@@ -155,7 +155,8 @@ Download the file for your computer from the
 | `blodo-<version>-1-aarch64.pkg.tar.zst` | Arch Linux and its family, on 64-bit ARM |
 | `blodo_<version>_amd64.deb` / `arm64.deb` | Debian and Ubuntu |
 | `blodo-*.x86_64.rpm` / `*.aarch64.rpm` | Fedora |
-| `blodo-*.src.rpm` | Rebuild the RPM from the release AppImages |
+
+All files are listed in `SHA256SUMS.txt`; after downloading, check them with `sha256sum -c SHA256SUMS.txt`.
 
 For a direct install, download the package for your architecture and run the matching command from the download folder. Use the exact filename you downloaded if the folder contains several versions.
 
@@ -181,7 +182,7 @@ For Arch Linux, CachyOS, EndeavourOS, and Manjaro there is a package, which puts
 `/usr/bin` with its menu entry, and takes it away when you say so:
 
 ```sh
-sudo pacman -U blodo-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U blodo-0.5.0-1-x86_64.pkg.tar.zst
 sudo pacman -R blodo
 ```
 
@@ -299,8 +300,9 @@ They also work in Spanish, French, Portuguese, Italian, German, and Catalan, as 
 
 ### Quick Look
 
-Select a local video and press **Space** to play it without sound at up to 30 fps.
-Playback uses `ffmpeg`. Press **Esc** to close the preview. Videos on servers keep a still image.
+Select a local video and press **Space** to play it without sound at up to 30 fps. Use the
+controls below the video to pause, resume, or seek along the timeline. Playback uses `ffmpeg`.
+Press **Esc** to close the preview. Videos on servers keep a still image.
 
 ### Grid view
 
@@ -474,8 +476,8 @@ them in a draft release, with the list of changes, ready to look at and publish.
 the list of changes; the [download block](.github/release-template.md) goes below it:
 
 ```sh
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 `tools/appimage.sh` and `tools/arch.sh` make each one of them. After `tools/build.sh` they run
