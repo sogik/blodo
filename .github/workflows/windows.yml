@@ -36,7 +36,7 @@ jobs:
     env:
       BLOOD: 0.0.30
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Keep source and locked packages on LF
         run: |
@@ -50,7 +50,7 @@ jobs:
           if ((Get-FileHash blood.zip).Hash -ne 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec') { throw 'Unexpected Blood archive' }
           Expand-Archive blood.zip toolchain
           "$env:RUNNER_TEMP\toolchain\bin" >> $env:GITHUB_PATH
-      - name: Check workspace, build shared workload and run portable unit tests
+      - name: Check workspace, build both entrypoints and run portable unit tests
         shell: cmd
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
@@ -60,4 +60,76 @@ jobs:
           blood check --all-errors || exit /b 1
           blood build explorer.browse.main -o browse.exe || exit /b 1
           browse.exe || exit /b 1
-          blood test app/format_tests.blood app/grid_tests.blood app/launch_tests.blood app/theme_tests.blood app/view_tests.blood || exit /b 1
+          blood build explorer.win.main -o blodo-win.exe || exit /b 1
+          blood test app/format_tests.blood app/grid_tests.blood app/launch_tests.blood app/theme_tests.blood app/view_tests.blood app/win_tests.blood || exit /b 1
+      - name: Run native Windows D3D12, DirectWrite, DPI, shell and UIA smoke tests
+        shell: cmd
+        env:
+          BLOOD_UI_FORCE_WARP: '1'
+          BLOOD_UI_PREFER_WARP: '1'
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "CC=%ProgramFiles%\LLVM\bin\clang.exe"
+          set "CFLAGS=-std=c23 -O1 --target=x86_64-pc-windows-msvc -DUI_WIN_TEST -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS -Ipkg/ui -Ipkg/ui/win -Ipkg/ui/mac"
+          "%CC%" %CFLAGS% pkg/ui/win/d3d12_win.c pkg/ui/win/text_win.c pkg/ui/win/smoke_win.c -ld3d12 -ldxgi -ldwrite -lole32 -ldxguid -luser32 -lgdi32 -o smoke_win.exe || exit /b 1
+          "%CC%" %CFLAGS% pkg/ui/win/d3d12_win.c pkg/ui/win/text_win.c pkg/ui/win/shell_win.c pkg/ui/win/uia_win.c pkg/ui/win/smoke_shell_win.c -ld3d12 -ldxgi -ldwrite -ldcomp -ldwmapi -limm32 -lole32 -loleaut32 -ldxguid -luser32 -lgdi32 -o smoke_shell_win.exe || exit /b 1
+          "%CC%" -std=c23 -O1 --target=x86_64-pc-windows-msvc -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS -Ipkg/ui -Ipkg/ui/win -Ipkg/ui/mac pkg/ui/win/smoke_uia_win.c -lole32 -loleaut32 -ldwmapi -luser32 -o smoke_uia_win.exe || exit /b 1
+          set "FAIL=0"
+          smoke_uia_win.exe || set "FAIL=1"
+          smoke_shell_win.exe || set "FAIL=1"
+          smoke_shell_win.exe --headless-render smoke-shell.png --frames 3 || set "FAIL=1"
+          smoke_win.exe --headless-render --warp --frames 10 || set "FAIL=1"
+          exit /b %FAIL%
+      - name: Stage the portable Windows bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'dist\blodo-win'
+          New-Item -ItemType Directory -Force "$bundle\assets" | Out-Null
+          Copy-Item blodo-win.exe $bundle
+          foreach ($name in 'iconos.ttf', 'OpenMonoKinky-Regular.ttf', 'OpenMonoKinky-Bold.ttf', 'OpenMono-OFL.txt', 'icono.png') {
+            Copy-Item "app\assets\$name" "$bundle\assets\$name"
+          }
+          @'
+          Blodo for Windows x64, experimental M1 preview
+          ==============================================
+
+          Read-only folder browser: it lists folders and shows them with Blodo's own
+          window, state and drawing on Direct3D 12. It does not copy, move, rename or
+          delete anything yet.
+
+          Run blodo-win.exe, optionally with a folder: blodo-win.exe C:\Users
+
+          Headless check (Direct3D 12 WARP, no visible window):
+            set BLOOD_UI_FORCE_WARP=1
+            blodo-win.exe --headless-render out.png --frames 3
+
+          Keep the assets folder beside the executable: the fonts live in it. Without
+          it the window opens with system fallback fonts.
+          '@ | Set-Content -Encoding utf8 "$bundle\README-WINDOWS.txt"
+      - name: Render a Direct3D 12 WARP frame headlessly
+        shell: pwsh
+        env:
+          BLOOD_UI_FORCE_WARP: '1'
+          BLOOD_UI_PREFER_WARP: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\dist\blodo-win\blodo-win.exe --headless-render dist\blodo-warp.png --frames 3
+          if ($LASTEXITCODE -ne 0) { throw "blodo-win.exe exited with $LASTEXITCODE" }
+          $png = 'dist\blodo-warp.png'
+          if (-not (Test-Path $png)) { throw 'The headless render wrote no PNG' }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $png))
+          if ($bytes.Length -le 1024) { throw "The PNG is only $($bytes.Length) bytes" }
+          if ($bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) { throw 'The render is not a PNG' }
+          Write-Host "WARP render: $($bytes.Length) bytes"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blodo-windows-x64-experimental
+          path: dist/blodo-win
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blodo-windows-warp-preview
+          path: dist/blodo-warp.png
+          if-no-files-found: error
