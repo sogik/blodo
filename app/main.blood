@@ -173,6 +173,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
         st.gpu_epoch = epoch_mid
         a.gpu_reset()
         a.want_prints()
+        a.play_film()
         let _ = carry_out(l, sh, mut a)
         dirty = true
     }
@@ -182,6 +183,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
         st.gpu_epoch = epoch_after
         a.gpu_reset()
         a.want_prints()
+        a.play_film()
         let _ = carry_out(l, sh, mut a)
         dirty = true
     }

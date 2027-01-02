@@ -1093,6 +1093,26 @@ test "resizing a paused 4K video starts neither a still decode nor playback" {
     assert !asked_view
 }
 
+test "GPU recovery while a video is paused re-decodes one frame at its paused position" {
+    let a = looking(["a.mp4"])
+    let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 30_000u64))
+    let _ = wishes(mut a)
+    a.lens.canvas = ui.ImageId { raw: 4u32 }
+    a.lens.hung = FILM_HUNG
+    a.lens.rolled = true
+    a.lens.film_pos_ms = 12_500u64
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film == 0u64 && wishes(mut a) == "para"
+    // Device loss clears the canvas and schedules a single-frame decode at 12.5 s while staying paused.
+    a.gpu_reset()
+    assert a.lens.canvas.is_none() && a.lens.hung == 0u64 && !a.lens.rolled
+    assert a.lens.film_paused && a.lens.film_dirty && a.lens.film_single && a.lens.film_delay_ms == 0u64
+    a.play_film()
+    let orders = plays(a)
+    assert orders.len() == 1u64 && orders[0u64].1 == 12_500u64 && orders[0u64].3 && orders[0u64].4 == 0u64
+    assert a.lens.film_paused && a.lens.film_single && a.lens.film != 0u64
+}
+
 test "the keys of a player pause and play the video of the card" {
     let a = looking(["a.mp4"])
     let _ = show(mut a, "a.mp4", film_long_for(a, 640u64, 360u64, 30_000u64))
