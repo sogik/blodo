@@ -543,3 +543,57 @@ test "the one frame of a still video is exactly where it is asked for" {
         assert seek_frame(film, (64u64, 32u64), 900u64, 150u64 * MS, { => false }) is .None
     }
 }
+
+test "playback clock tracks media position even when consumption stalls and across loops" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        // 1.0 s clip at 10 FPS: 400 ms red then 600 ms blue.
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=32x16:rate=10:duration=0.4", "-f", "lavfi", "-i", "color=blue:size=32x16:rate=10:duration=0.6", "-filter_complex", "concat=n=2", "-g", "1", "-c:v", "mpeg4", "-q:v", "2", "$root/loop.mp4"])
+        if !made { return }
+        let film = at(root, "loop.mp4")
+        let seen = std.sync.Mutex.new<Vec<(u64, str)>>([])
+        let n = std.sync.Atomic.new(0u64)
+        let until = std.perf.now_ns() + 8_000u64 * MS
+        play_from(film, (32u64, 16u64), 0u64, 1_000u64, PATIENCE, { => std.perf.now_ns() < until && n.load(.Relaxed) < 12u64 }, { pos, move im =>
+            let idx = n.fetch_add(1u64, .Relaxed)
+            // Stall consumption on the very first frame for 1.1 s: buffered frames must still report media time.
+            if idx == 0u64 { std.sys.Clock.sleep(std.time.millis(1_100)) }
+            let c = tri_colour(im, 16u64, 8u64)
+            seen.with({ mut v => v.push((pos, c)) })
+        })
+        assert !runs_with(root)
+        let frames = std.sync.Mutex.into_inner(move seen)
+        assert frames.len() >= 12u64
+        // Frames 0..4 must stay at 0, 100, 200, 300, 400 ms — never jumping to ~1100 ms.
+        assert frames[0u64].0 == 0u64 && frames[0u64].1 == "r"
+        assert frames[1u64].0 == 100u64 && frames[1u64].1 == "r"
+        assert frames[2u64].0 == 200u64 && frames[2u64].1 == "r"
+        assert frames[3u64].0 == 300u64 && frames[3u64].1 == "r"
+        assert frames[4u64].0 == 400u64 && frames[4u64].1 == "b"
+        // Frame 10 wraps cleanly at the 1.0 s loop boundary back to 0 ms (red), and frame 11 to 100 ms.
+        assert frames[10u64].0 == 0u64 && frames[10u64].1 == "r"
+        assert frames[11u64].0 == 100u64 && frames[11u64].1 == "r"
+    }
+}
+
+test "seeking to the exact end returns the final scene even when shorter than half a second" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        // 800 ms red followed by a 200 ms blue tail (< 500 ms).
+        let made = must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=10:duration=0.8", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=10:duration=0.2", "-filter_complex", "concat=n=2", "-g", "1", "-c:v", "mpeg4", "-q:v", "2", "$root/tail.mp4"])
+        if !made { return }
+        let film = at(root, "tail.mp4")
+        let .Some(near_end) = seek_frame(film.clone(), (64u64, 32u64), 900u64, PATIENCE, { => true }) else { assert false; return }
+        assert tri_colour(near_end, 32u64, 16u64) == "b"
+        let .Some(at_end) = seek_frame(film, (64u64, 32u64), 1_000u64, PATIENCE, { => true }) else { assert false; return }
+        assert tri_colour(at_end, 32u64, 16u64) == "b"
+        std.sys.Clock.sleep(std.time.millis(60))
+        assert !runs_with(root)
+    }
+}

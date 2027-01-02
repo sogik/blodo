@@ -45,15 +45,19 @@ pub struct Lens {
     /// A frame of it is in the canvas, so a still that is made again does not take its place.
     rolled: bool = false
     canvas: ui.ImageId = ui.ImageId.none()
-    /// How long it lasts, as far as it is known, and where it is: in milliseconds.
+    /// How long it lasts, as far as it is known, where it is in milliseconds, and its frame rate.
     film_dur_ms: u64 = 0u64
     film_pos_ms: u64 = 0u64
+    film_fps_num: u64 = 0u64
+    film_fps_den: u64 = 0u64
     /// It was stopped by the user, so no frame is made of it, and the one in the canvas stays.
     film_paused: bool = false
     /// The one frame that is expected is for a still film, and then nothing goes on playing.
     film_single: bool = false
     /// Where it has to begin again, because it was asked to go elsewhere or to go on.
     film_dirty: bool = false
+    /// A seek target has been set whose decoded frame has not reached the canvas yet.
+    film_pending_seek: bool = false
     /// It ended by itself, so it goes back to its still.
     film_over: bool = false
     /// How long to wait before beginning it, so that going over it begins only where it stops.
@@ -337,18 +341,18 @@ pub fn App.film_elapsed_secs(a: App, dur_ms: u64, total_secs: u64) -> u64 {
 fn App.play_film(mut a: App) {
     let e = a.viewed()
     let i = a.lens.face()
-    let film: Option<(std.path.OsPath, u64, u64, Meta, u64)> = .None
+    let film: Option<(std.path.OsPath, u64, u64, Meta, u64, u64, u64)> = .None
     // The panel shows the still, so that nothing moves by itself while the cursor goes down the list.
     if a.mode is .Preview && i != NONE && e != NONE && a.lens.seen[i].path == a.lens.at && (a.pane.page.list.meta[e].flags & IS_FAR) == 0u8 && !a.pane.page.list.guard.far {
         match a.lens.seen[i].sight {
             .Picture { pic } => if pic.moves {
                 let (w, h) = frame_size(pic)
-                film = .Some((a.lens.at.clone(), w, h, a.pane.page.list.meta[e], pic.duration_ms()))
+                film = .Some((a.lens.at.clone(), w, h, a.pane.page.list.meta[e], pic.duration_ms(), pic.fps_num, pic.fps_den))
             }
             _ => ()
         }
     }
-    let .Some((path, w, h, m, dur_ms)) = film else {
+    let .Some((path, w, h, m, dur_ms, fps_num, fps_den)) = film else {
         a.stop_film()
         return
     }
@@ -358,6 +362,10 @@ fn App.play_film(mut a: App) {
         let same = !m.known || m.mtime == a.lens.film_meta.mtime && m.size == a.lens.film_meta.size
         if same {
             if a.lens.film_dur_ms == 0u64 { a.lens.film_dur_ms = dur_ms }
+            if a.lens.film_fps_num == 0u64 && fps_num > 0u64 {
+                a.lens.film_fps_num = fps_num
+                a.lens.film_fps_den = fps_den
+            }
             // Nothing begins again by itself: not for another size, and not while it is still.
             if !a.lens.film_dirty && (a.lens.film_paused || a.lens.film != 0u64) { return }
             if a.lens.film_dirty {
@@ -365,7 +373,7 @@ fn App.play_film(mut a: App) {
                 a.lens.films += 1u64
                 a.lens.film = a.lens.films
                 a.lens.film_single = a.lens.film_paused
-                a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: a.lens.film_pos_ms, dur_ms: a.lens.film_dur_ms, single: a.lens.film_single, delay_ms: a.lens.film_delay_ms })
+                a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: a.lens.film_pos_ms, dur_ms: a.lens.film_dur_ms, fps_num: a.lens.film_fps_num, fps_den: a.lens.film_fps_den, single: a.lens.film_single, delay_ms: a.lens.film_delay_ms })
                 return
             }
         }
@@ -379,16 +387,19 @@ fn App.play_film(mut a: App) {
     a.lens.film_paused = false
     a.lens.film_single = false
     a.lens.film_dirty = false
+    a.lens.film_pending_seek = false
     a.lens.film_over = false
     a.lens.film_pos_ms = 0u64
     a.lens.film_dur_ms = dur_ms
+    a.lens.film_fps_num = fps_num
+    a.lens.film_fps_den = fps_den
     a.lens.rolled = false
     a.lens.films += 1u64
     a.lens.film = a.lens.films
     a.lens.film_path = path.clone()
     a.lens.film_meta = m
     a.lens.film_delay_ms = 150u64
-    a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: 0u64, dur_ms, single: false, delay_ms: 150u64 })
+    a.wants.push(.Play { id: a.lens.film, path, w, h, start_ms: 0u64, dur_ms, fps_num, fps_den, single: false, delay_ms: 150u64 })
 }
 
 /// Stops it, or begins it where it was left. The frame in the canvas stays while it is still.
@@ -397,6 +408,14 @@ pub fn App.toggle_film(mut a: App) {
     a.focus = .Over
     if !a.lens.film_paused {
         a.lens.film_paused = true
+        if a.lens.film_pending_seek {
+            // A seek has not painted its frame yet: complete it as a single frame so the canvas
+            // matches the slider, and stop without decoding further.
+            a.lens.film_single = true
+            a.lens.film_dirty = true
+            a.lens.film_delay_ms = 0u64
+            return
+        }
         a.lens.film_single = false
         a.lens.film_dirty = false
         // The program is stopped now, and the frame it left stays where it is.
@@ -408,6 +427,7 @@ pub fn App.toggle_film(mut a: App) {
     }
     a.lens.film_paused = false
     a.lens.film_single = false
+    a.lens.film_pending_seek = false
     a.lens.film_over = false
     // From the end it goes round to the start, instead of playing nothing at all.
     if a.lens.film_dur_ms > 0u64 && a.lens.film_pos_ms >= a.lens.film_dur_ms { a.lens.film_pos_ms = 0u64 }
@@ -428,6 +448,7 @@ pub fn App.seek_film(mut a: App, secs: f32) {
     a.lens.film_pos_ms = target_ms
     a.lens.film_dur_ms = dur_ms
     a.lens.film_dirty = true
+    a.lens.film_pending_seek = true
     a.lens.film_over = false
     // A moment first: going over a film must begin only where the hand stops.
     a.lens.film_delay_ms = 60u64
@@ -438,9 +459,12 @@ priv fn App.stop_film(mut a: App) {
     a.lens.film_paused = false
     a.lens.film_single = false
     a.lens.film_dirty = false
+    a.lens.film_pending_seek = false
     a.lens.film_over = false
     a.lens.film_pos_ms = 0u64
     a.lens.film_dur_ms = 0u64
+    a.lens.film_fps_num = 0u64
+    a.lens.film_fps_den = 0u64
     a.lens.film_path = std.path.OsPath.new()
     a.lens.film_meta = Meta {}
     a.lens.rolled = false
@@ -469,7 +493,10 @@ priv fn App.look_at(mut a: App, e: u64, page: u64, now: bool) {
         if !a.lens.seen[i].meta.known { a.lens.seen[i].meta = m }
         let had = a.lens.seen[i].meta
         let same = !m.known || m.mtime == had.mtime && m.size == had.size
-        if a.lens.seen[i].coming || same && a.lens.seen[i].made != 0u64 && a.lens.seen[i].suits(room) { return }
+        // Resizing while a video is paused must not re-decode its still: `hang()` keeps the frozen
+        // frame on the GPU and scales it to the new room.
+        let paused_film = a.lens.film_paused && page == 0u64 && a.lens.film_path == path
+        if a.lens.seen[i].coming || same && a.lens.seen[i].made != 0u64 && (paused_film || a.lens.seen[i].suits(room)) { return }
     }
     a.lens.quest += 1u64
     let quest = a.lens.quest
@@ -774,9 +801,10 @@ priv fn glass(a: App, look: Look, mut v: ui.View<Msg>) {
             // Keep player toggle keys active even when the slider holds keyboard focus.
             for ch in [107u32, 75u32, 112u32, 80u32] { v.key(.Char { ch }, ui.Mods {}, .FilmToggle) }
         }
-        // Keep Quick Look close keys active even when a control inside the card holds focus.
+        // Keep Quick Look close and open keys active even when a control inside the card holds focus.
         v.key(.Space, ui.Mods {}, .Cancel)
         v.key(.F { n: 3u8 }, ui.Mods {}, .Cancel)
+        v.key(.Enter, ui.Mods {}, .Key { key: .Enter, mods: ui.Mods {} })
     }
     v.on_input { move e => match e.kind {
         .Down { button, clicks } => {

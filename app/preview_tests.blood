@@ -935,12 +935,23 @@ test "a video goes to a moment of itself, playing or still" {
     // And back again.
     let again = a.lens.film
     a.take(.FilmSeek { secs: 1.25 })
-    assert a.lens.film_pos_ms == 1_250u64
+    assert a.lens.film_pos_ms == 1_250u64 && a.lens.film_pending_seek
     let _ = turn_over(mut a)
     let back = plays(a)
     assert back.len() == 1u64 && back[0u64].1 == 1_250u64 && !back[0u64].3 && back[0u64].0 > again
     let _ = wishes(mut a)
-    // While it is still, one frame is made there, and nothing goes on playing.
+    // Pausing before that seek has painted a frame completes it as one still frame so slider and canvas stay in sync.
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film_single && a.lens.film_dirty && a.lens.film_delay_ms == 0u64
+    let _ = turn_over(mut a)
+    let catch_up = plays(a)
+    assert catch_up.len() == 1u64 && catch_up[0u64].1 == 1_250u64 && catch_up[0u64].3 && catch_up[0u64].4 == 0u64
+    let _ = wishes(mut a)
+    // Once a frame is painted, pausing stops decoding at once without making another frame.
+    a.take(.FilmToggle)
+    let _ = turn_over(mut a)
+    let _ = wishes(mut a)
+    a.lens.film_pending_seek = false
     a.take(.FilmToggle)
     assert a.lens.film_paused && wishes(mut a) == "para"
     a.take(.FilmSeek { secs: 8.0 })
@@ -1048,6 +1059,29 @@ test "a photo looked at ahead beside a video gets the whole room, and the video 
     let _ = turn_over(mut a)
     // Switching to the prefetched photo does not re-ask for it.
     assert !std.text.contains(wishes(mut a), "mira /casa/b.png")
+}
+
+test "resizing a paused 4K video starts neither a still decode nor playback" {
+    let a = looking(["4k.mp4"])
+    let _ = a.resize(ui.Size { w: 900.0, h: 600.0 })
+    let small_room = a.room()
+    let _ = show(mut a, "4k.mp4", film_long_for(a, 3_840u64, 2_160u64, 30_000u64))
+    let _ = wishes(mut a)
+    a.lens.rolled = true
+    a.lens.film_pos_ms = 5_000u64
+    a.take(.FilmToggle)
+    assert a.lens.film_paused && a.lens.film == 0u64 && wishes(mut a) == "para"
+    // Growing the window changes the fitted dimensions of a 4K frame, yet nothing is decoded while paused.
+    let _ = a.resize(ui.Size { w: 1_600.0, h: 1_000.0 })
+    assert fit_in(3_840u64, 2_160u64, a.room()) != fit_in(3_840u64, 2_160u64, small_room)
+    let _ = turn_over(mut a)
+    assert a.lens.film_paused && a.lens.film == 0u64
+    assert plays(a).len() == 0u64
+    let asked_view = false
+    for w in a.wants {
+        if w is .Ask { what: .View { path, .. } } && path == a.lens.at { asked_view = true }
+    }
+    assert !asked_view
 }
 
 test "the keys of a player pause and play the video of the card" {

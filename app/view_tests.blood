@@ -1236,6 +1236,26 @@ test "the card of a video has controls that work, and no other card has them" {
     let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
     w.input(mut a, .Key { key: .Space, mods: ui.Mods {} })
     assert a.mode is .Browse
+    // Enter also opens the file instead of incrementing the focused slider.
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr3) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    w.input(mut a, .Down { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    w.input(mut a, .Up { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    let pos_before_enter = a.lens.film_pos_ms
+    let _ = wishes(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Enter, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    assert pos_before_enter > 0u64 && a.lens.film_pos_ms == pos_before_enter
+    let opened_file = false
+    for want in a.wants { if want is .Ask { what: .Open { .. } } { opened_file = true } }
+    assert opened_file
+    let _ = turn_over(mut a)
+    assert a.lens.film_pos_ms == 0u64
     // Nor has the panel on the right, which shows the still of a film.
     a.take(.Panel)
     let _ = turn_over(mut a)

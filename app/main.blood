@@ -261,6 +261,7 @@ priv fn hang(l: Line, mut sh: ui.Window, mut a: App) -> bool needs { ui.WindowHo
                 a.lens.rolled = true
                 changed = true
             }
+            a.lens.film_pending_seek = false
             if !a.lens.film_single {
                 a.lens.film_pos_ms = if a.lens.film_dur_ms > 0u64 { std.num.min(fr.pos_ms, a.lens.film_dur_ms) } else { fr.pos_ms }
             }
@@ -272,6 +273,7 @@ priv fn hang(l: Line, mut sh: ui.Window, mut a: App) -> bool needs { ui.WindowHo
         }
         // One that ended by itself goes back to its still, instead of staying where it broke.
         if over == a.lens.film && a.lens.film != 0u64 {
+            a.lens.film_pending_seek = false
             if a.lens.film_single {
                 a.lens.film = 0u64
                 a.lens.film_single = false
@@ -370,9 +372,9 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
                 .Look { quest, at } => l.tell_finder(asker(quest), .Look { quest, at })
                 .Rest { quest } => l.tell_finder(asker(quest), .Rest)
                 .Print { models } => l.want(models)
-                .Play { id, path, w, h, start_ms, dur_ms, single, delay_ms } => {
+                .Play { id, path, w, h, start_ms, dur_ms, fps_num, fps_den, single, delay_ms } => {
                     l.film.store(id, .Release)
-                    if id != 0u64 { let _ = l.films.send(FilmAsk { id, path: move path, w, h, start_ms, dur_ms, single, delay_ms }) }
+                    if id != 0u64 { let _ = l.films.send(FilmAsk { id, path: move path, w, h, start_ms, dur_ms, fps_num, fps_den, single, delay_ms }) }
                 }
                 .Keep { change } => l.keep(change)
                 .Connect { id, uri } => {

@@ -96,9 +96,11 @@ pub struct FilmAsk {
     pub path: std.path.OsPath
     pub w: u64
     pub h: u64
-    /// Where it begins, in milliseconds, and how long it is.
+    /// Where it begins, in milliseconds, how long it is, and its frame rate ratio.
     pub start_ms: u64 = 0u64
     pub dur_ms: u64 = 0u64
+    pub fps_num: u64 = 0u64
+    pub fps_den: u64 = 0u64
     /// One frame alone, for a film that is still. Then nothing goes on playing.
     pub single: bool = false
     /// How long to wait before beginning, so that going fast over a film begins nothing.
@@ -442,7 +444,7 @@ pub fn player(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.
             }
         } else {
             // `play` asks whether it is wanted before it starts anything, so one stopped just now never begins.
-            play_from(ask.path.clone(), (ask.w, ask.h), ask.start_ms, ask.dur_ms, PATIENCE, { => ask.id == l.film.load(.SeqCst) }, { pos, move im =>
+            play_from_fps(ask.path.clone(), (ask.w, ask.h), ask.start_ms, ask.dur_ms, (ask.fps_num, ask.fps_den), PATIENCE, { => ask.id == l.film.load(.SeqCst) }, { pos, move im =>
                 l.frame.with({ mut f => f = .Some(Frame { id: ask.id, pos_ms: pos, image: move im }) })
                 l.wake()
             })

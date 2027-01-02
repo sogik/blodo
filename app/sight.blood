@@ -29,6 +29,9 @@ pub struct Picture {
     secs: u64 = 0u64
     /// The same, as exactly as the file says it, in milliseconds. 0 when it is not known.
     dur_ms: u64 = 0u64
+    /// How many frames a second a video has, as a ratio `fps_num / fps_den`. 0 when not known.
+    fps_num: u64 = 0u64
+    fps_den: u64 = 0u64
     /// It is a video, so it can play instead of staying still. A cover or a photo cannot.
     moves: bool = false
 }
