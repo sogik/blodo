@@ -175,8 +175,8 @@ priv fn read_into(mut a: explorer.App) needs { std.sys.Fs } {
     let _ = left
 }
 
-test "Windows focus sync: the list takes the keyboard and answers at once" {
-    provide { std.sys.MemFs } {
+test "Windows focus sync: startup priming handles input queued before turn 1" {
+    provide { std.sys.MemFs, ui.WindowHost } {
         let root = path_of("/casa")
         let docs = root.join(b"Docs")
         let fotos = root.join(b"Fotos")
@@ -193,14 +193,10 @@ test "Windows focus sync: the list takes the keyboard and answers at once" {
         assert a.pane.rows.len() == 3u64
         let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
         let sh = ui.Window.headless(.Dark)
-        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
-
-        // Some state asked for the keyboard before the frame: the loop serves it without the shell.
-        a.focus = explorer.Focus.Keep
-        assert !sync_focus(mut w, mut a)
-        a.focus = explorer.Focus.List
-        assert sync_focus(mut w, mut a)
+        // Priming runs before the first poll_inputs, so queued keys work immediately on turn 1.
+        prime_scene(mut w, mut a, mut sh)
         assert a.focus is .Keep
+        assert !sync_focus(mut w, mut a)
         assert w.focused() == explorer.list_id(a.right)
 
         // Down selects at once, and Enter opens the folder in the row.
@@ -236,8 +232,8 @@ test "Windows focus sync: the list takes the keyboard and answers at once" {
     }
 }
 
-test "Windows pointer: middle opens behind, right opens the menu, blur drops a drag" {
-    provide { std.sys.MemFs } {
+test "Windows pointer: middle opens behind, right opens the menu, capture cancel keeps focus and IME" {
+    provide { std.sys.MemFs, ui.WindowHost } {
         let root = path_of("/casa")
         let docs = root.join(b"Docs")
         let fotos = root.join(b"Fotos")
@@ -252,9 +248,7 @@ test "Windows pointer: middle opens behind, right opens the menu, blur drops a d
         read_into(mut a)
         let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
         let sh = ui.Window.headless(.Dark)
-        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
-        a.focus = explorer.Focus.List
-        let _ = sync_focus(mut w, mut a)
+        prime_scene(mut w, mut a, mut sh)
 
         // The middle button on a folder opens it in a tab behind, and the screen stays put.
         let (mx, my) = row_mid(a, 1u64)
@@ -274,19 +268,34 @@ test "Windows pointer: middle opens behind, right opens the menu, blur drops a d
 
         // The tab strip that came with the new tab moved the list down: lay it out again.
         let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
-        // A press away from the name starts a range drag, and losing the pointer drops it.
+        // A press away from the name starts a range drag; pointer-only cancel drops it while
+        // keeping keyboard focus on the list.
         let (_, dy2) = row_mid(a, 2u64)
         let plain = (a.list_x() + 200.0, dy2)
         assert ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_DOWN, plain.0, plain.1, NO_BUTTON), mut w, mut a)
         assert a.drag is .Rows
-        let blur = host_event(ui.engine.EV_BLUR, 0u32, 0, 0)
-        assert ui.engine.dispatch_host_event(blur, mut w, mut a)
+        let ptr_cancel = host_event(ui.engine.EV_BLUR, ui.engine.BLUR_POINTER_ONLY, 0, 0)
+        assert ui.engine.dispatch_host_event(ptr_cancel, mut w, mut a)
         assert a.drag is .None
         assert !a.carrying()
+        assert w.focused() == explorer.list_id(a.right)
+
+        // Pointer-only cancel releases a TextField pointer drag without clearing IME preedit,
+        // while a genuine keyboard blur (mods == 0) still clears preedit.
+        let f = ui.TextField {}
+        f.set("hola")
+        f.press(0u64, 10.0, false, 1_000u64)
+        f.preedit("ni", 0u64, 2u64)
+        assert f.pointer.down && f.marked_line == "nihola"
+        assert f.handle(0u64, ptr_cancel) is .Handled
+        assert !f.pointer.down && f.marked_line == "nihola"
+        let kb_blur = host_event(ui.engine.EV_BLUR, 0u32, 0, 0)
+        assert f.handle(0u64, kb_blur) is .Handled
+        assert f.marked_line == ""
     }
 }
 
-test "Windows wheel: precise and notch scroll, and the grid zooms as on the plus key" {
+test "Windows wheel: sub-point precise deltas accumulate, default notch moves 80 pt, and grid zooms" {
     provide { std.sys.MemFs } {
         let root = path_of("/casa")
         let many = root.join(b"Many")
@@ -308,23 +317,32 @@ test "Windows wheel: precise and notch scroll, and the grid zooms as on the plus
         let over = pointer_event(ui.engine.EV_MOVE, a.list_x() + 60.0, a.list_y() + 60.0, NO_BUTTON)
         assert ui.engine.dispatch_host_event(over, mut w, mut a)
 
-        // A precise delta moves the list by exactly the points it says.
+        // Repeated sub-point deltas (e.g. raw delta 1 at 1 line/notch = 4/16 pt = 0.25 pt)
+        // accumulate instead of rounding back to zero on every step.
         let start = a.pane.scroll
-        let precise = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0, -160)
-        assert ui.engine.dispatch_host_event(precise, mut w, mut a)
-        assert a.pane.scroll == start + 10.0
+        let tiny = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0, -4)
+        for _ in 0u64..4u64 {
+            assert ui.engine.dispatch_host_event(tiny, mut w, mut a)
+        }
+        assert a.pane.scroll == start + 1.0
         assert a.pane.goal == a.pane.scroll
 
-        // A notch is 24 points of the app, and four of those are one notch of the shell.
-        let notch = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH, 0, -1920)
+        // A larger precise delta moves the list by exactly the points it says.
+        let precise = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0, -160)
+        assert ui.engine.dispatch_host_event(precise, mut w, mut a)
+        assert a.pane.scroll == start + 11.0
+        assert a.pane.goal == a.pane.scroll
+
+        // Windows default 3 lines/notch emits 100 pt (1600 in 1/16 pt) -> 80 pt target glide.
+        let notch = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH, 0, -1600)
         assert ui.engine.dispatch_host_event(notch, mut w, mut a)
-        assert a.pane.goal == a.pane.scroll + 96.0
-        assert a.pane.scroll == start + 10.0
+        assert a.pane.goal == a.pane.scroll + 80.0
+        assert a.pane.scroll == start + 11.0
 
         // Ctrl+Wheel over the grid zooms out, and Ctrl+Shift+= (Ctrl++ on a US keyboard) zooms in.
         a.show_as(true)
         let before = a.settings.grid_scale
-        let ctrl_wheel = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH | 1u32, 0, -1920)
+        let ctrl_wheel = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH | 1u32, 0, -1600)
         assert ui.engine.dispatch_host_event(ctrl_wheel, mut w, mut a)
         assert a.settings.grid_scale == before - 0.125
         let plus = host_event(ui.engine.EV_KEY, CMD_SHIFT_BITS, 61, 0)

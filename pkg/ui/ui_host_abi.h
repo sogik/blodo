@@ -111,6 +111,10 @@ static inline uint64_t ui_clamp_scale_milli(uint64_t scale_milli, bool is_panel)
 // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
 // commit came from OS key auto-repeat; the two flags are never combined.
 #define UI_COMMIT_COMPOSED 1u
+// UI_EV_BLUR (kind == 12) mods bit set when only pointer capture/drag was cancelled (for example
+// Win32 WM_CAPTURECHANGED / WM_CANCELMODE while mouse buttons were held) without losing keyboard
+// focus; 0u means window keyboard focus blur. Matches ui.engine.BLUR_POINTER_ONLY in window/core.blood.
+#define UI_BLUR_POINTER_ONLY 1u
 // EV_QUIT (kind == 10) mods bit set for app-level termination (Cmd+Q, Quit menu item, Dock Quit,
 // AppleEvent, or OS logout/shutdown); 0u means single-window close; a == 0. Matches ui.QUIT_APP
 // in pkg/ui/host/abi.blood.

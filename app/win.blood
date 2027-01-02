@@ -235,6 +235,15 @@ pub fn sync_focus(mut w: ui.Scene<explorer.Msg>, mut a: explorer.App) -> bool {
     ui.engine.dispatch_host_event(ev, mut w, mut a)
 }
 
+/// Builds the initial scene and serves the startup focus request before the first input poll, so
+/// keys already queued at launch land on the focused list on turn 1.
+pub fn prime_scene(mut w: ui.Scene<explorer.Msg>, mut a: explorer.App, mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = w.step_host(a, mut sh)
+    if sync_focus(mut w, mut a) {
+        let _ = w.step_host(a, mut sh)
+    }
+}
+
 /// One turn of the window. False once it is closed.
 fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: explorer.App) -> bool
     needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
@@ -310,6 +319,7 @@ pub fn main() -> u8 {
         let left = drain_wants(mut a)
         let _ = left
         let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
+        prime_scene(mut w, mut a, mut sh)
         let none = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
         let st = Stage { ev: std.buf.filled<ui.engine.HostEvent>(32u64, none), last: std.perf.now_ns(), fresh: true, light: a.light(), title: "" }
         while turn(mut st, mut sh, mut w, mut a) { () }

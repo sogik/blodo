@@ -2467,12 +2467,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
 
         case WM_CAPTURECHANGED: {
-            // An unexpected capture loss cancels an active pointer drag. Normal WM_*BUTTONUP
-            // clears buttons_down before ReleaseCapture, so it does not report a blur here.
+            // An unexpected capture loss cancels an active pointer drag without claiming keyboard
+            // focus was lost. Normal WM_*BUTTONUP clears buttons_down before ReleaseCapture.
             bool had_buttons = (s->buttons_down != 0u);
             s->buttons_down = 0u;
             if (had_buttons && (HWND)lp != hwnd) {
-                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = mono_ns() });
+                (void)push_event_shell(s, (HostEvent){
+                    .kind = UI_EV_BLUR,
+                    .mods = UI_BLUR_POINTER_ONLY,
+                    .t_ns = mono_ns(),
+                });
             }
             return 0;
         }
@@ -2487,7 +2491,11 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             if (GetCapture() == hwnd) ReleaseCapture();
             if (had_buttons) {
-                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = mono_ns() });
+                (void)push_event_shell(s, (HostEvent){
+                    .kind = UI_EV_BLUR,
+                    .mods = UI_BLUR_POINTER_ONLY,
+                    .t_ns = mono_ns(),
+                });
             }
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
         }

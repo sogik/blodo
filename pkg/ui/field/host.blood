@@ -83,7 +83,14 @@ pub fn field_ime_text(host: u64, ev: ui.engine.HostEvent) -> str needs { ui.Wind
 /// Call for the focused field before form shortcuts. Changed means the
 /// committed value changed; Handled includes selection-only and preedit edits.
 pub fn TextField.handle(mut f: TextField, host: u64, ev: ui.engine.HostEvent) -> FieldAction needs { ui.WindowHost } {
-    if ev.kind == ui.engine.EV_BLUR { f.blur(); return .Handled }
+    if ev.kind == ui.engine.EV_BLUR {
+        if (ev.mods & ui.engine.BLUR_POINTER_ONLY) != 0u32 {
+            f.release()
+            return .Handled
+        }
+        f.blur()
+        return .Handled
+    }
     if ev.kind == ui.engine.EV_PREEDIT {
         f.preedit(ui.field_ime_text(host, ev), ev.a.to_u64(), ev.b.to_u64())
         f.ended_preedit = false
@@ -120,6 +127,10 @@ pub fn TextField.pointer_event(mut f: TextField, viewport: ui.Rect, ev: ui.engin
         return true
     }
     if !f.pointer.down { return false }
+    if ev.kind == ui.engine.EV_BLUR {
+        f.release()
+        return true
+    }
     if ev.kind == ui.engine.EV_UP {
         if !(ui.engine.button_from_mods(ev.mods) is .Left) { return false }
         f.release()

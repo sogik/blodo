@@ -3936,24 +3936,49 @@ static bool test_win32_interaction_m2(void) {
         && ev[3].mods == ((uint32_t)UI_BUTTON_RIGHT << UI_BUTTON_SHIFT)
         && ev[3].a == ex12 && ev[3].b == ey12;
 
-    // 5. Capture loss cancels a drag once, while a normal press/release does not.
+    // 5. Real capture transfer and WM_CANCELMODE emit pointer-only cancel (UI_BLUR_POINTER_ONLY)
+    // without falsely blurring keyboard focus, so a following WM_KILLFOCUS still emits keyboard
+    // blur (mods == 0). A normal press/release emits neither.
+    static const uint8_t title2[] = "Blood Win32 Capture Peer";
+    uint64_t h2 = blood_ui_open(
+        160uLL, 120uLL, title2, sizeof(title2) - 1u,
+        UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN
+    );
+    HWND hw2 = h2 != 0uLL ? (HWND)ui_win_hwnd_for_host(h2) : NULL;
+
+    (void)SendMessageW(hw, WM_SETFOCUS, 0u, 0);
     drain_smoke_events(h);
     (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
     bool cap_had = GetCapture() == hw;
     drain_smoke_events(h);
-    (void)SendMessageW(hw, WM_CAPTURECHANGED, 0u, 0);
-    uint64_t blurs = count_events(h, ev, 32uLL, UI_EV_BLUR);
-    if (GetCapture() == hw) ReleaseCapture();
+    if (hw2) (void)SetCapture(hw2);
+    bool cap_moved = hw2 != NULL && GetCapture() == hw2;
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool cap_ptr_cancel = n == 1uLL
+        && ev[0].kind == UI_EV_BLUR && ev[0].mods == UI_BLUR_POINTER_ONLY;
+    if (GetCapture() == hw2 || GetCapture() == hw) ReleaseCapture();
     uint64_t blurs_after = count_events(h, ev, 32uLL, UI_EV_BLUR);
-    bool capchg_ok = cap_had && blurs == 1uLL && blurs_after == 0uLL;
+    (void)SendMessageW(hw, WM_KILLFOCUS, 0u, 0);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool cap_kf_blur = n == 1uLL
+        && ev[0].kind == UI_EV_BLUR && ev[0].mods == 0u;
+    bool capchg_ok = cap_had && cap_moved && cap_ptr_cancel && blurs_after == 0uLL && cap_kf_blur;
+    if (h2 != 0uLL) (void)blood_ui_close(h2);
 
+    (void)SendMessageW(hw, WM_SETFOCUS, 0u, 0);
     drain_smoke_events(h);
     (void)SendMessageW(hw, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(20, 20));
     bool rcap = GetCapture() == hw;
     drain_smoke_events(h);
     (void)SendMessageW(hw, WM_CANCELMODE, 0u, 0);
-    uint64_t cancel_blurs = count_events(h, ev, 32uLL, UI_EV_BLUR);
-    bool cancel_ok = rcap && GetCapture() != hw && cancel_blurs == 1uLL;
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool cancel_ptr = n == 1uLL
+        && ev[0].kind == UI_EV_BLUR && ev[0].mods == UI_BLUR_POINTER_ONLY;
+    (void)SendMessageW(hw, WM_KILLFOCUS, 0u, 0);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool cancel_kf = n == 1uLL
+        && ev[0].kind == UI_EV_BLUR && ev[0].mods == 0u;
+    bool cancel_ok = rcap && GetCapture() != hw && cancel_ptr && cancel_kf;
 
     drain_smoke_events(h);
     (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));

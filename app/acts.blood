@@ -825,7 +825,7 @@ pub fn App.wheel(mut a: App, dy: f32, precise: bool) {
             a.turn_wheel(dy.to_f64(), precise)
             return
         }
-        a.lens.goal = if precise { (a.lens.reel + dy.to_f64()).round() } else { (a.lens.goal + dy.to_f64() * 4.0).round() }
+        a.lens.goal = if precise { a.lens.reel + dy.to_f64() } else { (a.lens.goal + dy.to_f64() * 4.0).round() }
         if precise { a.lens.reel = a.lens.goal }
         a.clamp_reel()
         return
@@ -833,7 +833,7 @@ pub fn App.wheel(mut a: App, dy: f32, precise: bool) {
     if !(a.mode is .Browse) { return }
     a.pane.over = NONE
     if precise {
-        a.pane.scroll = (a.pane.scroll + dy.to_f64()).round()
+        a.pane.scroll = a.pane.scroll + dy.to_f64()
         a.pane.goal = a.pane.scroll
     } else {
         // One notch is 24 points: three rows and a bit.

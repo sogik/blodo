@@ -28,6 +28,9 @@ pub const EV_A11Y_ACTION: u32 = 17u32
 pub const EV_KEY_UP: u32 = 18u32
 /// `EV_COMMIT` `mods` bit set when active marked/preedit text preceded the commit.
 pub const COMMIT_COMPOSED: u32 = 1u32
+/// `EV_BLUR` `mods` bit set when only pointer capture/drag was cancelled without losing keyboard
+/// focus (`UI_BLUR_POINTER_ONLY` in `pkg/ui/ui_host_abi.h`).
+pub const BLUR_POINTER_ONLY: u32 = 1u32
 /// Auto-repeat flag on `EV_KEY`, `EV_TEXT`, and uncomposed `EV_COMMIT` (`UI_MOD_REPEAT` in `ui_host_abi.h`).
 pub const MOD_REPEAT: u32 = 16u32
 /// Non-zero rejection code returned by `WindowHost.close` when a windowed surface is closed
