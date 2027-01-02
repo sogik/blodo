@@ -20,37 +20,37 @@ Blodo 0.2.0 read all sizes and dates in **298 ms**, down from **37.79 seconds** 
 the change. These are medians of three runs on a home network with the share already
 mounted. Connection time is excluded.
 
-### Earlier desktop benchmarks
-
-The charts and tables below predate 0.2.0.
+### Against other fast file managers
 
 <picture>
   <source media="(max-width: 600px)" srcset="design/readme/performance-narrow.svg">
-  <img src="design/readme/performance.svg" alt="Blodo against five other fast file managers. Start: 84 ms, the next one 132. A folder with 100,000 files: 93 ms, the next one 131. Processor time for it: 0.09 s, the next one 0.21. Memory with it: 37 MB, the next one 53." width="100%">
+  <img src="design/readme/performance.svg" alt="Blodo 0.5.0 against five other fast file managers. Start: 86 ms, the next one 119. A folder with 100,000 files: 88 ms, the next one 129. Processor time for it: 0.09 s, the next one 0.18. Memory with it: 38 MB, the next one 50." width="100%">
 </picture>
 
-Shorter is better. These are the file managers made to be fast, on a laptop with Omarchy. Each
-number is the median of several rounds, timed from outside by looking at the window.
+Shorter is better. These are Blodo 0.5.0 (Blood 0.0.30, PGO) and five other file managers made
+to be fast, on a laptop with Omarchy. Each number is the median of several rounds, timed from
+outside by looking at the window.
 
 | | Blodo | Flea | Maia | Strata | OpenXplorer | Folio |
 |---|--:|--:|--:|--:|--:|--:|
-| Start: window (ms) | **73** | **67** | 85 | 119 | 251 | 214 |
-| Start: names (ms) | **84** | 142 | 132 | 239 | 321 | 334 |
-| Start: processor time (s) | **0.05** | 0.17 | 0.28 | 0.19 | 0.52 | 0.26 |
-| Start: memory (MB) | **31** | 53 | 52 | 94 | 97 | 120 |
-| 100,000 files: window (ms) | 70 | **61** | 84 | 122 | 262 | 203 |
-| 100,000 files: names (ms) | **93** | 131 | 228 | 418 | 609 | 663 |
-| 100,000 files: processor time (s) | **0.09** | 0.21 | 0.67 | 0.49 | 1.90 | 0.77 |
-| 100,000 files: memory (MB) | **37** | 53 | 64 | 189 | 272 | 251 |
-| Search among 100,000: first result (ms) | **212** | **220** | 316 | – | – | – |
-| Grid of videos and photos: done (ms) | **312** | 362 | – | – | – | – |
-| Grid of videos and photos: processor time (s) | **0.75** | 0.96 | – | – | – | – |
-| Graphics memory (MB) | 60 | 48 | 50 | 50 | **44** | 133 |
+| Start: window (ms) | **65** | **65** | 75 | 120 | 240 | 202 |
+| Start: names (ms) | **86** | 139 | 119 | 216 | 301 | 303 |
+| Start: processor time (s) | **0.05** | 0.15 | 0.25 | 0.19 | 0.49 | 0.23 |
+| Start: memory (MB) | **30** | 48 | 46 | 90 | 88 | 91 |
+| 100,000 files: window (ms) | 66 | **60** | 80 | 121 | 248 | 194 |
+| 100,000 files: names (ms) | **88** | 129 | 201 | 411 | 587 | 646 |
+| 100,000 files: processor time (s) | **0.09** | 0.18 | 0.64 | 0.47 | 1.84 | 0.72 |
+| 100,000 files: memory (MB) | **38** | 50 | 59 | 186 | 266 | 222 |
+| Search among 100,000: first result (ms) | **227** | **227** | 303 | – | – | – |
+| Grid of videos and photos: done (ms) | **328** | 365 | – | – | – | – |
+| Grid of videos and photos: processor time (s) | **0.74** | 0.94 | – | – | – | – |
+| Graphics memory (MB) | 54 | 48 | 50 | 50 | **44** | 133 |
 
-Two in bold are a tie. With 100,000 files Flea has its window on screen 9 ms sooner, still
+Two in bold are a tie. With 100,000 files Flea has its window on screen 6 ms sooner, still
 without the names. Blodo is not first in graphics memory either, and it uses more memory than
-Flea while it makes the pictures of videos, 142 MB against 80 for a moment, because `ffmpeg`
-makes them. In that grid Flea shows more pictures, and smaller ones.
+Flea while it makes the pictures of videos, 118 MB against 73 for a moment (down from 142 MB
+before 0.5.0, settling at 39 MB once done), because `ffmpeg` makes them. In that grid Flea
+shows more pictures, and smaller ones.
 
 <details>
 <summary><strong>Against the file managers of the desktops</strong></summary>
@@ -77,12 +77,13 @@ improvements. *Done* is when nothing in the window changes any more.
 <details>
 <summary><strong>How it was measured</strong></summary>
 
-- **Laptop:** Ryzen 5 5600H with its integrated graphics, 16 GB, btrfs, Omarchy, Hyprland 0.57.2.
-  Flea 0.6.1, Maia 0.8.1, Strata 1.5.1, OpenXplorer 2.1.11, and Folio 0.8.7. 8 rounds for the start,
-  3 for the graphics memory, and 6 for the rest.
+- **Laptop:** Ryzen 5 5600H with its integrated Radeon Vega graphics, 16 GB, btrfs, Omarchy
+  (Linux 7.3.11), Hyprland 0.57.2. Blodo 0.5.0 (Blood 0.0.30, PGO, patched `wgpu-native` from
+  `tools/wgpu.sh`) against Flea 0.6.1, Maia 0.8.1, Strata 1.5.1, OpenXplorer 2.1.11, and
+  Folio 0.8.7. 8 rounds for the start, 3 for the graphics memory, and 6 for the rest.
 - **Desktop computer:** Ryzen 5 5600X, 16 GB, Radeon RX 9060 XT, NVMe disk with ext4, CachyOS,
   KWin 6.8.4. Dolphin 26.12.0, Nautilus 51.2, Thunar 4.20.11, Nemo 6.8.7, PCManFM-Qt 2.5.0, and
-  COSMIC Files 1.12.0, from the packages of CachyOS.
+  COSMIC Files 1.12.0, from the packages of CachyOS (measured against an earlier version of Blodo).
 - Blodo was built on each computer for its own processor. The AppImage is built for any processor
   and takes about 16 ms more to open.
 - Each program runs with a home folder of its own, without network, and with the disk already
@@ -93,9 +94,6 @@ improvements. *Done* is when nothing in the window changes any more.
   ahead did not count.
 - Every program shows files the way it comes: Blodo, Flea, and Maia as a list, Strata and Folio as
   columns. A dash is a test that was not done with that program.
-
-The programs that did it and every round are in
-[`tools/bench`](https://github.com/sogik/blodo/tree/bench/comparativa/tools/bench).
 
 </details>
 
@@ -443,7 +441,7 @@ window, in `~/.local/wgpu-native`. From the root of this repository:
 ./tools/wgpu.sh
 ```
 
-It builds it from source with smaller blocks of graphics memory, 60 MB in all instead of 240. It
+It builds it from source with smaller blocks of graphics memory, 54 MB in all instead of 240. It
 needs Rust, and brings its own if there is none. The official release, unpacked in the same
 place, works too.
 
