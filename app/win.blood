@@ -246,7 +246,6 @@ fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: 
     a.now = now
     a.wall = std.sys.Clock.wall().ns / 1_000_000_000
     let dirty = a.resize(w.vp())
-    let _ = sh.set_cursor(a.pointer())
     if a.tick(dt) { dirty = true }
     if serve(mut a, mut sh) { dirty = true }
     if a.light() != st.light {
@@ -261,6 +260,7 @@ fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: 
     if dirty { w.invalidate() }
     let kind = w.step_host(a, mut sh)
     if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    let _ = sh.set_cursor(w.cursor())
     !a.quit
 }
 

@@ -639,6 +639,21 @@ priv fn sheet(a: App, look: Look, at: u64, mut v: ui.View<Msg>) {
             }
             for k in 0u64..rows[i].len() { chip(look, rows[i][k], x + CHIPS_X + chip_x(rows[i], k), top, k == on, mut v) }
         }
+        // Last, so the painted card is not covered by their boxes.
+        hit_button("close", x + CARD_W - 50.0, y, 50.0, 50.0, .Cancel, mut v)
+        let n = TONGUES.len()
+        for i in 0u64..KNOBS.len() {
+            let top = y + SHEET_TOP + i.to_f32() * SHEET_ROW
+            let on = a.chosen(KNOBS[i])
+            if KNOBS[i] is .Language {
+                let w = name_w()
+                hit_button_at("chip", i * 100u64, x + CHIPS_X, top, ARROW, CHIP, .Set { row: i, to: (on + n - 1u64) % n }, mut v)
+                hit_button_at("chip", i * 100u64 + 1u64, x + CHIPS_X + NAME_X, top, w, CHIP, .Set { row: i, to: (on + 1u64) % n }, mut v)
+                hit_button_at("chip", i * 100u64 + 2u64, x + CHIPS_X + NAME_X + w + 8.0, top, ARROW, CHIP, .Set { row: i, to: (on + 1u64) % n }, mut v)
+                continue
+            }
+            for k in 0u64..rows[i].len() { hit_button_at("chip", i * 100u64 + 10u64 + k, x + CHIPS_X + chip_x(rows[i], k), top, chip_w(rows[i][k]), CHIP, .Set { row: i, to: k }, mut v) }
+        }
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => match sheet_spot(rows, tongue, e.x - x, e.y - y) {

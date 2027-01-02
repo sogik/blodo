@@ -517,6 +517,10 @@ priv fn batch_card(a: App, look: Look, b: Batch, mut v: ui.View<Msg>) {
                 }
             }
         }
+        // Last, so the painted card is not covered by their boxes.
+        for i in 0u64..ways.len() { hit_button_at("way", i, x + 24.0 + chip_x(ways, i), y + BATCH_WAYS_Y, chip_w(ways[i]), CHIP, .BatchAs { way: WAYS[i] }, mut v) }
+        hit_button("cancel", x + w - 264.0, y + h - 52.0, 104.0, 32.0, .Cancel, mut v)
+        hit_button("accept", x + w - 152.0, y + h - 52.0, 128.0, 32.0, .Accept, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => match batch_spot(a.t, w, h, e.x - x, e.y - y) {

@@ -333,6 +333,9 @@ pub const ITALIAN: Texts = Texts {
         reopen_tab: "l'ultima scheda chiusa"
         carry_move: "sposta {0} → {1}"
         carry_copy: "copia {0} → {1}"
+        play: "riproduci"
+        pause: "pausa"
+        seek: "posizione"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "interrotto: non è stato compresso niente"

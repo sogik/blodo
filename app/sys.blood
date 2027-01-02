@@ -139,6 +139,11 @@ extern service Desktop {
     fn drag_early(host: u64) -> u32 = "blood_linux_drag_early"
     /// How this window's own drag out ended: 0 none, 1 out, 2 finished, 3 cancelled.
     fn drag_out(host: u64) -> u32 = "blood_linux_drag_out"
+    /// Opens (1) or closes and submits (0) a batch of image uploads. 0 on close means the batch, and
+    /// the pictures in it, did not reach the graphics card.
+    fn image_batch(host: u64, begin: u64) -> u64 = "blood_linux_image_batch"
+    /// How many times the graphics card has been made anew after being lost; 0 before any.
+    fn gpu_epoch(host: u64) -> u64 = "blood_linux_gpu_epoch"
 }
 
 /// What a drag over the window is doing, as `Desktop.drag_state` writes it. `phase` is 0 for

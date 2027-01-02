@@ -2,8 +2,8 @@
 /// what is typed to find it among them.
 namespace explorer
 
-/// A line of the palette.
-pub struct Command { label: str, keys: str, msg: Msg }
+/// A line of the palette. `id` is its unique place before filtering, so duplicate labels keep distinct hit targets.
+pub struct Command { id: u64 = 0u64, label: str, keys: str, msg: Msg }
 
 /// How many of them show at once, and how tall a line is.
 priv const ROWS: u64 = 10u64
@@ -69,6 +69,7 @@ fn App.commands(a: App) -> Vec<Command> {
         let there = a.tab_names(p)
         for i in 0u64..there.len() { out.push(Command { label: there[i].clone(), keys: "", msg: .At { right: !a.right, msg: .ShowTab { ix: i } } }) }
     }
+    for i in 0u64..out.len() { out[i].id = i }
     out
 }
 
@@ -135,6 +136,7 @@ pub fn App.commands_key(mut a: App, key: ui.KeyIn, at: u64) {
         .End => a.mode = .Commands { at: n - 1u64 }
         _ => ()
     }
+    if a.mode is .Commands { .. } { a.focus = .Field }
 }
 
 /// Which line of those that show is the first.
@@ -186,6 +188,12 @@ priv fn palette(a: App, look: Look, at: u64, mut v: ui.View<Msg>) {
                 }
                 _ => .Pass
             } }
+        }
+        // Last, so the painted card is not covered by their boxes. Keyed by unique pre-filter
+        // command identity so scrolling or filtering mid-press cannot retarget a held capture.
+        for k in 0u64..shown {
+            let ix = first + k
+            hit_button_at("row", cmds[ix].id, x, y + COMMANDS_TOP + k.to_f32() * COMMAND_H, w, COMMAND_H, .ChooseCommand { ix }, mut v)
         }
     }
     v.on_input { move e => match e.kind {

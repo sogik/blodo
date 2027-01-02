@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['app/**', 'pkg/**', 'workspace.blood', 'package.lock', 'tools/tests/windows*', '.github/workflows/windows.yml']
   push:
-    branches: [dev, feat/windows-m1]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
