@@ -91,10 +91,24 @@ pub enum Said {
 }
 
 /// What the card asks to be played, and the size its frames are made.
-pub struct FilmAsk { pub id: u64, pub path: std.path.OsPath, pub w: u64, pub h: u64 }
+pub struct FilmAsk {
+    pub id: u64
+    pub path: std.path.OsPath
+    pub w: u64
+    pub h: u64
+    /// Where it begins, in milliseconds, how long it is, and its frame rate ratio.
+    pub start_ms: u64 = 0u64
+    pub dur_ms: u64 = 0u64
+    pub fps_num: u64 = 0u64
+    pub fps_den: u64 = 0u64
+    /// One frame alone, for a film that is still. Then nothing goes on playing.
+    pub single: bool = false
+    /// How long to wait before beginning, so that going fast over a film begins nothing.
+    pub delay_ms: u64 = 150u64
+}
 
 /// The newest picture of the film that plays. Only one is kept, so a slow window never piles them up.
-pub struct Frame { pub id: u64, pub image: image.Image }
+pub struct Frame { pub id: u64, pub pos_ms: u64 = 0u64, pub image: image.Image }
 
 /// A folder as it was read.
 pub struct Page {
@@ -351,10 +365,12 @@ pub fn Line.changed(l: Line, mut buf: [u8]) -> Vec<i32> needs { Sys } {
 
 /// Whether a disk was mounted or taken away since last time.
 pub fn Line.disks_changed(l: Line) -> bool needs { std.os.Libc } {
-    if l.mounts < 0 { return false }
-    // POLLPRI: the kernel raises it once for each change.
-    let fds = std.os.poll_batch(l.mounts, 2)
-    try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1u64), 0)? > 0 } catch { _ => false }
+    if std.os.target() is .Linux {
+        if l.mounts < 0 { return false }
+        // POLLPRI: the kernel raises it once for each change.
+        let fds = std.os.poll_batch(l.mounts, 2)
+        try { std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1u64), 0)? > 0 } catch { _ => false }
+    } else { false }
 }
 
 /// Stops watching a folder.
@@ -408,19 +424,31 @@ pub fn player(l: Line) needs { Sys, Wake, std.os.Libc, std.tasks.Tasks, std.sys.
     while true {
         let ask = try { l.films.recv()? } catch { _ => return }
         if ask.id != l.film.load(.Acquire) { continue }
-        // A moment, so that going fast from one video to another starts no program at all.
-        let until = std.perf.now_ns() + 150u64 * MS
-        while std.perf.now_ns() < until && ask.id == l.film.load(.Acquire) { std.sys.Clock.sleep(std.time.millis(5)) }
+        // A moment, so that going fast from one video to another starts no program at all,
+        // and so that going over a film with the slider starts one for where it stops.
+        if ask.delay_ms > 0u64 {
+            let until = std.perf.now_ns() + ask.delay_ms * MS
+            while std.perf.now_ns() < until && ask.id == l.film.load(.Acquire) { std.sys.Clock.sleep(std.time.millis(5)) }
+        }
         if ask.id != l.film.load(.Acquire) { continue }
         // What is in a server would come through the net for nothing.
         if far_net(ask.path, l.net_list()) is .Some(_) { continue }
         // In this order, so that `look_away` never misses one that has just begun.
         let _ = l.looking.fetch_add(1u64, .SeqCst)
-        // `play` asks whether it is wanted before it starts anything, so one stopped just now never begins.
-        play(ask.path.clone(), (ask.w, ask.h), PATIENCE, { => ask.id == l.film.load(.SeqCst) }, { move im =>
-            l.frame.with({ mut f => f = .Some(Frame { id: ask.id, image: move im }) })
-            l.wake()
-        })
+        if ask.single {
+            // One frame for a still film, and then nothing: no program goes on by itself.
+            let got = seek_frame(ask.path.clone(), (ask.w, ask.h), ask.start_ms, PATIENCE, { => ask.id == l.film.load(.SeqCst) })
+            if move got is .Some(im) && ask.id == l.film.load(.SeqCst) {
+                l.frame.with({ mut f => f = .Some(Frame { id: ask.id, pos_ms: ask.start_ms, image: move im }) })
+                l.wake()
+            }
+        } else {
+            // `play` asks whether it is wanted before it starts anything, so one stopped just now never begins.
+            play_from_fps(ask.path.clone(), (ask.w, ask.h), ask.start_ms, ask.dur_ms, (ask.fps_num, ask.fps_den), PATIENCE, { => ask.id == l.film.load(.SeqCst) }, { pos, move im =>
+                l.frame.with({ mut f => f = .Some(Frame { id: ask.id, pos_ms: pos, image: move im }) })
+                l.wake()
+            })
+        }
         let _ = l.looking.fetch_sub(1u64, .SeqCst)
         if ask.id == l.film.load(.Acquire) {
             l.film_over.store(ask.id, .Release)

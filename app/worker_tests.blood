@@ -515,3 +515,110 @@ test "a film stops as soon as nobody wants it" {
         }
     }
 }
+
+/// Red for the first four tenths, and blue for the rest, with a whole picture each tenth.
+priv fn two_colour_film(root: str) -> bool needs { std.sys.Process } {
+    must_run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=red:size=64x32:rate=10:duration=0.4", "-f", "lavfi", "-i", "color=blue:size=64x32:rate=10:duration=0.8", "-filter_complex", "concat", "-g", "1", "-c:v", "mpeg4", "-q:v", "2", "$root/v.mp4"])
+}
+
+test "a film that is held still stops decoding at once" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        if !two_colour_film(root) { return }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { player(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            // It plays, with no moment of waiting first.
+            l.film.store(1u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 1u64, path: at(root, "v.mp4"), w: 64u64, h: 32u64, dur_ms: 1_200u64, delay_ms: 0u64 })
+            let until = std.perf.now_ns() + 5_000u64 * MS
+            while std.perf.now_ns() < until && l.frame.with({ mut f => f is .None }) { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert !(l.frame.with({ mut f => f is .None }))
+            assert runs_with(root)
+            // The user holds it still: the program goes away, and no frame comes after.
+            l.film.store(2u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 2u64, path: at(root, "no hay.mp4"), w: 64u64, h: 32u64 })
+            l.film.store(0u64, .Release)
+            let _ = l.frame.with({ mut f => std.mem.replace(mut f, .None) })
+            std.sys.Clock.sleep(std.time.millis(250))
+            assert l.frame.with({ mut f => f is .None })
+            assert !runs_with(root)
+            assert l.looking.load(.Relaxed) == 0u64
+        }
+    }
+}
+
+test "a still film makes one frame where it is asked for, and nothing else" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        if !two_colour_film(root) { return }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { player(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            l.film.store(1u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 1u64, path: at(root, "v.mp4"), w: 64u64, h: 32u64, start_ms: 1_000u64, dur_ms: 1_200u64, single: true, delay_ms: 0u64 })
+            let until = std.perf.now_ns() + 5_000u64 * MS
+            while std.perf.now_ns() < until && l.film_over.load(.Acquire) != 1u64 { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert l.film_over.load(.Acquire) == 1u64
+            let .Some(fr) = l.frame.with({ mut f => std.mem.replace(mut f, .None) }) else { assert false; return }
+            // One frame, where it was asked for, and it is the last of it.
+            assert fr.id == 1u64 && fr.pos_ms == 1_000u64
+            assert colour_at(Picture { image: fr.image.clone(), w: 0u64, h: 0u64 }, 32u64, 16u64) == "b"
+            assert l.looking.load(.Relaxed) == 0u64
+            std.sys.Clock.sleep(std.time.millis(150))
+            assert l.frame.with({ mut f => f is .None })
+            assert !runs_with(root)
+        }
+    }
+}
+
+test "going over a film quickly begins only where the hand stops" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        if !has_program("ffmpeg") { return }
+        if !two_colour_film(root) { return }
+        let l = Line.new(at(root, "Trash"))
+        defer Line.release(move l)
+        scope {
+            let one = fork { player(l) }
+            defer {
+                l.hang_up()
+                one.join_ok()
+            }
+            // Two moments, one right after the other. Only the newest one is made.
+            l.film.store(1u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 1u64, path: at(root, "v.mp4"), w: 64u64, h: 32u64, start_ms: 200u64, dur_ms: 1_200u64, single: true, delay_ms: 150u64 })
+            std.sys.Clock.sleep(std.time.millis(10))
+            l.film.store(2u64, .Release)
+            let _ = l.films.send(FilmAsk { id: 2u64, path: at(root, "v.mp4"), w: 64u64, h: 32u64, start_ms: 1_000u64, dur_ms: 1_200u64, single: true, delay_ms: 150u64 })
+            let until = std.perf.now_ns() + 5_000u64 * MS
+            while std.perf.now_ns() < until && l.film_over.load(.Acquire) != 2u64 { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert l.film_over.load(.Acquire) == 2u64
+            let .Some(fr) = l.frame.with({ mut f => std.mem.replace(mut f, .None) }) else { assert false; return }
+            assert fr.id == 2u64 && fr.pos_ms == 1_000u64
+            assert colour_at(Picture { image: fr.image.clone(), w: 0u64, h: 0u64 }, 32u64, 16u64) == "b"
+            // The one that was left behind never made a frame of its own.
+            std.sys.Clock.sleep(std.time.millis(200))
+            assert l.frame.with({ mut f => f is .None })
+            assert !runs_with(root)
+        }
+    }
+}

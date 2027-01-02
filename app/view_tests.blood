@@ -632,3 +632,634 @@ test "a filter finds its word once, wherever the letters are folded to" {
     assert mark("straße", "sse") == (4u64, 2u64)
     assert mark("", "a") == (NONE, 0u64)
 }
+
+// The pointer's shape over the chrome, as the declarative cursors say it.
+
+/// The middle of the box of `id`, or nowhere.
+priv fn middle_of(w: ui.Scene<Msg>, id: ui.Id) -> Option<(f32, f32)> {
+    let .Some(at) = w.rect_of(id) else { return .None }
+    .Some((at.x + at.w / 2.0, at.y + at.h / 2.0))
+}
+
+/// Moves the pointer to the middle of `id`, draws, and says what shape it has there.
+priv fn cursor_on(mut a: App, mut w: ui.Scene<Msg>, mut sh: ChromeCapture, id: ui.Id) -> ui.PointerCursor {
+    let .Some((x, y)) = middle_of(w, id) else { return .Default }
+    w.input(mut a, .Move { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.cursor()
+}
+
+
+test "the pointer says a line between the panels can be moved, and keeps saying it while it is" {
+    let a = chrome_fixture(4u64)
+    a.take(.Split)
+    a.take(.Panel)
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let grip = ui.key("root").child("grips").child("over").child("grip")
+    for k in 0u64..3u64 {
+        let .Some(at) = w.rect_of(grip.index(k).child("at")) else { assert false; return }
+        let (x, y) = (at.x + at.w / 2.0, at.y + 40.0)
+        w.input(mut a, .Move { x, y })
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+        assert w.cursor() is .ResizeEW
+    }
+    // A line taken goes on saying so where the pointer is, and stops once it is let go.
+    let x = a.side() - 1.0
+    let y = 300.0
+    w.input(mut a, .Move { x, y })
+    w.input(mut a, .Down { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.drag is .Line { .. } && w.cursor() is .ResizeEW
+    w.input(mut a, .Move { x: 500.0, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .ResizeEW
+    w.input(mut a, .Up { x: 500.0, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.drag is .None && w.cursor() is .Default
+}
+
+test "the pointer says which arrows and buttons can be pressed, and which cannot" {
+    let a = chrome_fixture(20u64)
+    // Go somewhere else so that there is a way back and none ahead.
+    a.go(path("/home/test"))
+    answer(mut a, "/home/test", ["a.txt", "b.txt"], 5)
+    assert a.pane.back.len() > 0u64 && a.pane.ahead.len() == 0u64
+    let _ = a.resize(ui.Size { w: 1_600.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let all = ui.key("root").child("all")
+    // Back has somewhere to go, ahead does not.
+    let back = all.child("bar").child("back")
+    let ahead = all.child("bar").child("ahead")
+    let up = all.child("bar").child("up")
+    assert cursor_on(mut a, mut w, mut sh, back) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, ahead) is .Default
+    assert cursor_on(mut a, mut w, mut sh, up) is .Pointer
+    // The buttons of the foot, and the small ones.
+    let foot = all.child("foot")
+    for key in ["list", "grid", "panes", "panel", "help", "settings"] { assert cursor_on(mut a, mut w, mut sh, foot.child(key)) is .Pointer }
+    a.note = .Some(Note { text: "Undone", bad: false, undo: true, until: NOTE_FOR })
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert cursor_on(mut a, mut w, mut sh, foot.child("undo")) is .Pointer
+    // The names of the columns.
+    let heads = all.child("mid").child("main").child("heads")
+    assert cursor_on(mut a, mut w, mut sh, heads.child("name")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, heads.child("size")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, heads.child("time")) is .Pointer
+    // The way to another server, and the tabs.
+    let side = all.child("mid").child("side")
+    assert cursor_on(mut a, mut w, mut sh, side.child("rows").child("network").child("plus")) is .Pointer
+    let tabs = all.child("mid").child("main").child("tabs")
+    assert cursor_on(mut a, mut w, mut sh, tabs.child("tab").index(0u64)) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, tabs.child("tab").index(0u64).child("end").child("shut")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, tabs.child("new")) is .Pointer
+}
+
+test "the pointer says the steps of the path and the places of the side bar lead somewhere" {
+    let a = chrome_fixture(20u64)
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    // Warm the memoized path and side bar, then ask again.
+    for _i in 0u64..2u64 {
+        w.invalidate()
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    }
+    let all = ui.key("root").child("all")
+    let crumbs = all.child("bar").child("crumbs")
+    let n = a.crumbs(a.pane).len()
+    let .Some(last) = w.rect_of(crumbs.child("crumb").index(n - 1u64)) else { assert false; return }
+    let (x, y) = (last.x + last.w / 2.0, last.y + last.h / 2.0)
+    w.input(mut a, .Move { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Pointer
+    // The empty part of the bar is the way to write a path.
+    let .Some(at) = w.rect_of(crumbs) else { assert false; return }
+    w.input(mut a, .Move { x: at.x + 1.0, y: at.y + at.h / 2.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Text
+    // The places and the disks.
+    let side = all.child("mid").child("side").child("rows")
+    assert cursor_on(mut a, mut w, mut sh, side.child("place").index(0u64)) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, side.child("drive").index(0u64)) is .Pointer
+}
+
+test "the pointer says a carried file and a held thumb are moving something" {
+    let a = chrome_fixture(20u64)
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let list = ui.key("root").child("all").child("mid").child("main").child("clip").child("list")
+    let .Some(at) = w.rect_of(list) else { assert false; return }
+    let x = at.x + 40.0
+    let y = at.y + 40.0
+    // Resting over the list is resting.
+    w.input(mut a, .Move { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Default
+    // What is carried by the button is going somewhere.
+    a.carry.going = true
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Pointer
+    a.carry.going = false
+    // The thumb of the list is held.
+    a.drag = .Thumb { grip: 0.0 }
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Pointer
+    a.drag = .None
+    // The thumb of the preview is held.
+    let b = looking(["b.txt", "z/", "a.txt"])
+    let w2 = ui.Scene.new<Msg>(b.size.w, b.size.h)
+    let sh2 = ChromeCapture {}
+    let _ = w2.step_outline_with(b, mut sh2, ui.OutlineText {}, draw)
+    b.drag = .Reel { grip: 0.0 }
+    w2.invalidate()
+    let _ = w2.step_outline_with(b, mut sh2, ui.OutlineText {}, draw)
+    let preview = ui.key("root").child("preview")
+    let .Some(card) = w2.rect_of(preview) else { assert false; return }
+    w2.input(mut b, .Move { x: card.x + card.w / 2.0, y: card.y + card.h / 2.0 })
+    let _ = w2.step_outline_with(b, mut sh2, ui.OutlineText {}, draw)
+    assert w2.cursor() is .Pointer
+}
+
+
+/// Presses and lets go of the middle of `id`, as the window does.
+priv fn tap_middle(mut a: App, mut w: ui.Scene<Msg>, mut sh: ChromeCapture, id: ui.Id) {
+    let .Some((x, y)) = middle_of(w, id) else {
+        assert false
+        return
+    }
+    w.input(mut a, .Move { x, y })
+    w.input(mut a, .Down { x, y })
+    w.input(mut a, .Up { x, y })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+}
+
+test "the pointer says the buttons of the cards can be pressed" {
+    let a = opened(Vec.from_fn<str>(20u64, { i => "f$i.txt" }))
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+
+    // The question before erasing.
+    a.mode = .Confirm { paths: [path("/home/test/a.txt")], yes: false }
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let confirm = ui.key("root").child("confirm")
+    assert cursor_on(mut a, mut w, mut sh, confirm.child("cancel").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, confirm.child("erase").child("hit")) is .Pointer
+    // A press outside the card still closes it.
+    w.input(mut a, .Down { x: 4.0, y: 4.0 })
+    assert a.mode is .Browse
+
+    // The card of the settings, with its chips and its own way out.
+    a.open_settings()
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let settings = ui.key("root").child("settings")
+    assert w.rect_of(settings.child("close").child("hit")) is .Some(_)
+    assert cursor_on(mut a, mut w, mut sh, settings.child("close").child("hit")) is .Pointer
+    for ix in [10u64, 11u64, 12u64, 100u64, 101u64, 102u64, 310u64, 410u64] {
+        assert cursor_on(mut a, mut w, mut sh, settings.child("chip").index(ix).child("hit")) is .Pointer
+    }
+    // A chip changes the setting, and the keys stay with the card.
+    tap_middle(mut a, mut w, mut sh, settings.child("chip").index(11u64).child("hit"))
+    assert a.settings.theme is .Light && a.mode is .Settings { .. }
+    // The blank space of the card is not a button, and does not close it either.
+    let card_x = ((a.size.w - CARD_W) / 2.0).round()
+    let card_y = ((a.size.h - sheet_h()) / 2.0).round()
+    w.input(mut a, .Down { x: card_x + 10.0, y: card_y + sheet_h() - 10.0 })
+    w.input(mut a, .Up { x: card_x + 10.0, y: card_y + sheet_h() - 10.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Settings { .. }
+    w.input(mut a, .Key { key: .Escape, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+
+    // The keys.
+    a.open_help()
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let help = ui.key("root").child("help")
+    assert cursor_on(mut a, mut w, mut sh, help.child("close").child("hit")) is .Pointer
+    tap_middle(mut a, mut w, mut sh, help.child("close").child("hit"))
+    assert a.mode is .Browse
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+
+    // The card that names an archive.
+    a.pick_only(0u64)
+    a.start_pack()
+    assert a.mode is .Pack { .. }
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let crate = ui.key("root").child("crate")
+    assert w.rect_of(crate.child("form").index(0u64).child("hit")) is .Some(_)
+    for i in 0u64..4u64 { assert cursor_on(mut a, mut w, mut sh, crate.child("form").index(i).child("hit")) is .Pointer }
+    assert cursor_on(mut a, mut w, mut sh, crate.child("cancel").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, crate.child("accept").child("hit")) is .Pointer
+    tap_middle(mut a, mut w, mut sh, crate.child("form").index(1u64).child("hit"))
+    assert a.form is .TarZst && a.mode is .Pack { .. }
+    tap_middle(mut a, mut w, mut sh, crate.child("cancel").child("hit"))
+    assert a.mode is .Browse
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+
+    // The card that renames several at once.
+    a.pick_only(0u64)
+    a.pick_toggle(1u64)
+    assert a.pane.count == 2u64
+    a.start_batch_rename()
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let batch = ui.key("root").child("batch")
+    for i in 0u64..3u64 { assert cursor_on(mut a, mut w, mut sh, batch.child("way").index(i).child("hit")) is .Pointer }
+    assert cursor_on(mut a, mut w, mut sh, batch.child("cancel").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, batch.child("accept").child("hit")) is .Pointer
+    tap_middle(mut a, mut w, mut sh, batch.child("way").index(1u64).child("hit"))
+    assert a.mode is .Batch { batch } && batch.way is .Add
+    tap_middle(mut a, mut w, mut sh, batch.child("cancel").child("hit"))
+    assert a.mode is .Browse
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+
+    // The card of the palette.
+    a.open_commands()
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let commands = ui.key("root").child("commands")
+    let cmds = a.commands_now()
+    assert cursor_on(mut a, mut w, mut sh, commands.child("row").index(cmds[0u64].id).child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, commands.child("row").index(cmds[3u64].id).child("hit")) is .Pointer
+    a.take(.Cancel)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+
+    // The menu of what can be done with what is selected, on an entry that can be used.
+    let items = a.menu_items()
+    let at: u64 = NONE
+    let top: f32 = MENU_PAD
+    let row: f32 = 0.0
+    for i in 0u64..items.len() {
+        if items[i].gap { top += MENU_GAP }
+        if items[i].on && at == NONE { at = i; row = top }
+        top += ITEM
+    }
+    assert at != NONE
+    a.mode = .Menu { x: 120.0, y: 120.0, items: move items, at, of: .None }
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(ui.key("root").child("menu")) is .Some(_)
+    w.input(mut a, .Move { x: 120.0 + 40.0, y: 120.0 + row + ITEM / 2.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Pointer
+}
+
+test "the pointer says the choices and the chips of the connecting card can be pressed" {
+    let a = chrome_fixture(20u64)
+    let _ = a.resize(ui.Size { w: 1_200.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    // A question with choices.
+    let card = AuthCard.open(1u64, 1u64, "host.example", .Question { message: "The key has changed", choices: ["Trust", "Do not trust"] })
+    a.mode = .Auth { auth: move card }
+    a.focus = .Over
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let auth = ui.key("root").child("auth")
+    assert w.rect_of(auth) is .Some(_)
+    for i in 0u64..2u64 { assert cursor_on(mut a, mut w, mut sh, auth.child("choice").index(i).child("hit")) is .Pointer }
+    a.take(.Cancel)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    // A question without choices can only be turned down.
+    let card = AuthCard.open(2u64, 1u64, "host.example", .Question { message: "No way in", choices: [] })
+    a.mode = .Auth { auth: move card }
+    a.focus = .Over
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert cursor_on(mut a, mut w, mut sh, auth.child("cancel").child("hit")) is .Pointer
+    a.take(.Cancel)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    // A password card, with its chips and its two buttons.
+    let card = AuthCard.open(3u64, 1u64, "user@host", .Password {
+        message: "Password for user@host"
+        default_user: ""
+        default_domain: ""
+        flags: ASK_PASSWORD | ASK_ANONYMOUS | ASK_SAVING
+    })
+    a.mode = .Auth { auth: move card }
+    a.focus = .Over
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert cursor_on(mut a, mut w, mut sh, auth.child("anon").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, auth.child("remember").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, auth.child("cancel").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, auth.child("connect").child("hit")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, auth_field_id(.Password)) is .Text
+}
+
+test "the fields that can be written say they can be written" {
+    let a = opened(Vec.from_fn<str>(20u64, { i => "f$i.txt" }))
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    assert a.pane.rows.len() > 0u64
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    // The filter of the bar is a field, whether it is empty or not.
+    assert cursor_on(mut a, mut w, mut sh, query_id(a)) is .Text
+    // The path while it is being written.
+    a.start_path()
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert cursor_on(mut a, mut w, mut sh, path_id(a)) is .Text
+    a.mode = .Browse
+    // The name of a row being renamed.
+    a.pick_only(0u64)
+    assert a.pane.count == 1u64
+    a.start_rename()
+    assert a.mode is .Rename { .. }
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Rename { .. }
+    assert w.rect_of(name_id(false)) is .Some(_)
+    assert cursor_on(mut a, mut w, mut sh, name_id(false)) is .Text
+}
+
+test "a cancelled press on erase gives the keyboard back to the card, and Enter still cancels" {
+    let a = opened(Vec.from_fn<str>(4u64, { i => "f$i.txt" }))
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    a.mode = .Confirm { paths: [path("/home/test/f0.txt")], yes: false }
+    a.focus = .Over
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let confirm = ui.key("root").child("confirm")
+    let .Some((ex, ey)) = middle_of(w, confirm.child("erase").child("hit")) else { assert false; return }
+    // Press Erase, drag off the button, release: neither erases nor leaves Erase focused.
+    w.input(mut a, .Move { x: ex, y: ey })
+    w.input(mut a, .Down { x: ex, y: ey })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Move { x: ex - 200.0, y: ey - 80.0 })
+    w.input(mut a, .Up { x: ex - 200.0, y: ey - 80.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Confirm { yes: false, .. }
+    assert w.focused() == confirm
+    // Enter now takes the visibly selected choice (Cancel), never Erase.
+    w.input(mut a, .Key { key: .Enter, mods: ui.Mods {} })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Browse
+    assert wishes(mut a) == ""
+}
+
+test "the menu only shows a hand over its enabled entries, not over blank space when walked with keys" {
+    let a = opened(Vec.from_fn<str>(4u64, { i => "f$i.txt" }))
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let items = a.menu_items()
+    let on_ix: u64 = NONE
+    let off_ix: u64 = NONE
+    let top: f32 = MENU_PAD
+    let off_y: f32 = 0.0
+    for i in 0u64..items.len() {
+        if items[i].gap { top += MENU_GAP }
+        if items[i].on && on_ix == NONE { on_ix = i }
+        if !items[i].on && off_ix == NONE { off_ix = i; off_y = top + ITEM / 2.0 }
+        top += ITEM
+    }
+    assert on_ix != NONE
+    a.mode = .Menu { x: 120.0, y: 120.0, items: move items, at: on_ix, of: .None }
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    // Pointer over blank space stays Default even while an item is highlighted by the keyboard.
+    w.input(mut a, .Move { x: 10.0, y: 10.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.cursor() is .Default
+    // Moving over an enabled item shows Pointer and tracks hover highlight.
+    let menu = ui.key("root").child("menu")
+    assert cursor_on(mut a, mut w, mut sh, menu.child("item").index(on_ix).child("hit")) is .Pointer
+    assert a.mode is .Menu { at, .. } && at == on_ix
+    if off_ix != NONE {
+        w.input(mut a, .Move { x: 120.0 + 40.0, y: 120.0 + off_y })
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+        assert w.cursor() is .Default
+    }
+}
+
+test "a real mouse drag across panes pins the pointer cursor and clears it on cancel" {
+    let a = opened(Vec.from_fn<str>(10u64, { i => "f$i.txt" }))
+    a.take(.Split)
+    answer(mut a, "/home/test", ["other.txt"], 2)
+    let _ = a.cross()
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(lr) = w.rect_of(list_id(false)) else { assert false; return }
+    assert !a.right && a.pane.rows.len() == 10u64 && a.pane.trip is .None
+    let x0 = lr.x + 80.0
+    let y0 = lr.y + a.plan().at(0u64, a.pane.scroll).y + ROW / 2.0
+    // Press on the first file name and drag into the other pane.
+    w.input(mut a, .Move { x: x0, y: y0 })
+    w.input(mut a, .Down { x: x0, y: y0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.pane.count == 1u64
+    assert a.holds()
+    let x1 = a.pane_x(true) + 80.0
+    w.input(mut a, .Move { x: x1, y: y0 + 10.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.carrying()
+    assert w.cursor() is .Pointer
+    // Cancelling with Escape and releasing restores the resting cursor.
+    w.input(mut a, .Key { key: .Escape, mods: ui.Mods {} })
+    w.input(mut a, .Up { x: x1, y: y0 + 10.0 })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert !a.carrying()
+    assert w.cursor() is .Default
+}
+
+test "the wheel still walks the palette over a command row" {
+    let a = chrome_fixture(10u64)
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    a.open_commands()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let commands = ui.key("root").child("commands")
+    let cmds = a.commands_now()
+    let .Some((rx, ry)) = middle_of(w, commands.child("row").index(cmds[0u64].id).child("hit")) else { assert false; return }
+    w.input(mut a, .Wheel { x: rx, y: ry, dy: 40.0, precise: false })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Commands { at } && at == 1u64
+}
+
+test "scrolling the palette while holding a row never runs the command that moved under the pointer" {
+    let a = opened(Vec.from_fn<str>(4u64, { i => "f$i.txt" }))
+    a.pick_only(0u64)
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    a.open_commands()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let commands = ui.key("root").child("commands")
+    let cmds = a.commands_now()
+    let .Some((rx, ry)) = middle_of(w, commands.child("row").index(cmds[0u64].id).child("hit")) else { assert false; return }
+    let _ = wishes(mut a)
+    // Press row 0, scroll past the first page so `first` advances, then release at the same point.
+    w.input(mut a, .Move { x: rx, y: ry })
+    w.input(mut a, .Down { x: rx, y: ry })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    for _i in 0u64..14u64 {
+        w.input(mut a, .Wheel { x: rx, y: ry, dy: 40.0, precise: false })
+    }
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Commands { at } && first_shown(at, cmds.len()) > 0u64
+    w.input(mut a, .Up { x: rx, y: ry })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Commands { .. }
+    assert w.focused() == commands_field_id()
+    assert wishes(mut a) == ""
+}
+
+test "scrolling identically named palette rows while holding one never activates a sibling" {
+    let a = opened(Vec.from_fn<str>(4u64, { i => "f$i.txt" }))
+    // Eleven tabs on the same folder share the exact same display label.
+    let same = a.pane.page.path.clone()
+    for _i in 0u64..10u64 { a.open_behind(same.clone()) }
+    let _ = a.resize(ui.Size { w: 1_400.0, h: 760.0 })
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    a.open_commands()
+    a.field.set(a.folder_name(same))
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let cmds = a.commands_now()
+    assert cmds.len() >= 11u64
+    assert cmds[0u64].label == cmds[1u64].label && cmds[0u64].id != cmds[1u64].id
+    let commands = ui.key("root").child("commands")
+    let .Some((rx, ry)) = middle_of(w, commands.child("row").index(cmds[0u64].id).child("hit")) else { assert false; return }
+    let start_tab = a.pane.tab
+    w.input(mut a, .Move { x: rx, y: ry })
+    w.input(mut a, .Down { x: rx, y: ry })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    for _i in 0u64..10u64 {
+        w.input(mut a, .Wheel { x: rx, y: ry, dy: 40.0, precise: false })
+    }
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Commands { at } && first_shown(at, cmds.len()) > 0u64
+    w.input(mut a, .Up { x: rx, y: ry })
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.mode is .Commands { .. }
+    assert a.pane.tab == start_tab
+    assert w.focused() == commands_field_id()
+}
+
+test "the card of a video has controls that work, and no other card has them" {
+    let a = opened(["a.mp4", "b.png"])
+    let _ = a.resize(ui.Size { w: 1_200.0, h: 760.0 })
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = show(mut a, "a.mp4", film_long_for(a, 1_280u64, 720u64, 30_000u64))
+    assert a.has_film_controls()
+    let w = ui.Scene.new<Msg>(a.size.w, a.size.h)
+    let sh = ChromeCapture {}
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let bar = ui.key("root").child("preview").child("film_place").child("film_controls")
+    let row = bar.child("film_bar")
+    assert w.rect_of(bar) is .Some(_)
+    assert w.rect_of(row.child("film_play")) is .Some(_)
+    assert w.rect_of(row.child("film_slider")) is .Some(_)
+    assert w.rect_of(row.child("film_time")) is .Some(_)
+    // The pointer says both can be pressed.
+    assert cursor_on(mut a, mut w, mut sh, row.child("film_play")) is .Pointer
+    assert cursor_on(mut a, mut w, mut sh, row.child("film_slider")) is .Pointer
+    // The button stops it, and begins it again.
+    let .Some((px, py)) = middle_of(w, row.child("film_play")) else { assert false; return }
+    w.input(mut a, .Move { x: px, y: py })
+    w.input(mut a, .Down { x: px, y: py })
+    w.input(mut a, .Up { x: px, y: py })
+    assert a.lens.film_paused && a.lens.film == 0u64
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some((px, py)) = middle_of(w, row.child("film_play")) else { assert false; return }
+    w.input(mut a, .Move { x: px, y: py })
+    w.input(mut a, .Down { x: px, y: py })
+    w.input(mut a, .Up { x: px, y: py })
+    assert !a.lens.film_paused && a.lens.film_dirty
+    // The slider takes it further on, and back again, as it is dragged.
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    let sy = sr.y + sr.h / 2.0
+    let far = sr.x + sr.w * 0.8
+    w.input(mut a, .Move { x: far, y: sy })
+    w.input(mut a, .Down { x: far, y: sy })
+    w.input(mut a, .Move { x: far, y: sy })
+    w.input(mut a, .Up { x: far, y: sy })
+    let later = a.lens.film_pos_ms
+    assert later > 20_000u64 && later <= 30_000u64
+    let near = sr.x + sr.w * 0.2
+    w.input(mut a, .Move { x: near, y: sy })
+    w.input(mut a, .Down { x: near, y: sy })
+    w.input(mut a, .Move { x: near, y: sy })
+    w.input(mut a, .Up { x: near, y: sy })
+    assert a.lens.film_pos_ms < later && a.lens.film_pos_ms < 10_000u64
+    // After dragging the slider, player keys and Space still work even while the slider holds focus.
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Char { ch: 107u32 }, mods: ui.Mods {} })
+    assert a.lens.film_paused
+    w.input(mut a, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods {} })
+    assert !a.lens.film_paused
+    // A picture is not a film, and has no controls.
+    a.key(.Down, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    let _ = show(mut a, "b.png", picture_for(a, 20u64, 10u64))
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(bar) is .None
+    // Space closes the card even if the slider had been focused before.
+    a.key(.Up, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr2) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    w.input(mut a, .Down { x: sr2.x + sr2.w * 0.5, y: sr2.y + sr2.h / 2.0 })
+    w.input(mut a, .Up { x: sr2.x + sr2.w * 0.5, y: sr2.y + sr2.h / 2.0 })
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Space, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    // Enter also opens the file instead of incrementing the focused slider.
+    a.key(.Space, PLAIN_KEYS)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    let .Some(sr3) = w.rect_of(row.child("film_slider")) else { assert false; return }
+    w.input(mut a, .Down { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    w.input(mut a, .Up { x: sr3.x + sr3.w * 0.5, y: sr3.y + sr3.h / 2.0 })
+    let pos_before_enter = a.lens.film_pos_ms
+    let _ = wishes(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input(mut a, .Key { key: .Enter, mods: ui.Mods {} })
+    assert a.mode is .Browse
+    assert pos_before_enter > 0u64 && a.lens.film_pos_ms == pos_before_enter
+    let opened_file = false
+    for want in a.wants { if want is .Ask { what: .Open { .. } } { opened_file = true } }
+    assert opened_file
+    let _ = turn_over(mut a)
+    assert a.lens.film_pos_ms == 0u64
+    // Nor has the panel on the right, which shows the still of a film.
+    a.take(.Panel)
+    let _ = turn_over(mut a)
+    w.invalidate()
+    let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, draw)
+    assert a.panel_on() && w.rect_of(bar) is .None
+}

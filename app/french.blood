@@ -333,6 +333,9 @@ pub const FRENCH: Texts = Texts {
         reopen_tab: "le dernier onglet fermé"
         carry_move: "déplacer {0} → {1}"
         carry_copy: "copier {0} → {1}"
+        play: "lire"
+        pause: "pause"
+        seek: "position"
     }
     packed: "{0}\u{A0}: {1} dans {2}{3}"
     pack_stopped: "arrêté\u{A0}: rien n’a été compressé"
@@ -345,7 +348,7 @@ pub const FRENCH: Texts = Texts {
     no_fonts: "les polices manquent\u{A0}: le dossier assets doit être à côté du programme"
 }
 
-pub const FRENCH_KEYS: [str; 55] = [
+pub const FRENCH_KEYS: [str; 56] = [
     "se déplacer"
     "entrée = ouvrir"
     "alt ← = revenir"
@@ -382,6 +385,7 @@ pub const FRENCH_KEYS: [str; 55] = [
     "f2 = renommer, un ou plusieurs"
     "suppr = mettre à la corbeille"
     "ctrl z = annuler"
+    "ctrl n = un nouveau fichier"
     "ctrl maj n = un nouveau dossier"
     "ctrl maj e = compresser"
     "ctrl e = extraire"

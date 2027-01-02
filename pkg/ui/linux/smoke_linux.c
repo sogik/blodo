@@ -544,6 +544,193 @@ static bool draws_every_instance(void) {
     return ok;
 }
 
+
+// How many pixels of the point rect (x, y, w, h) are lit in a raw readback at `scale`.
+static size_t lit_px(const uint8_t *px, uint32_t w, uint32_t h, float scale,
+                     float x, float y, float rw, float rh) {
+    size_t n = 0;
+    for (uint32_t py = (uint32_t)(y * scale); py < (uint32_t)((y + rh) * scale) && py < h; py++) {
+        for (uint32_t pxl = (uint32_t)(x * scale); pxl < (uint32_t)((x + rw) * scale) && pxl < w; pxl++) {
+            const uint8_t *c = px + ((size_t)py * w + pxl) * 4u;
+            if (c[0] > 60u || c[1] > 60u || c[2] > 60u) n++;
+        }
+    }
+    return n;
+}
+
+static ImageInst cell(float x, float y, float w, float h, uint32_t image) {
+    ImageInst im;
+    memset(&im, 0, sizeof(im));
+    im.rect = (blood_f32x4){ x, y, w, h };
+    im.uv = (blood_f32x4){ 0, 0, 1, 1 };
+    im.tint = (blood_f16x4){ 1, 1, 1, 1 };
+    im.image = image;
+    return im;
+}
+
+// Sixteen pictures uploaded inside one batch reach the queue together, and every one of them draws.
+static bool batched_uploads_render(void) {
+    static const char title[] = "Batch";
+    uint64_t host = blood_linux_open(64, 64, (const uint8_t *)title, sizeof(title) - 1);
+    if (!host) return false;
+    enum { N = 16, CELL = 16 };
+    static uint8_t rgba[CELL * CELL * 4];
+    uint32_t ids[N];
+    memset(ids, 0, sizeof(ids));
+    bool ok = blood_linux_image_batch(host, 1) == 1u;
+    for (uint32_t i = 0; ok && i < N; i++) {
+        for (uint32_t p = 0; p < CELL * CELL; p++) {
+            rgba[p * 4u + 0u] = (uint8_t)(10u + i * 15u);
+            rgba[p * 4u + 1u] = 30u;
+            rgba[p * 4u + 2u] = (uint8_t)(220u - i * 10u);
+            rgba[p * 4u + 3u] = 255u;
+        }
+        ids[i] = (uint32_t)blood_linux_image(host, 0, rgba, sizeof(rgba), CELL, CELL);
+        ok = ids[i] != 0u;
+    }
+    ok = ok && blood_linux_image_batch(host, 0) == 1u;
+    QuadInst bg = quad(0, 0, 64, 64, 0.01f, 0.01f, 0.02f);
+    ImageInst cells[N];
+    memset(cells, 0, sizeof(cells));
+    for (uint32_t i = 0; ok && i < N; i++) {
+        cells[i] = cell((float)(i % 4u) * (float)CELL, (float)(i / 4u) * (float)CELL,
+                        (float)CELL, (float)CELL, ids[i]);
+    }
+    uint64_t us = ok ? blood_linux_present(host, &bg, 1, NULL, 0, NULL, 0, NULL, 0,
+                                           cells, N, NULL, 0, 2u, 0) : 0u;
+    ok = ok && us > 0u;
+    uint64_t dim = ok ? blood_linux_read_pixels(host, NULL, 0) : 0u;
+    uint32_t w = (uint32_t)(dim >> 32), h = (uint32_t)dim;
+    size_t len = (size_t)w * h * 4u;
+    uint8_t *px = ok && len ? malloc(len) : NULL;
+    ok = ok && px && blood_linux_read_pixels(host, px, len) == len;
+    uint8_t seen[256];
+    memset(seen, 0, sizeof(seen));
+    unsigned distinct = 0;
+    for (uint32_t i = 0; ok && i < N; i++) {
+        uint32_t x = ((i % 4u) * CELL + CELL / 2u) * 2u;
+        uint32_t y = ((i / 4u) * CELL + CELL / 2u) * 2u;
+        const uint8_t *c = px + ((size_t)y * w + x) * 4u;
+        // The readback keeps the target's channel order, so either byte tells these apart.
+        if (!(c[0] > 100u || c[1] > 100u || c[2] > 100u)) { ok = false; break; }
+        if (!seen[c[0]]) { seen[c[0]] = 1; distinct++; }
+    }
+    ok = ok && distinct >= 12u;
+    free(px);
+    blood_linux_close(host);
+    printf("smoke_linux: image_batch=%s\n", ok ? "ok" : "FAILED");
+    return ok;
+}
+
+// A lost device is made anew on the next present, preserving registered faces and custom UI scale,
+// so the next picture uploads and draws again at the same pixel resolution.
+static bool gpu_loss_recovers(void) {
+    static const char title[] = "Loss";
+    static const char family[] = "DejaVu Serif";
+    static const char text[] = "Blodo";
+    uint64_t host = blood_linux_open(64, 64, (const uint8_t *)title, sizeof(title) - 1);
+    if (!host) return false;
+    bool ok = blood_ui_set_ui_scale(host, 1500u) == 1u;
+    ok = ok && blood_linux_font(host, 16, (const uint8_t *)family, sizeof(family) - 1, 2) == 1u;
+    ok = ok && blood_linux_gpu_epoch(host) == 0u;
+    QuadInst bg = quad(0, 0, 64, 64, 0.02f, 0.02f, 0.03f);
+    TextRun warm = run(4, 8, 56, 24, 0, sizeof(text) - 1, 14, 16);
+    ok = ok && blood_linux_present(host, &bg, 1, &warm, 1, (const uint8_t *)text, sizeof(text) - 1,
+                                   NULL, 0, NULL, 0, NULL, 0, 2u, 0) > 0u;
+    uint64_t dim_before = ok ? blood_linux_read_pixels(host, NULL, 0) : 0u;
+    uint32_t bw = (uint32_t)(dim_before >> 32), bh = (uint32_t)dim_before;
+    // Headless base scale is 2x; 1.5x UI scale yields 64 * 3 = 192 px.
+    ok = ok && bw == 192u && bh == 192u;
+    uint64_t forced = blood_linux_gpu_force_lost(host);
+    // This frame finds the device gone: it draws nothing and makes the renderer again instead.
+    uint64_t lost_us = blood_linux_present(host, &bg, 1, NULL, 0, NULL, 0, NULL, 0,
+                                           NULL, 0, NULL, 0, 2u, 0);
+    uint64_t epoch = blood_linux_gpu_epoch(host);
+    ok = ok && forced == 1u && lost_us == 0u && epoch == 1u;
+    static uint8_t rgba[16 * 16 * 4];
+    for (size_t i = 0; i < sizeof(rgba); i += 4u) {
+        rgba[i + 0u] = 20u; rgba[i + 1u] = 220u; rgba[i + 2u] = 40u; rgba[i + 3u] = 255u;
+    }
+    uint32_t id = (uint32_t)blood_linux_image(host, 0, rgba, sizeof(rgba), 16, 16);
+    ImageInst pic = cell(0, 0, 32, 32, id);
+    TextRun tr = run(4, 40, 56, 20, 0, sizeof(text) - 1, 14, 16);
+    uint64_t us = id ? blood_linux_present(host, &bg, 1, &tr, 1, (const uint8_t *)text, sizeof(text) - 1,
+                                           NULL, 0, &pic, 1, NULL, 0, 2u, 0) : 0u;
+    ok = ok && id != 0u && us > 0u;
+    uint64_t dim = ok ? blood_linux_read_pixels(host, NULL, 0) : 0u;
+    uint32_t w = (uint32_t)(dim >> 32), h = (uint32_t)dim;
+    ok = ok && w == bw && h == bh;
+    size_t len = (size_t)w * h * 4u;
+    uint8_t *px = ok && len ? malloc(len) : NULL;
+    ok = ok && px && blood_linux_read_pixels(host, px, len) == len;
+    ok = ok && px && lit_px(px, w, h, 3.0f, 0, 0, 32, 32) > 2000u;
+    ok = ok && px && lit_px(px, w, h, 3.0f, 4, 40, 56, 20) > 40u;
+    free(px);
+    blood_linux_close(host);
+    printf("smoke_linux: gpu_recover=%s epoch=%llu dim=%ux%u\n", ok ? "ok" : "FAILED",
+           (unsigned long long)epoch, w, h);
+    return ok;
+}
+
+// Device loss between two batched uploads defers recovery until batch end, fails the whole batch,
+// and leaves the recovered GPU ready for fresh uploads with no mixed slots.
+static bool gpu_loss_mid_batch_defers_recovery(void) {
+    static const char title[] = "MidBatch";
+    uint64_t host = blood_linux_open(64, 64, (const uint8_t *)title, sizeof(title) - 1);
+    if (!host) return false;
+    static uint8_t rgba[16 * 16 * 4];
+    for (size_t i = 0; i < sizeof(rgba); i += 4u) {
+        rgba[i + 0u] = 220u; rgba[i + 1u] = 80u; rgba[i + 2u] = 30u; rgba[i + 3u] = 255u;
+    }
+    bool ok = blood_linux_image_batch(host, 4096u) == 1u;
+    uint64_t id1 = blood_linux_image(host, 0, rgba, sizeof(rgba), 16, 16);
+    ok = ok && id1 != 0u && blood_linux_gpu_epoch(host) == 0u;
+    ok = ok && blood_linux_gpu_force_lost(host) == 1u;
+    uint64_t id2 = blood_linux_image(host, 0, rgba, sizeof(rgba), 16, 16);
+    // Must fail without recovering mid-batch (epoch stays 0 until batch end).
+    ok = ok && id2 == 0u && blood_linux_gpu_epoch(host) == 0u;
+    uint64_t ended = blood_linux_image_batch(host, 0u);
+    ok = ok && ended == 0u && blood_linux_gpu_epoch(host) == 1u;
+    // Recovered GPU accepts a fresh upload (slot 1 again, proving no leaked slots) and renders it.
+    uint64_t id3 = blood_linux_image(host, 0, rgba, sizeof(rgba), 16, 16);
+    QuadInst bg = quad(0, 0, 64, 64, 0.01f, 0.01f, 0.02f);
+    ImageInst pic = cell(0, 0, 32, 32, (uint32_t)id3);
+    uint64_t us = id3 ? blood_linux_present(host, &bg, 1, NULL, 0, NULL, 0, NULL, 0,
+                                            &pic, 1, NULL, 0, 2u, 0) : 0u;
+    ok = ok && id3 == 1u && us > 0u;
+    blood_linux_close(host);
+    printf("smoke_linux: gpu_mid_batch_loss=%s\n", ok ? "ok" : "FAILED");
+    return ok;
+}
+
+// A device that keeps failing inside ten seconds closes the window instead of spinning on it.
+static bool repeated_loss_closes_cleanly(void) {
+    static const char title[] = "Losses";
+    uint64_t host = blood_linux_open(64, 64, (const uint8_t *)title, sizeof(title) - 1);
+    if (!host) return false;
+    QuadInst bg = quad(0, 0, 64, 64, 0.02f, 0.02f, 0.03f);
+    bool ok = true;
+    for (uint32_t i = 0; i < 4u && ok; i++) {
+        ok = blood_linux_gpu_force_lost(host) == 1u;
+        if (!ok) break;
+        ok = blood_linux_present(host, &bg, 1, NULL, 0, NULL, 0, NULL, 0,
+                                 NULL, 0, NULL, 0, 2u, 0) == 0u;
+    }
+    HostEvent ev[8];
+    bool quit = false;
+    for (uint32_t round = 0; round < 8u && ok && !quit; round++) {
+        uint64_t n = blood_linux_poll(host, 0, ev, 8);
+        if (n == 0u) break;
+        for (uint64_t i = 0; i < n; i++) if (ev[i].kind == 10u) quit = true;
+    }
+    ok = ok && quit;
+    // Dead for good: polling again answers nothing instead of hanging on a broken device.
+    ok = ok && blood_linux_poll(host, 0, ev, 8) == 0u;
+    blood_linux_close(host);
+    printf("smoke_linux: gpu_loss_storm=%s\n", ok ? "ok" : "FAILED");
+    return ok;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--x11-origin")) return smoke_x11_origin();
     const char *png = NULL;
@@ -570,7 +757,11 @@ int main(int argc, char **argv) {
         silent_ok = silent_ok && blood_linux_poll(sh, 0, sev, 4) == 1 && sev[0].kind == 10u;
         if (sh) blood_linux_close(sh);
     }
-    // Its window closes first: the PNG checked below is the one the main window writes.
+    // Run isolated sub-windows first so the main window below owns the final saved PNG.
+    bool batch_ok = batched_uploads_render();
+    bool recover_ok = gpu_loss_recovers();
+    bool mid_batch_ok = gpu_loss_mid_batch_defers_recovery();
+    bool storm_ok = repeated_loss_closes_cleanly();
     bool many_ok = draws_every_instance();
     printf("smoke_linux: many_instances=%s silent=%s\n",
            many_ok ? "ok" : "FAILED", silent_ok ? "ok" : "FAILED");
@@ -677,7 +868,7 @@ int main(int argc, char **argv) {
     bool ok = loaded && many_ok && unseen_ok && lit(&p, 394, 24, 12, 12) > 200 && shift_ok && fam_ok == 1 && file_ok == 1 && miss_ok == 0 && image == 1 && again == 1 && spare == 2 && freed == 1
         && short_ok == 0 && full == 0 && keys == 6 && ticks > 100 && frames > 100 && loaded
         && pic > 30000 && coloured > 30000 && words > 500 && serif > 200 && lines > 500;
-    ok = ok && silent_ok;
+    ok = ok && silent_ok && batch_ok && recover_ok && mid_batch_ok && storm_ok;
     free(p.px);
     printf("smoke_linux: family=%llu file=%llu missing=%llu image=%llu replace=%llu spare=%llu freed=%llu short=%llu fullscreen=%llu keys=%u ticks=%u frames=%u png=%zux%zu image_px=%zu coloured=%zu title_px=%zu serif_px=%zu stroke_px=%zu text_shift=%s (%.3f, %.3f) -> %s\n",
            (unsigned long long)fam_ok, (unsigned long long)file_ok, (unsigned long long)miss_ok, (unsigned long long)image,

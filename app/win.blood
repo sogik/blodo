@@ -1,0 +1,305 @@
+/// The experimental Windows M1 window: Blodo's real state and drawing over the portable
+/// filesystem, clock and `pkg/ui` window host. Nothing here may touch the Linux desktop,
+/// fonts service or the app's Linux FFI, so `tools/tests/windows.py` can prove that the
+/// entrypoint links with no app-level platform calls. Reading is synchronous and read-only:
+/// the M1 preview shows folders, it does not move files.
+namespace explorer.win
+
+/// What the loop keeps from one turn to the next.
+struct Stage {
+    ev: buf<ui.engine.HostEvent>
+    last: u64
+    /// Nothing has been shown yet, so the first poll does not wait.
+    fresh: bool = true
+    /// The colours the window has, and the title it shows.
+    light: bool = false
+    title: str = ""
+}
+
+/// The first argument that is not a flag, skipping the values of the flags that
+/// `pkg/ui/win/shell_win.c` reads from `GetCommandLineW` itself.
+pub fn cli_path(args: Vec<str>) -> Option<std.path.OsPath> {
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i]
+        if std.bytes.starts_with(arg, b"--") {
+            i += if arg == "--headless-render" || arg == "--frames" { 2u64 } else { 1u64 }
+            continue
+        }
+        return .Some(std.path.OsPath.from_str(arg.clone()))
+    }
+    .None
+}
+
+/// Whether `path` stands there, and `false` when the disk cannot say.
+fn there(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// The first of `candidates` that exists, or nothing.
+pub fn first_existing(candidates: Vec<std.path.OsPath>) -> Option<std.path.OsPath> needs { std.sys.Fs } {
+    for c in candidates { if there(c.to_str_lossy()) { return .Some(c.clone()) } }
+    .None
+}
+
+/// Joins `name` to `dir` with the separator `dir` already uses, so virtual layers and both
+/// host flavours agree. A path with no separator in it gets the target's own.
+pub fn child_of(dir: str, name: str) -> str {
+    if dir.len == 0u64 || dir == "." { return name.clone() }
+    let last = dir.byte(dir.len - 1u64)
+    if last == 47u8 || last == 92u8 { return "$dir$name" }
+    let sep = if std.bytes.find(dir, 0u64, dir.len, b"/") != dir.len { "/" }
+        else if std.bytes.find(dir, 0u64, dir.len, b"\\") != dir.len { "\\" }
+        else if std.os.target() is .Windows { "\\" }
+        else { "/" }
+    "$dir$sep$name"
+}
+
+fn args_of_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let i = 0u64
+    while std.sys.Env.arg(i) is .Some(s) {
+        out.push(s)
+        i += 1u64
+    }
+    out
+}
+
+fn env_path(name: str) -> Option<std.path.OsPath> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.len > 0u64 { .Some(std.path.OsPath.from_str(v.clone())) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Where the window starts: a folder given on the command line, else the user's profile,
+/// else `HOME`, else the working directory.
+fn initial_dir() -> std.path.OsPath needs { std.sys.Env, std.sys.Fs } {
+    let profile = env_path("USERPROFILE")
+    let home = env_path("HOME")
+    let picks: Vec<std.path.OsPath> = []
+    if cli_path(args_of_env()) is .Some(given) { picks.push(given) }
+    if profile is .Some(p) { picks.push(p.clone()) }
+    if home is .Some(p) { picks.push(p.clone()) }
+    picks.push(std.path.OsPath.from_str("."))
+    first_existing(picks) ?? std.path.OsPath.from_str(".")
+}
+
+/// The user's home, for the places in the side bar.
+fn home_dir() -> std.path.OsPath needs { std.sys.Env, std.sys.Fs } {
+    let picks: Vec<std.path.OsPath> = []
+    if env_path("USERPROFILE") is .Some(p) { picks.push(p) }
+    if env_path("HOME") is .Some(p) { picks.push(p) }
+    picks.push(std.path.OsPath.from_str("."))
+    first_existing(picks) ?? std.path.OsPath.from_str(".")
+}
+
+/// The user folders that exist under `home`.
+pub fn user_places(home: std.path.OsPath) -> Vec<explorer.Place> needs { std.sys.Fs } {
+    let out: Vec<explorer.Place> = []
+    for (what, name) in [
+        (explorer.Known.Home, ""),
+        (explorer.Known.Desktop, "Desktop"),
+        (explorer.Known.Downloads, "Downloads"),
+        (explorer.Known.Documents, "Documents"),
+        (explorer.Known.Pictures, "Pictures"),
+    ] {
+        let at = if name.len == 0u64 { home.clone() } else { std.path.OsPath.from_str(child_of(home.to_str_lossy(), name)) }
+        if there(at.to_str_lossy()) { out.push(explorer.Place { what, path: move at }) }
+    }
+    out
+}
+
+/// The roots of the disks that exist. Windows letters first, and `/` for a host without them.
+pub fn user_roots() -> Vec<explorer.Drive> needs { std.sys.Fs } {
+    let out: Vec<explorer.Drive> = []
+    for root in ["C:\\", "D:\\", "E:\\"] {
+        if there(root) { out.push(explorer.Drive { path: std.path.OsPath.from_str(root), used: 0u64, free: 0u64 }) }
+    }
+    if out.len() == 0u64 && there("/") { out.push(explorer.Drive { path: std.path.OsPath.from_str("/"), used: 0u64, free: 0u64 }) }
+    out
+}
+
+fn assets_in(base: str, ways: [str]) -> Option<std.path.OsPath> needs { std.sys.Fs } {
+    for way in ways {
+        let at = child_of(base, way)
+        if there(child_of(at, "iconos.ttf")) { return .Some(std.path.OsPath.from_str(at)) }
+    }
+    .None
+}
+
+/// The folder with the fonts: beside the program, in the project, where a package puts it, or
+/// in the working directory.
+pub fn find_assets(program: std.path.OsPath, cwd: std.path.OsPath) -> Option<std.path.OsPath> needs { std.sys.Fs } {
+    let up = match program.parent() {
+        .Some(p) => std.path.OsPath.from_bytes(p),
+        .None => std.path.OsPath.from_str("."),
+    }
+    let beside = assets_in(up.to_str_lossy(), ["assets", "app/assets", "../app/assets", "../share/blodo", "../share/explorer"])
+    if beside is .Some(_) { return beside }
+    assets_in(cwd.to_str_lossy(), ["assets", "app/assets"])
+}
+
+fn stat_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    try { std.Option.Some(std.sys.Fs.stat(path)?) } catch { _ => std.Option.None }
+}
+
+/// Reads one folder with the portable filesystem only.
+pub fn read_folder_portable(path: std.path.OsPath) -> explorer.Page needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = path.to_str_lossy()
+    let entries = std.sys.Fs.list(dir)?
+    let list = explorer.Listing {}
+    for e in entries {
+        let dtype = match e.kind {
+            .Dir => 4u8,
+            .File => 8u8,
+            .Symlink => 10u8,
+            .Other => 0u8,
+        }
+        let i = list.len()
+        list.push(e.name, dtype)
+        let found = stat_of(child_of(dir, e.name))
+        if found is .Some(st) && !(e.kind is .Dir) { list.meta[i].size = st.len }
+        if found is .Some(st) { list.meta[i].mtime = st.modified.ns / 1_000_000_000 }
+        list.meta[i].known = true
+    }
+    list.sort()
+    explorer.Page { path: path.clone(), roots: [path.clone()], list: move list, whole: true }
+}
+
+/// Answers the wants that need neither a window nor another thread. What needs the window is
+/// handed back for the caller to serve: clipboard reads and writes, and nothing else this
+/// preview does.
+pub fn drain_wants(mut a: explorer.App) -> Vec<explorer.Want> needs { std.sys.Fs } {
+    let left: Vec<explorer.Want> = []
+    let wants = std.mem.replace(mut a.wants, [])
+    for want in move wants {
+        match move want {
+            .Ask { what } => match move what {
+                .Folder { turn, path, .. } => {
+                    let page: std.Option<explorer.Page> = try { std.Option.Some(read_folder_portable(path.clone())?) } catch { _ => .None }
+                    match page {
+                        .Some(p) => { let _ = a.hear(explorer.Said.Folder { turn, page: move p, watch: -1 }) }
+                        .None => { let _ = a.hear(explorer.Said.Failed { turn, path: move path, code: 0, watch: -1 }) }
+                    }
+                }
+                .Bin { turn, own } => {
+                    let empty = explorer.Page { path: std.path.OsPath.new(), roots: [own], list: explorer.Listing {}, whole: true }
+                    let _ = a.hear(explorer.Said.Folder { turn, page: move empty, watch: -1 })
+                }
+                .View { quest, .. } => { let _ = a.hear(explorer.Said.Viewed { quest, sight: explorer.Sight.Nothing { code: 0 } }) }
+                other => left.push(explorer.Want.Ask { what: move other }),
+            },
+            .Do { .. } => a.tell("Experimental Windows M1 preview (read-only)", false),
+            other => left.push(move other),
+        }
+    }
+    move left
+}
+
+fn theme_of(light: bool) -> ui.tokens.Theme { if light { .Light } else { .Dark } }
+
+fn load_fonts(mut sh: ui.Window, dir: std.path.OsPath) -> bool needs { ui.WindowHost } {
+    let at = dir.to_str_lossy()
+    // Each face is asked for on its own, so a missing one leaves the others bound.
+    let icons = sh.font(explorer.FACE_ICONS, child_of(at, "iconos.ttf"), 0u8)
+    let text = sh.font(explorer.FACE_TEXT, child_of(at, "OpenMonoKinky-Regular.ttf"), 0u8)
+    let bold = sh.font(explorer.FACE_BOLD, child_of(at, "OpenMonoKinky-Bold.ttf"), 0u8)
+    icons && text && bold
+}
+
+/// Serves the wants that need the window. Everything else is ignored by this read-only preview.
+/// Returns true if state changed and the scene should redraw.
+fn serve(mut a: explorer.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    let total = a.wants.len()
+    let wishes = drain_wants(mut a)
+    let changed = wishes.len() < total
+    for want in move wishes {
+        match move want {
+            .Write { text } => { let _ = sh.clipboard_write(text) }
+            .Read => {
+                a.pasted(sh.clipboard_read() ?? "")
+                changed = true
+            }
+            _ => ()
+        }
+    }
+    changed
+}
+
+/// One turn of the window. False once it is closed.
+fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: explorer.App) -> bool
+    needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
+{
+    let due = if st.fresh { 0u64 } else { a.due() }
+    st.fresh = false
+    let wait = if due == std.u64.MAX { 60_000u64 } else { (due + explorer.MS - 1u64) / explorer.MS }
+    let open = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut st.ev, 0u64, 32u64)
+        // Never `sh.post_event` here: the Windows shell clears its `--frames` bound on it.
+        sh.poll_inputs(wait, mut into, mut w, mut a, ui.OutlineText {})
+    }
+    if !open { return false }
+    let now = std.perf.now_ns()
+    let dt = std.num.min(now - st.last, 20u64 * explorer.MS)
+    st.last = now
+    a.now = now
+    a.wall = std.sys.Clock.wall().ns / 1_000_000_000
+    let dirty = a.resize(w.vp())
+    if a.tick(dt) { dirty = true }
+    if serve(mut a, mut sh) { dirty = true }
+    if a.light() != st.light {
+        st.light = a.light()
+        let _ = sh.set_theme(theme_of(st.light))
+    }
+    let title = a.title()
+    if title != st.title {
+        let _ = sh.set_title("$title — Blodo")
+        st.title = move title
+    }
+    if dirty { w.invalidate() }
+    let kind = w.step_host(a, mut sh)
+    if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    let _ = sh.set_cursor(w.cursor())
+    !a.quit
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.Clock.Live,
+        std.sys.SystemFs, ui.WindowHost
+    } {
+        let began = std.perf.now_ns()
+        let start = initial_dir()
+        let home = home_dir()
+        let a = explorer.App.new(home.clone(), home.join(b".local/share/Trash"))
+        a.now = began
+        a.zone = explorer.Zone.load(std.sys.Clock.wall().ns / 1_000_000_000)
+        a.places = user_places(home)
+        a.drives = user_roots()
+
+        let own = try { std.sys.Process.self_path()? } catch { _ => "" }
+        let art = find_assets(std.path.OsPath.from_str(own), std.path.OsPath.from_str(".")) ?? std.path.OsPath.from_str("assets")
+        let prepared = if std.sys.Env.var("EXPLORER_TRACE") is .Some(_) { std.perf.now_ns() } else { 0u64 }
+        let sh = ui.Window.open(a.size.w, a.size.h, "Blodo", theme_of(a.light()), ui.SurfaceMode.Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
+        if prepared != 0u64 { std.sys.Stdio.eprintln("${explorer.took_text(std.perf.now_ns() - prepared)} to open the window") }
+        if !sh.is_open() {
+            std.sys.Stdio.eprintln("Blodo: the window could not be opened")
+            std.sys.Process.exit(2u8)
+        }
+        if !load_fonts(mut sh, art) {
+            std.sys.Stdio.eprintln("Blodo: some fonts are missing beside the program; using the system ones")
+        }
+        // The first frame shows the folder, not a placeholder.
+        a.go(start.clone())
+        let left = drain_wants(mut a)
+        let _ = left
+        let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
+        let none = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let st = Stage { ev: std.buf.filled<ui.engine.HostEvent>(32u64, none), last: std.perf.now_ns(), fresh: true, light: a.light(), title: "" }
+        while turn(mut st, mut sh, mut w, mut a) { () }
+        sh.close()
+        std.sys.Process.exit(0u8)
+    }
+    0u8
+}

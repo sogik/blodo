@@ -333,6 +333,9 @@ pub const GERMAN: Texts = Texts {
         reopen_tab: "der zuletzt geschlossene Tab"
         carry_move: "verschieben {0} → {1}"
         carry_copy: "kopieren {0} → {1}"
+        play: "abspielen"
+        pause: "pausieren"
+        seek: "Position"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "gestoppt: nichts wurde gepackt"
@@ -345,7 +348,7 @@ pub const GERMAN: Texts = Texts {
     no_fonts: "die Schriften fehlen: der Ordner assets muss neben dem Programm liegen"
 }
 
-pub const GERMAN_KEYS: [str; 55] = [
+pub const GERMAN_KEYS: [str; 56] = [
     "bewegen"
     "enter = öffnen"
     "alt ← = zurück"
@@ -382,6 +385,7 @@ pub const GERMAN_KEYS: [str; 55] = [
     "f2 = umbenennen, auch mehrere"
     "entf = in den Papierkorb"
     "strg z = rückgängig"
+    "strg n = eine neue Datei"
     "strg umsch n = ein neuer Ordner"
     "strg umsch e = packen"
     "strg e = entpacken"

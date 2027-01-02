@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BLOOD: 0.0.28
+  BLOOD: 0.0.30
 
 jobs:
   build:
@@ -149,20 +149,23 @@ jobs:
 
       - name: Leave a draft release
         run: |
-          for pattern in 'Blodo-*.AppImage' 'Blodo-*.AppImage.zsync' '*.pkg.tar.zst' 'blodo_*.deb' '*.x86_64.rpm' '*.aarch64.rpm' '*.src.rpm'; do
+          for pattern in 'Blodo-*.AppImage' 'Blodo-*.AppImage.zsync' '*.pkg.tar.zst' 'blodo_*.deb' '*.x86_64.rpm' '*.aarch64.rpm'; do
             files=( $pattern )
             expected=2
             [[ $pattern == *.rpm ]] && expected=1
             [[ -f ${files[0]} && ${#files[@]} == "$expected" ]] || { echo "Unexpected assets for $pattern"; exit 1; }
           done
-          sha256sum Blodo-*.AppImage *.pkg.tar.zst blodo_*.deb blodo-*.rpm > SHA256SUMS.txt
+          # The SRPM stays in the workflow artifacts: COPR reads it from there. The hashes stay
+          # in the release so people can verify what they downloaded, and the AUR signs the
+          # AppImages with the same numbers.
+          sha256sum Blodo-*.AppImage *.pkg.tar.zst blodo_*.deb *.x86_64.rpm *.aarch64.rpm > SHA256SUMS.txt
           # Run again for the same tag, it only changes the files.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb blodo-*.rpm SHA256SUMS.txt
+            gh release upload "$TAG" --clobber Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb *.x86_64.rpm *.aarch64.rpm SHA256SUMS.txt
           else
             pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
             gh release create "$TAG" --draft --verify-tag "${pre[@]}" --title "Blodo ${TAG#v}" \
-              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb blodo-*.rpm SHA256SUMS.txt
+              --generate-notes Blodo-*.AppImage Blodo-*.AppImage.zsync *.pkg.tar.zst blodo_*.deb *.x86_64.rpm *.aarch64.rpm SHA256SUMS.txt
             # GitHub's own notes stay first and as they are: the download block goes below them.
             notes=$(mktemp)
             gh release view "$TAG" --json body -q .body > "$notes"

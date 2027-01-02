@@ -333,6 +333,9 @@ pub const SPANISH: Texts = Texts {
         reopen_tab: "la última pestaña cerrada"
         carry_move: "mover {0} → {1}"
         carry_copy: "copiar {0} → {1}"
+        play: "reproducir"
+        pause: "pausar"
+        seek: "posición"
     }
     packed: "{0}: {1} en {2}{3}"
     pack_stopped: "parado: no se ha comprimido nada"
@@ -345,7 +348,7 @@ pub const SPANISH: Texts = Texts {
     no_fonts: "faltan las letras: la carpeta assets tiene que estar junto al programa"
 }
 
-pub const SPANISH_KEYS: [str; 55] = [
+pub const SPANISH_KEYS: [str; 56] = [
     "moverse"
     "intro = abrir"
     "alt ← = volver"
@@ -382,6 +385,7 @@ pub const SPANISH_KEYS: [str; 55] = [
     "f2 = renombrar, uno o varios"
     "supr = tirar a la papelera"
     "ctrl z = deshacer"
+    "ctrl n = un archivo nuevo"
     "ctrl mayús n = una carpeta nueva"
     "ctrl mayús e = comprimir"
     "ctrl e = extraer"

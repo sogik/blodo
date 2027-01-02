@@ -333,6 +333,9 @@ pub const ITALIAN: Texts = Texts {
         reopen_tab: "l'ultima scheda chiusa"
         carry_move: "sposta {0} → {1}"
         carry_copy: "copia {0} → {1}"
+        play: "riproduci"
+        pause: "pausa"
+        seek: "posizione"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "interrotto: non è stato compresso niente"
@@ -345,7 +348,7 @@ pub const ITALIAN: Texts = Texts {
     no_fonts: "mancano i caratteri: la cartella assets deve stare accanto al programma"
 }
 
-pub const ITALIAN_KEYS: [str; 55] = [
+pub const ITALIAN_KEYS: [str; 56] = [
     "spostarsi"
     "invio = apri"
     "alt ← = indietro"
@@ -382,6 +385,7 @@ pub const ITALIAN_KEYS: [str; 55] = [
     "f2 = rinomina, uno o più"
     "canc = sposta nel cestino"
     "ctrl z = annulla"
+    "ctrl n = un nuovo file"
     "ctrl maiusc n = una nuova cartella"
     "ctrl maiusc e = comprimi"
     "ctrl e = estrai"

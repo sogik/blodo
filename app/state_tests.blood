@@ -100,6 +100,7 @@ priv fn wishes(mut a: App) -> str {
                 .Question { choice, .. } => "responde opción $choice"
                 .Abort { .. } => "aborta autenticación"
             }
+            .Trim => "devuelve memoria"
         })
     }
     out
@@ -625,7 +626,7 @@ test "a new file is made from the background, in the folder on screen" {
     let items = a.menu_items()
     assert items[0u64].act is .NewFolder
     assert items[1u64].act is .NewFile
-    assert items[1u64].label == "archivo nuevo" && items[1u64].keys == ""
+    assert items[1u64].label == "archivo nuevo" && items[1u64].keys == "ctrl n"
     a.act(.NewFile)
     assert wishes(mut a) == "hace un archivo en /casa"
     // What is selected is not a folder to make a file in.
@@ -636,6 +637,17 @@ test "a new file is made from the background, in the folder on screen" {
     let _ = a.hear(.Folder { turn: a.pane.turn, page: page_of("", ["viejo"]), watch: -1 })
     a.pick_none()
     assert !offers(a, .NewFile)
+}
+
+test "ctrl n makes a file, and ctrl shift n makes a folder" {
+    let a = opened(["carpeta/", "nota"])
+    a.pick_none()
+    a.key(.Char { ch: 110u32 }, ui.Mods { cmd: true })
+    assert wishes(mut a) == "hace un archivo en /casa"
+    let b = opened(["carpeta/", "nota"])
+    b.pick_none()
+    b.key(.Char { ch: 110u32 }, ui.Mods { cmd: true, shift: true })
+    assert wishes(mut b) == "crea en /casa"
 }
 
 test "a terminal is offered for one folder, and opens in it" {

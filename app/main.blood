@@ -57,6 +57,8 @@ struct Stage {
     viewed: u64 = 0u64
     /// The work of each frame, from what caused it to handing it over, also for the trace.
     drawn: Vec<u64> = []
+    /// The last epoch of the graphics card the window saw, to notice one made anew after a loss.
+    gpu_epoch: u64 = 0u64
     /// The addresses of the drag over the window, read once for each offer.
     drag: std.bytes.Bytes = std.bytes.Bytes.new()
     /// Where the news of the watched folders is read, kept from one turn to the next.
@@ -96,7 +98,6 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     if l.disks_changed() { a.weigh() }
 
     let dirty = a.resize(w.vp())
-    let _ = sh.set_cursor(a.pointer())
     // A drop comes before anything moves: it goes where the lists were drawn, as last seen.
     if drag_watch(sh, mut a, mut st) { dirty = true }
     if a.tick(dt) { dirty = true }
@@ -154,11 +155,38 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
         }
     }
     if a.look_closer() { dirty = true }
+    // The graphics card was lost and made anew: what it had is gone, so the pictures and the lens go too.
+    let epoch = Desktop.gpu_epoch(sh.host_handle())
+    if epoch != st.gpu_epoch {
+        st.gpu_epoch = epoch
+        a.gpu_reset()
+        dirty = true
+    }
     a.want_prints()
     a.play_film()
     let _ = carry_out(l, sh, mut a)
-    hang_prints(mut sh, mut a)
+    if hang_prints(mut sh, mut a, st.trace) { dirty = true }
+    // Reconcile epoch between thumbnail and preview uploads so a recovery during thumbnail
+    // submission never lets `hang()` upload a preview that `gpu_reset()` would immediately drop.
+    let epoch_mid = Desktop.gpu_epoch(sh.host_handle())
+    if epoch_mid != st.gpu_epoch {
+        st.gpu_epoch = epoch_mid
+        a.gpu_reset()
+        a.want_prints()
+        a.play_film()
+        let _ = carry_out(l, sh, mut a)
+        dirty = true
+    }
     if hang(l, mut sh, mut a) { dirty = true }
+    let epoch_after = Desktop.gpu_epoch(sh.host_handle())
+    if epoch_after != st.gpu_epoch {
+        st.gpu_epoch = epoch_after
+        a.gpu_reset()
+        a.want_prints()
+        a.play_film()
+        let _ = carry_out(l, sh, mut a)
+        dirty = true
+    }
     if !(a.focus is .Keep) { let _ = sh.post_event(ui.engine.EV_HOTKEY, 0u32, START.to_i32(), 0) }
     // A folder that has just come may have moved what is under a drag, and what is drawn is where it goes.
     a.carry_follow()
@@ -178,6 +206,7 @@ fn turn(l: Line, mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: 
     let kind = w.step_host(a, mut sh)
     if st.trace && !(kind is .Idle) { st.drawn.push(std.perf.now_ns() - woke) }
     if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+    let _ = sh.set_cursor(w.cursor())
     if st.trace && st.sought != a.pane.quest {
         st.sought = a.pane.quest
         st.sought_at = woke
@@ -234,15 +263,35 @@ priv fn hang(l: Line, mut sh: ui.Window, mut a: App) -> bool needs { ui.WindowHo
                 a.lens.rolled = true
                 changed = true
             }
+            a.lens.film_pending_seek = false
+            if !a.lens.film_single {
+                a.lens.film_pos_ms = if a.lens.film_dur_ms > 0u64 { std.num.min(fr.pos_ms, a.lens.film_dur_ms) } else { fr.pos_ms }
+            }
+            if a.lens.film_single {
+                // The one frame of a still film has come. Nothing else is expected.
+                a.lens.film = 0u64
+                a.lens.film_single = false
+            }
         }
         // One that ended by itself goes back to its still, instead of staying where it broke.
-        if a.lens.rolled && over == a.lens.film {
-            a.lens.rolled = false
-            changed = true
+        if over == a.lens.film && a.lens.film != 0u64 {
+            a.lens.film_pending_seek = false
+            if a.lens.film_single {
+                a.lens.film = 0u64
+                a.lens.film_single = false
+            } else {
+                a.lens.film_over = true
+                if a.lens.rolled {
+                    a.lens.rolled = false
+                    changed = true
+                }
+            }
         }
         // While it plays, a still made again for another size would only flash.
         if a.lens.rolled { return changed }
     }
+    // A still film keeps its frame: what is in the glass is not put back to the still that was made.
+    if a.lens.film_paused && a.lens.rolled && a.lens.film_path == a.lens.at { return changed }
     let i = a.lens.face()
     let made = if i != NONE && a.lens.seen[i].sight is .Picture { .. } { a.lens.shown } else { 0u64 }
     if made == a.lens.hung { return changed }
@@ -325,9 +374,9 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
                 .Look { quest, at } => l.tell_finder(asker(quest), .Look { quest, at })
                 .Rest { quest } => l.tell_finder(asker(quest), .Rest)
                 .Print { models } => l.want(models)
-                .Play { id, path, w, h } => {
+                .Play { id, path, w, h, start_ms, dur_ms, fps_num, fps_den, single, delay_ms } => {
                     l.film.store(id, .Release)
-                    if id != 0u64 { let _ = l.films.send(FilmAsk { id, path: move path, w, h }) }
+                    if id != 0u64 { let _ = l.films.send(FilmAsk { id, path: move path, w, h, start_ms, dur_ms, fps_num, fps_den, single, delay_ms }) }
                 }
                 .Keep { change } => l.keep(change)
                 .Connect { id, uri } => {
@@ -342,6 +391,9 @@ priv fn carry_out(l: Line, sh: ui.Window, mut a: App) -> bool needs { ui.WindowH
                 }
                 .AuthReply { answer } => {
                     let _ = l.auth_replies.send(move answer)
+                }
+                .Trim => {
+                    let _ = Sys.malloc_trim(0u64)
                 }
             }
         }
@@ -498,9 +550,9 @@ pub fn main() -> u8 {
             let seven = fork { far_readers(l) }
             let eight = fork { viewer(l) }
             let nine = fork { viewer(l) }
-            let ten = fork { printer(l) }
-            let eleven = fork { printer(l) }
-            let twelve = fork { printer(l) }
+            let ten = fork { printer(l, trace) }
+            let eleven = fork { printer(l, trace) }
+            let twelve = fork { printer(l, trace) }
             let thirteen = fork { finder(l, 1u64) }
             let fourteen = fork { connector(l) }
             let fifteen = fork { player(l) }
@@ -510,7 +562,13 @@ pub fn main() -> u8 {
             let art = assets() ?? std.path.OsPath.from_str("assets")
             // KDE paints the title bar like the rest of the window.
             Desktop.title_colors(title_file(art, a.light()).view_of())
+            let prepared = if trace { std.perf.now_ns() } else { 0u64 }
             let sh = ui.Window.open(a.size.w, a.size.h, "Blodo", theme_of(a.light()), ui.SurfaceMode.Standard { min_w_pt: 480.0, min_h_pt: 320.0 })
+            if trace {
+                let opened = std.perf.now_ns()
+                std.sys.Stdio.eprintln("${took_text(prepared - began)} to prepare the window")
+                std.sys.Stdio.eprintln("${took_text(opened - prepared)} to open the window (includes GPU wait)")
+            }
             if !sh.is_open() {
                 std.sys.Stdio.eprintln("Blodo: ${a.t.no_window}")
                 std.sys.Process.exit(2u8)

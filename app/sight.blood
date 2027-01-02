@@ -27,9 +27,17 @@ pub struct Picture {
     pages: u64 = 0u64
     /// How long a video or a song lasts, in seconds.
     secs: u64 = 0u64
+    /// The same, as exactly as the file says it, in milliseconds. 0 when it is not known.
+    dur_ms: u64 = 0u64
+    /// How many frames a second a video has, as a ratio `fps_num / fps_den`. 0 when not known.
+    fps_num: u64 = 0u64
+    fps_den: u64 = 0u64
     /// It is a video, so it can play instead of staying still. A cover or a photo cannot.
     moves: bool = false
 }
+
+/// How long it lasts, in milliseconds: what the file says, or its whole seconds.
+pub fn Picture.duration_ms(p: Picture) -> u64 { if p.dur_ms > 0u64 { p.dur_ms } else { p.secs * 1_000u64 } }
 
 /// A text as it shows.
 pub struct Script {

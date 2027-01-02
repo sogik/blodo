@@ -50,6 +50,8 @@ pub enum Msg {
     BatchTab
     /// The keyboard goes back to the field.
     KeepWriting
+    /// The keyboard goes back to the card or its field when a press on a button is cancelled.
+    KeepModal
     /// Search in the subfolders too, or in this folder alone.
     Dig { on: bool }
     /// Opens the card of the settings.
@@ -61,6 +63,10 @@ pub enum Msg {
     Set { row: u64, to: u64 }
     /// The preview goes to the next one, or to the one before.
     Flip { up: bool }
+    /// The video of the card plays, or stops where it is.
+    FilmToggle
+    /// The video of the card goes to a moment of itself, in seconds.
+    FilmSeek { secs: f32 }
     ShowTab { ix: u64 }
     /// The tab after the one on screen, or the one before.
     TurnTab { back: bool }
@@ -81,7 +87,6 @@ pub enum Msg {
     /// A line between two panels was taken, moved, or let go, at `x` of the window.
     Grip { line: Edge, clicks: u32, x: f32 }
     GripTo { x: f32 }
-    GripOver { on: bool }
     GripRelease { done: bool }
     /// The keyboard goes to the side bar.
     SideFocus
@@ -116,6 +121,35 @@ pub fn name_id(right: bool) -> ui.Id { list_id(right).child("name").child("field
 pub fn over_id(a: App) -> ui.Id { ui.Id.root().child("root").child(match a.mode { .Menu { .. } => "menu", .Auth { .. } => "auth", .Settings { .. } => "settings", .Help => "help", .Preview => "preview", _ => "confirm" }) }
 
 priv fn fixed(w: f32, h: f32, style: ui.StyleId) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style } }
+
+/// A hit target over a button that a card only paints: the pointer says it can be pressed, and a
+/// press cancelled outside it gives the keyboard back to the card without firing the button.
+priv fn hit_button(key: str, x: f32, y: f32, w: f32, h: f32, move msg: Msg, mut v: ui.View<Msg>) {
+    v.col(key, ui.Box { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("hit", fixed(w, h, ui.StyleId.none())) { mut v => () }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Take
+            .Up { button: .Left } => if e.x >= 0.0 && e.y >= 0.0 && e.x < e.rect.w && e.y < e.rect.h { .Send(msg.clone()) } else { .Send(.KeepModal) }
+            .Cancel => .Send(.KeepModal)
+            _ => .Pass
+        } }
+        v.cursor(.Pointer)
+    }
+}
+
+/// The same, for one of several in a row or a grid.
+priv fn hit_button_at(key: str, ix: u64, x: f32, y: f32, w: f32, h: f32, move msg: Msg, mut v: ui.View<Msg>) {
+    v.col_at(key, ix, ui.Box { pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("hit", fixed(w, h, ui.StyleId.none())) { mut v => () }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Take
+            .Up { button: .Left } => if e.x >= 0.0 && e.y >= 0.0 && e.x < e.rect.w && e.y < e.rect.h { .Send(msg.clone()) } else { .Send(.KeepModal) }
+            .Cancel => .Send(.KeepModal)
+            _ => .Pass
+        } }
+        v.cursor(.Pointer)
+    }
+}
 
 /// One line of text, centred between `y` and `y + h`.
 priv fn say(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
@@ -318,6 +352,7 @@ priv fn arrow(look: Look, key: str, sign: str, size: f32, on: bool, move msg: Ms
         say_mid(mut v, sign, 0.0, if size < 20.0 { 0.0 } else { -1.0 }, 34.0, 34.0, if on { look.text } else { look.edge }, font(size))
     }
     if on { v.on_click(move msg) }
+    if on { v.cursor(.Pointer) }
 }
 
 /// Keep byte offsets into the original path so hidden steps need no prefix copies.
@@ -417,6 +452,7 @@ priv fn crumbs_row(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>
         rev = ui.stamp_mix(rev, ui.Stamp.stamp((d.path.view_of(), nb)))
     }
     v.row_rev("crumbs", rev, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: pill }) { mut v =>
+        v.cursor(.Text)
         let list = a.crumbs(p)
         let n = list.len()
         let room = crumbs_room(w)
@@ -439,6 +475,7 @@ priv fn crumbs_row(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>
                 say(mut v, text, 6.0, 0.0, w, 25.0, if last { look.text } else { look.soft }, font(TEXT))
             }
             v.on_click(a.from(right, .Crumb { ix: i }))
+            v.cursor(.Pointer)
             other_buttons(list[i].path(p), false, mut v)
         }
     }
@@ -502,7 +539,7 @@ priv fn side_list(a: App, w: f32, look: Look, at: u64, skip: u64, mut v: ui.View
         let trash = i == a.places.len()
         // The favourites and the trash go apart.
         if (trash || i == own) && skip < i || i == 0u64 && own == 0u64 { v.spacer(if trash { "s" } else { "s2" }, .Fill, .Fixed { pt: SIDE_GAP }) }
-        let label = fit(if trash { a.t.bin.clone() } else { names[i].clone() }, 18u64)
+        let label = if trash { fit(a.t.bin, 18u64) } else { fit(names[i], 18u64) }
         let on = if trash { a.in_bin() } else { i == inside && std.bytes.eq(here, a.places[i].path.view_of()) }
         v.stack_at("place", i, fixed(w - 1.0, SIDE_PLACE_H, hot)) { mut v =>
             if i == drop { side_mark(mut v, w - 1.0, SIDE_PLACE_H, look.blood, 2.0) }
@@ -512,7 +549,8 @@ priv fn side_list(a: App, w: f32, look: Look, at: u64, skip: u64, mut v: ui.View
             if at == i { side_mark(mut v, w - 1.0, SIDE_PLACE_H, look.bright, 1.0) }
         }
         v.on_click(.Place { ix: i })
-        other_buttons(if trash { std.path.OsPath.new() } else { a.places[i].path.clone() }, true, mut v)
+        v.cursor(.Pointer)
+        if trash { other_buttons(std.path.OsPath.new(), true, mut v) } else { other_buttons(a.places[i].path, true, mut v) }
     }
     if skip < a.side_drive_at(0u64) {
         v.spacer("s3", .Fill, .Fixed { pt: SIDE_SEAM })
@@ -552,6 +590,7 @@ priv fn side_head(a: App, w: f32, look: Look, key: str, label: str, plus: bool, 
             v.stack("plus", fixed(22.0, 22.0, style)) { mut v => say_mid(mut v, "+", 0.0, 0.0, 22.0, 21.0, look.soft, font(16.0)) }
             v.describe_click_label(a.t.remote.connect)
             v.on_click(.Connect)
+            v.cursor(.Pointer)
         }
     }
 }
@@ -572,6 +611,7 @@ priv fn drive_row(a: App, w: f32, look: Look, ix: u64, seen: u64, here: [u8], ho
         if at == a.side_drive_at(seen) { side_mark(mut v, w - 1.0, SIDE_DRIVE_H, look.bright, 1.0) }
     }
     v.on_click(.Drive { ix })
+    v.cursor(.Pointer)
     other_buttons(d.path, true, mut v)
 }
 
@@ -624,12 +664,19 @@ priv fn heads(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
 /// `ends` when it goes at the end of its room.
 priv fn head(a: App, right: bool, look: Look, key: str, label: str, by: Column, lead: f32, w: f32, ends: bool, style: ui.StyleId, mut v: ui.View<Msg>) {
     let on = a.settings.sort.by == by
-    let text = if !on { label.clone() } else if a.settings.sort.down { "$label ▾" } else { "$label ▴" }
+    let color = if on { look.bright } else { look.dim }
     v.stack(key, fixed(lead + w, HEAD, style)) { mut v =>
-        if ends { say_right(mut v, text, lead + w, 0.0, HEAD - 1.0, if on { look.bright } else { look.dim }) }
-        else { say(mut v, text, lead, 0.0, w, HEAD - 1.0, if on { look.bright } else { look.dim }, font(SMALL)) }
+        if !on {
+            if ends { say_right(mut v, label, lead + w, 0.0, HEAD - 1.0, color) }
+            else { say(mut v, label, lead, 0.0, w, HEAD - 1.0, color, font(SMALL)) }
+        } else {
+            let text = if a.settings.sort.down { "$label ▾" } else { "$label ▴" }
+            if ends { say_right(mut v, text, lead + w, 0.0, HEAD - 1.0, color) }
+            else { say(mut v, text, lead, 0.0, w, HEAD - 1.0, color, font(SMALL)) }
+        }
     }
     v.on_click(a.from(right, .SortBy { by }))
+    v.cursor(.Pointer)
 }
 
 // The list
@@ -677,6 +724,7 @@ priv fn list(a: App, p: Pane, right: bool, look: Look, mut v: ui.View<Msg>) {
         .Text { text } => if e.mods.opt && text == "1" { .Send(.ShowAs { grid: false }) } else if e.mods.opt && text == "2" { .Send(.ShowAs { grid: true }) } else { .Send(.Type { text }) }
         _ => .Pass
     } }
+    if a.carrying() || (mine && a.drag is .Thumb { .. }) { v.cursor(.Pointer) }
 }
 
 priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut v: ui.View<Msg>) {
@@ -686,6 +734,7 @@ priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut
     let words = Words.of(p.query.value)
     let found = p.finds()
     let drop = a.carry_row(right)
+    let plan = a.plan_in(right)
     // The date of every row is told against this one moment, not against one looked for again each.
     let today = moment_at(a.wall, a.zone)
     for r in first..last {
@@ -693,7 +742,7 @@ priv fn rows(a: App, p: Pane, right: bool, writing: u64, look: Look, w: f32, mut
         let m = p.page.list.meta[e]
         let whole = p.page.list.name(e)
         let raw = if found { last_part(whole) } else { whole }
-        let y = a.plan_in(right).at(r, p.scroll).y
+        let y = plan.at(r, p.scroll).y
         let on = p.picked[e]
         let faint = p.faded[e] || (m.flags & IS_HIDDEN) != 0u8
         if on { block(mut v, 0.0, y, w - EDGE, ROW, look.wash) } else if r == p.over { block(mut v, 0.0, y, w - EDGE, ROW, look.hover) }
@@ -807,12 +856,15 @@ priv fn nothing(a: App, p: Pane, look: Look, w: f32, h: f32, mut v: ui.View<Msg>
         void(look, if p.hunt.done { a.t.none_found } else { a.t.searching }, how, w, h, mut v)
         return
     }
-    let what = if query.len > 0u64 { a.t.no_match } else if p.in_bin() { a.t.bin_empty } else if hidden > 0u64 { a.t.all_hidden } else { a.t.empty }
-    let how = if query.len > 0u64 { if p.in_bin() { a.t.bin_no_match_how.clone() } else { a.t.no_match_how.clone() } }
-        else if p.in_bin() { a.t.bin_empty_how.clone() }
-        else if hidden > 0u64 { fill(a.t.all_hidden_how, [a.t.count_of(hidden, a.t.hidden)]) }
-        else { a.t.empty_how.clone() }
-    void(look, what, how, w, h, mut v)
+    if query.len > 0u64 {
+        void(look, a.t.no_match, if p.in_bin() { a.t.bin_no_match_how } else { a.t.no_match_how }, w, h, mut v)
+    } else if p.in_bin() {
+        void(look, a.t.bin_empty, a.t.bin_empty_how, w, h, mut v)
+    } else if hidden > 0u64 {
+        void(look, a.t.all_hidden, fill(a.t.all_hidden_how, [a.t.count_of(hidden, a.t.hidden)]), w, h, mut v)
+    } else {
+        void(look, a.t.empty, a.t.empty_how, w, h, mut v)
+    }
 }
 
 /// A large faint folder over two lines of text.
@@ -900,6 +952,7 @@ priv fn tool_button(look: Look, key: str, icon: Tool, on: bool, label: str, move
     v.stack(key, fixed(TOOL_W, FOOT, style)) { mut v => tool_icon(icon, if on { look.bright } else { look.dim }, mut v) }
     v.describe_click_label(label)
     v.on_click(move msg)
+    v.cursor(.Pointer)
 }
 
 /// The picture of a button, drawn with whole rectangles and no letters.
@@ -951,6 +1004,7 @@ priv fn small_button(look: Look, key: str, label: str, move msg: Msg, mut v: ui.
     let style = v.style(ui.Style { bg: .Some(look.raised), hover_bg: .Some(look.line), border_w: 1.0, border: .Some(look.edge), radius: 2.0 })
     v.stack(key, fixed(w, 21.0, style)) { mut v => say_mid(mut v, label, 0.0, 0.0, w, 20.0, look.text, font(SMALL)) }
     v.on_click(move msg)
+    v.cursor(.Pointer)
 }
 
 /// How far a job has got, and how many wait behind it.
@@ -993,6 +1047,14 @@ priv fn menu(look: Look, x: f32, y: f32, items: Vec<Item>, at: u64, mut v: ui.Vi
             say(mut v, it.label, x + 18.0, row, w + 8.0, ITEM - 1.0, if on { look.ink } else if it.on { look.text } else { look.edge }, if on { font_bold(TEXT) } else { font(TEXT) })
             say_right(mut v, it.keys, x + MENU_W - 16.0, row, ITEM - 1.0, if it.on { look.dim } else { look.edge })
             row += ITEM
+        }
+        // Last, so the painted menu is not covered by their boxes.
+        let hit_row = y + MENU_PAD
+        for i in 0u64..items.len() {
+            let it = items[i]
+            if it.gap { hit_row += MENU_GAP }
+            if it.on { hit_button_at("item", i, x, hit_row, MENU_W, ITEM, .Choose { ix: i }, mut v) }
+            hit_row += ITEM
         }
     }
     v.on_input { move e => match e.kind {
@@ -1040,6 +1102,9 @@ priv fn confirm(a: App, look: Look, paths: Vec<std.path.OsPath>, yes: bool, mut 
         say(mut v, a.t.erase_warn, x + 24.0, y + 52.0, CARD_W - 48.0, 22.0, look.soft, font(SMALL))
         choice(look, a.t.cancel, x + CARD_W - 24.0 - 232.0, y + CARD_H - 52.0, 104.0, !yes, mut v)
         choice(look, a.t.erase_yes, x + CARD_W - 24.0 - 112.0, y + CARD_H - 52.0, 104.0, yes, mut v)
+        // Last, so the painted card is not covered by their boxes.
+        hit_button("cancel", x + CARD_W - 24.0 - 232.0, y + CARD_H - 52.0, 104.0, 32.0, .Answer { yes: false }, mut v)
+        hit_button("erase", x + CARD_W - 24.0 - 112.0, y + CARD_H - 52.0, 104.0, 32.0, .Answer { yes: true }, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => {
@@ -1096,6 +1161,16 @@ priv fn choice(look: Look, label: str, x: f32, y: f32, w: f32, on: bool, mut v: 
 
 // What each message does
 
+/// Where the keyboard belongs in the current mode, when a cancelled press on a card button returns it.
+priv fn App.modal_focus(a: App) -> Focus {
+    match a.mode {
+        .Pack { .. } | .Batch { .. } | .Commands { .. } => .Field
+        .Auth { auth } => if auth.has_fields() { .Field } else { .Over }
+        .Menu { .. } | .Confirm { .. } | .Settings { .. } | .Help | .Preview => .Over
+        _ => .List
+    }
+}
+
 pub fn App.take(mut a: App, move msg: Msg) {
     if a.mode is .Auth { .. } {
         match move msg {
@@ -1104,6 +1179,7 @@ pub fn App.take(mut a: App, move msg: Msg) {
             .Accept => a.accept()
             .Cancel => a.cancel()
             .KeepWriting => { a.focus = .Field }
+            .KeepModal => { a.focus = a.modal_focus() }
             .CancelConnect => a.auth_cancel()
             .AuthWrite { which, change } => a.auth_write(which, change)
             .AuthTab { back } => a.auth_tab(back)
@@ -1147,6 +1223,7 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .BatchNext { back } => a.batch_next(back)
         .BatchTab => a.batch_tab()
         .KeepWriting => { a.focus = .Field }
+        .KeepModal => { a.focus = a.modal_focus() }
         .Query { change } => {
             let before = a.pane.query.value.clone()
             let _ = a.pane.query.apply_change(change)
@@ -1216,8 +1293,12 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .Set { row, to } => {
             a.choose(KNOBS[row], to)
             a.mode = .Settings { at: row }
+            // A chip is pressed with the pointer, and the keys stay with the card.
+            a.focus = .Over
         }
         .Flip { up } => a.flip(up)
+        .FilmToggle => a.toggle_film()
+        .FilmSeek { secs } => a.seek_film(secs)
         .ShowTab { ix } => a.show_tab(ix)
         .TurnTab { back } => a.turn_tab(back)
         .CloseTab { ix } => a.close_tab(if ix == NONE { a.pane.tab } else { ix })
@@ -1230,7 +1311,6 @@ pub fn App.take(mut a: App, move msg: Msg) {
         .PanelWheel { dy, precise } => a.panel_wheel(wheel_points(dy, precise), precise)
         .Grip { line, clicks, x } => { let _ = x; a.grab_line(line, clicks) }
         .GripTo { x } => a.grip_to(x)
-        .GripOver { on } => a.grip_over(on)
         .GripRelease { done } => a.grip_release(done)
         .SideFocus => a.side_focus()
         .Commands => a.open_commands()

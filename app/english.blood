@@ -333,6 +333,9 @@ pub const ENGLISH: Texts = Texts {
         reopen_tab: "the tab closed last"
         carry_move: "move {0} → {1}"
         carry_copy: "copy {0} → {1}"
+        play: "play"
+        pause: "pause"
+        seek: "seek"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "stopped: nothing was compressed"
@@ -345,7 +348,7 @@ pub const ENGLISH: Texts = Texts {
     no_fonts: "the fonts are missing: the assets folder has to be beside the program"
 }
 
-pub const ENGLISH_KEYS: [str; 55] = [
+pub const ENGLISH_KEYS: [str; 56] = [
     "moving around"
     "enter = open"
     "alt ← = back"
@@ -382,6 +385,7 @@ pub const ENGLISH_KEYS: [str; 55] = [
     "f2 = rename, one or several"
     "del = move to the trash"
     "ctrl z = undo"
+    "ctrl n = a new file"
     "ctrl shift n = a new folder"
     "ctrl shift e = compress"
     "ctrl e = extract"

@@ -2284,8 +2284,14 @@ void ui_gpu_destroy(UiGpu *g) {
             g->shared = NULL;
         }
     } else {
-        // Live device failed to drain: free CPU-only metadata and keep live
-        // D3D12 COM references (and the shared queue) alive rather than risking GPU UAF.
+        // Live device failed to drain: detach it from g_current so future windows do not inherit
+        // a wedged queue, and keep live COM refs alive rather than risking GPU UAF.
+        if (g->shared) {
+            uint32_t idx = g->surf.prefer_warp ? 1u : 0u;
+            AcquireSRWLockExclusive(&g_dev_lock);
+            if (g_current[idx] == g->shared) g_current[idx] = NULL;
+            ReleaseSRWLockExclusive(&g_dev_lock);
+        }
         for (uint32_t i = 0u; i < MAX_IMAGES; i++) free(g->images[i].shadow);
         shader_blobs_release(&g->override_blobs);
         free(g->retired_res);

@@ -133,6 +133,14 @@ uint64_t blood_linux_toggle_fullscreen(uint64_t host);
 uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight);
 uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h);
 uint64_t blood_linux_image_release(uint64_t host, uint64_t image);
+// Batches image uploads: 1 opens one, and the 0 that closes it submits every texture copy in one
+// command buffer, answering 1 when the whole batch reached the queue. Uploads made outside a batch
+// keep submitting one texture at a time.
+uint64_t blood_linux_image_batch(uint64_t host, uint64_t begin);
+// Counts how many times the renderer has been made anew after a device loss; 0 before any.
+uint64_t blood_linux_gpu_epoch(uint64_t host);
+// Forces a device loss on the renderer, for tests of the recovery path. 1 when there was one.
+uint64_t blood_linux_gpu_force_lost(uint64_t host);
 uint64_t blood_linux_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
 uint64_t blood_linux_read_pixels(uint64_t host, uint8_t *dst, uint64_t dst_cap);
 uint64_t blood_linux_display_at_pointer(uint64_t host, UiDisplayMetrics *out, uint64_t out_cap);
@@ -156,7 +164,8 @@ uint64_t blood_linux_window_display(uint64_t host, UiDisplayMetrics *out, uint64
 #define UI_RUN_OVERLAY  0x80u
 // QuadInst.flags, ImageInst.flags and StrokeInst.meta[2]: this bit puts the instance on the overlay layer.
 #define UI_FLAG_OVERLAY 4u
-#define UI_ATLAS_DIM    2048u
+#define UI_ATLAS_DIM       2048u
+#define UI_COLOR_ATLAS_DIM 1024u
 // The most pixels a side the Linux host asks a GPU for, in an image or a window.
 #define UI_MAX_IMAGE_DIM 16384u
 #define UI_NO_CLIP      0xFFFFFFFFu
@@ -181,6 +190,15 @@ UiText        *ui_text_create(float scale);
 void           ui_text_destroy(UiText *t);
 // A changed backing scale starts the atlas and every sized face over.
 void           ui_text_set_scale(UiText *t, float scale);
+// Shapes text at an explicit pixel scale (e.g. Wayland CSD titlebar buffer scale) without
+// invalidating cached fonts or altering the renderer's backing scale.
+uint32_t       ui_text_shape_px(
+    UiText *t, const TextRun *runs, uint32_t run_count,
+    const uint8_t *text_bytes, uint32_t text_len, float px_scale,
+    GlyphInst *out, uint32_t out_base, uint32_t out_cap,
+    ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap,
+    uint32_t frame_clips
+);
 // Starts the atlas over, and answers true, when a glyph has not fit or the scale or a face has changed
 // since the last call; every glyph shaped before it must be shaped again.
 bool           ui_text_begin_frame(UiText *t);
@@ -208,6 +226,10 @@ uint32_t       ui_text_shape_band(
 // The atlas rows written since the last call, [*y0, *y1); false when there are none.
 bool           ui_text_take_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
 const uint8_t *ui_text_atlas(const UiText *t);
+// Lazily allocated sRGB-premultiplied BGRA8 UI_COLOR_ATLAS_DIM^2 atlas for color emoji glyphs
+// (NULL until the first color glyph is rasterized). Color GlyphInsts encode opacity as -color.a.
+bool           ui_text_take_color_dirty(UiText *t, uint32_t *y0, uint32_t *y1);
+const uint8_t *ui_text_color_atlas(const UiText *t);
 float          ui_text_measure(UiText *t, float scale, const uint8_t *text, uint64_t text_len, float size_pt, uint32_t weight, const uint8_t *family, uint64_t family_len);
 // out[0..4] = ascent, descent (positive), leading, cap height in points.
 bool           ui_text_font_metrics(UiText *t, float size_pt, uint32_t face, float out[4]);
@@ -245,6 +267,12 @@ void     ui_gpu_enable_transparency(UiGpu *g);
 // Sets the opaque background clear theme (false = dark, true = light), matching macOS content_bg.
 void     ui_gpu_set_theme(UiGpu *g, bool light);
 void     ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale);
+// Like ui_gpu_resize, but pins the target pixel extent when px_w/px_h are non-zero (0 derives
+// roundf(pt * scale)) and sizes the shader viewport to actual_px / scale so rendering and pointer
+// coordinates share `scale` even when the surface extent is not an integer multiple of `scale`.
+void     ui_gpu_resize_px(
+    UiGpu *g, uint32_t width_pt, uint32_t height_pt, uint32_t px_w, uint32_t px_h, float scale
+);
 // The next frame builds a new swapchain, even at the same size.
 void     ui_gpu_retire_swapchain(UiGpu *g);
 // Every slice is copied inside the call; answers the encode and submit time in microseconds.
@@ -276,6 +304,15 @@ void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
 bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
 uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
 void     ui_gpu_release_image(UiGpu *g, uint32_t image);
+// Batched uploads: between begin and end, ui_gpu_upload_image packs tight RGBA rows into chunked
+// mapped staging buffers and records one copy per image; end submits them all through one command
+// buffer and answers false when the batch, and the images it wrote, could not be used.
+void     ui_gpu_upload_batch_begin(UiGpu *g, uint64_t hint_bytes);
+bool     ui_gpu_upload_batch_end(UiGpu *g);
+bool     ui_gpu_in_upload_batch(const UiGpu *g);
+// Whether the device behind the renderer has been lost, and a test hook that latches it as lost.
+bool     ui_gpu_is_device_lost(const UiGpu *g);
+void     ui_gpu_force_device_lost(UiGpu *g);
 // Headless only: the last frame as an 8-bit straight-alpha sRGB PNG.
 UiText  *ui_gpu_text(UiGpu *g);
 bool     ui_gpu_save_png(UiGpu *g, const char *path);

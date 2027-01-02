@@ -1,0 +1,147 @@
+/// Portable tests for the experimental Windows M1 entrypoint. They read only from `MemFs` and
+/// compare path text with the separator each path already uses, so they pass on both hosts.
+namespace explorer.win
+
+priv fn path_of(s: str) -> std.path.OsPath { std.path.OsPath.from_str(s) }
+
+priv fn names_in(l: explorer.Listing) -> str {
+    let out = ""
+    for i in 0u64..l.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(explorer.shown_name(l.name(l.by_name[i].to_u64())))
+    }
+    out
+}
+
+priv fn name_place(l: explorer.Listing, name: str) -> u64 {
+    l.find(std.bytes.of_str(name)) ?? explorer.NONE
+}
+
+test "command line: flags and their values are not the folder" {
+    assert cli_path(["--headless-render", "out.png", "--frames", "3"]) is .None
+    assert cli_path([]) is .None
+    let one = cli_path(["--headless-render", "out.png", "--frames", "3", "work"]) ?? path_of("")
+    assert one.to_str_lossy() == "work"
+    let two = cli_path(["work", "--frames", "3"]) ?? path_of("")
+    assert two.to_str_lossy() == "work"
+    // A flag that is not read by the shell does not swallow the folder after it.
+    let three = cli_path(["--headless-daemon", "work"]) ?? path_of("")
+    assert three.to_str_lossy() == "work"
+}
+
+test "joined children keep the separator their folder uses" {
+    assert child_of("/home/test", "Desktop") == "/home/test/Desktop"
+    assert child_of("/", "Desktop") == "/Desktop"
+    assert child_of("C:\\Users", "Desktop") == "C:\\Users\\Desktop"
+    assert child_of("C:\\", "Desktop") == "C:\\Desktop"
+    assert child_of(".", "assets") == "assets"
+    assert child_of("", "assets") == "assets"
+}
+
+test "the portable reader lists folders first with their sizes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/test/Photos")?
+        std.sys.Fs.make_dir_all("/home/test/Archive")?
+        std.sys.Fs.write("/home/test/notes.txt", b"hello")?
+        std.sys.Fs.write("/home/test/b.txt", b"xy")?
+        let page = read_folder_portable(path_of("/home/test"))?
+        assert page.path.to_str_lossy() == "/home/test"
+        assert page.whole
+        assert page.list.len() == 4u64
+        assert names_in(page.list) == "Archive Photos b.txt notes.txt"
+        let photos = name_place(page.list, "Photos")
+        assert photos != explorer.NONE
+        assert page.list.meta[photos].known
+        assert (page.list.meta[photos].flags & explorer.IS_DIR) != 0u8
+        let notes = name_place(page.list, "notes.txt")
+        assert notes != explorer.NONE
+        assert page.list.meta[notes].known
+        assert page.list.meta[notes].size == 5u64
+        assert (page.list.meta[notes].flags & explorer.IS_DIR) == 0u8
+        assert page.list.meta[name_place(page.list, "b.txt")].size == 2u64
+    }
+}
+
+test "a folder that is not there fails instead of pretending" {
+    provide { std.sys.MemFs } {
+        let got: std.Option<explorer.Page> = try { std.Option.Some(read_folder_portable(path_of("/home/missing"))?) } catch { _ => std.Option.None }
+        assert got is .None
+    }
+}
+
+test "wants are answered without a window" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/test/Docs")?
+        std.sys.Fs.write("/home/test/note.txt", b"hi")?
+        let a = explorer.App.new(path_of("/home/test"), path_of("/home/test/Trash"))
+        a.go(path_of("/home/test"))
+        let answered = drain_wants(mut a)
+        assert answered.len() == 0u64
+        assert a.pane.page.path.to_str_lossy() == "/home/test"
+        assert a.pane.page.list.len() == 2u64
+        assert a.pane.page.whole
+
+        // The trash has no portable reader: it comes back as an empty page.
+        a.wants.push(explorer.Want.Ask { what: explorer.Ask.Bin { turn: a.pane.turn, own: a.bin.clone() } })
+        let _ = drain_wants(mut a)
+        assert a.pane.page.path.is_empty()
+        assert a.pane.page.list.len() == 0u64
+
+        // Looking at something shows nothing, and says so at once.
+        a.wants.push(explorer.Want.Ask { what: explorer.Ask.View { quest: 7u64, path: path_of("/home/test/note.txt"), page: 0u64, room: (10u64, 10u64) } })
+        a.wants.push(explorer.Want.Write { text: "clipboard" })
+        let left = drain_wants(mut a)
+        assert left.len() == 1u64
+        let seen = ""
+        for want in move left {
+            match move want {
+                .Write { text } => seen = text,
+                _ => (),
+            }
+        }
+        assert seen == "clipboard"
+
+        // Work that would change the disk is refused politely and kept nowhere.
+        a.wants.push(explorer.Want.Do { task: explorer.Task.new(1u64, std.bytes.Bytes.new(), explorer.Job.NewFolder { dir: path_of("/home/test") }) })
+        let _ = drain_wants(mut a)
+        if a.note is .Some(n) {
+            assert n.text == "Experimental Windows M1 preview (read-only)"
+            assert !n.bad
+        } else { assert false }
+        assert a.errands.len() == 0u64
+    }
+}
+
+test "the side bar lists the user folders that exist" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/test/Desktop")?
+        std.sys.Fs.make_dir_all("/home/test/Downloads")?
+        let places = user_places(path_of("/home/test"))
+        assert places.len() == 3u64
+        assert places[0u64].what is .Home
+        assert places[1u64].what is .Desktop
+        assert places[2u64].what is .Downloads
+        // A disk without Windows letters shows `/`; one with them shows those.
+        let roots = user_roots()
+        assert roots.len() == 1u64
+        assert roots[0u64].path.to_str_lossy() == "/"
+    }
+}
+
+test "the fonts are found beside the program or in the working directory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/opt/blodo/assets")?
+        std.sys.Fs.write("/opt/blodo/assets/iconos.ttf", b"x")?
+        match find_assets(path_of("/opt/blodo/blodo-win.exe"), path_of("/elsewhere")) {
+            .Some(at) => assert at.to_str_lossy() == "/opt/blodo/assets",
+            .None => assert false,
+        }
+        std.sys.Fs.make_dir_all("/work/app/assets")?
+        std.sys.Fs.write("/work/app/assets/iconos.ttf", b"x")?
+        match find_assets(path_of("/nope/blodo-win.exe"), path_of("/work")) {
+            .Some(at) => assert at.to_str_lossy() == "/work/app/assets",
+            .None => assert false,
+        }
+        assert find_assets(path_of("/nope/blodo-win.exe"), path_of("/empty")) is .None
+    }
+}

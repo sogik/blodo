@@ -52,6 +52,8 @@ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLI
 #define INITIAL_IMAGE_INSTS 1024u
 // Image ids are 1..UI_MAX_IMAGES; 0 names none.
 #define MAX_IMAGES      UI_MAX_IMAGES
+// The staging chunk a batch of uploads packs images into, unless one image needs a larger one.
+#define UPLOAD_BATCH_CHUNK (2uLL * 1024uLL * 1024uLL)
 
 // One uploaded image: its texture and the bind group image_fs reads it through. Releasing them
 // while a submitted frame still reads them is safe: wgpu keeps a resource alive for its work.
@@ -60,6 +62,16 @@ typedef struct {
     WGPUTextureView view;
     WGPUBindGroup   group;
 } Image;
+
+// One image copy recorded into the open batch: where its rows sit in the batch staging buffer, and
+// the texture they go to. The extra texture reference keeps it alive until the flush releases it.
+typedef struct {
+    uint32_t    slot;
+    WGPUTexture tex;
+    uint64_t    offset;
+    uint32_t    bpr;
+    uint32_t    w, h;
+} BatchCopy;
 
 // Refcounted device-lost latch shared by UiGpu and async wait states (DeviceWait, MapWait) whose
 // WGPUDevice or WGPUBuffer can outlive UiGpu and still hold a cloned ErrorSink. wgpu-native v29
@@ -103,6 +115,7 @@ struct UiGpu {
     WGPURenderPipeline  quad_pso;
     WGPURenderPipeline  vibrancy_pso;
     WGPURenderPipeline  glyph_pso;
+    WGPURenderPipeline  color_glyph_pso;
     WGPURenderPipeline  stroke_pso;
     WGPURenderPipeline  image_pso;
     WGPUBuffer          uni_buf;
@@ -117,6 +130,8 @@ struct UiGpu {
     WGPUBuffer          image_buf;
     WGPUTexture         atlas_tex;
     WGPUTextureView     atlas_view;
+    Image               color_atlas;
+    bool                color_atlas_failed;
     WGPUSampler         nearest;
     WGPUSampler         linear;
     WGPUBindGroup       frame_bg;
@@ -135,6 +150,18 @@ struct UiGpu {
     uint32_t            max_dim;
     bool                short_reported, upload_reported;
     DeviceLost         *device_lost;
+    // Batched uploads: one chunk of mapped staging memory, filled with image rows until it is full,
+    // then unmapped and recorded into batch_enc, which end finishes and submits once.
+    bool                upload_batching;
+    bool                batch_failed;
+    WGPUBuffer          batch_staging;
+    uint8_t            *batch_mapped;
+    uint64_t            batch_size, batch_used, batch_hint;
+    WGPUCommandEncoder  batch_enc;
+    BatchCopy          *batch_copies;
+    uint32_t            batch_copies_n, batch_copies_cap;
+    uint32_t           *batch_slots;
+    uint32_t            batch_slots_n, batch_slots_cap;
     // The swapchain's own format, and the sRGB format the pipelines draw through views of it.
     WGPUTextureFormat   surface_fmt;
     WGPUTextureFormat   view_fmt;
@@ -145,6 +172,7 @@ struct UiGpu {
     bool                headless;
     bool                theme_light;
     uint32_t            width_pt, height_pt;
+    uint32_t            target_px_w, target_px_h; // 0 = derive roundf(pt * scale)
     uint32_t            px_w, px_h;
     float               scale;
     uint32_t            frame_ix;
@@ -443,12 +471,24 @@ static bool probe_device_lost(UiGpu *g) {
     return is_device_lost(g);
 }
 
+static uint32_t resolve_target_px(uint32_t pt, float scale, uint32_t explicit_px, uint32_t max_dim) {
+    if (explicit_px > 0u) return explicit_px > max_dim ? max_dim : explicit_px;
+    float f = roundf((float)pt * scale);
+    return !(f >= 1.0f) ? 1u : (f > (float)max_dim ? max_dim : (uint32_t)f);
+}
+
+static float resolve_viewport_pt(uint32_t pt, float scale, uint32_t explicit_px, float actual_px) {
+    if (explicit_px > 0u && isfinite(scale) && scale > 0.0f && actual_px > 0.0f) {
+        return actual_px / scale;
+    }
+    return (float)pt;
+}
+
 // Sizes the swapchain (windowed) or the offscreen target (headless) to the window in pixels.
 static bool configure_targets(UiGpu *g) {
     if (is_device_lost(g)) return false;
-    float fw = roundf((float)g->width_pt * g->scale), fh = roundf((float)g->height_pt * g->scale);
-    uint32_t pw = !(fw >= 1.0f) ? 1u : (fw > (float)g->max_dim ? g->max_dim : (uint32_t)fw);
-    uint32_t ph = !(fh >= 1.0f) ? 1u : (fh > (float)g->max_dim ? g->max_dim : (uint32_t)fh);
+    uint32_t pw = resolve_target_px(g->width_pt, g->scale, g->target_px_w, g->max_dim);
+    uint32_t ph = resolve_target_px(g->height_pt, g->scale, g->target_px_h, g->max_dim);
     if (g->headless) {
         if (g->target_tex && g->px_w == pw && g->px_h == ph) return true;
         if (g->target_view) wgpuTextureViewRelease(g->target_view);
@@ -578,8 +618,8 @@ static bool make_psos(UiGpu *g) {
 }
 
 static void drop_psos(UiGpu *g) {
-    WGPURenderPipeline *psos[5] = { &g->quad_pso, &g->vibrancy_pso, &g->glyph_pso, &g->stroke_pso, &g->image_pso };
-    for (int i = 0; i < 5; i++) {
+    WGPURenderPipeline *psos[6] = { &g->quad_pso, &g->vibrancy_pso, &g->glyph_pso, &g->color_glyph_pso, &g->stroke_pso, &g->image_pso };
+    for (int i = 0; i < 6; i++) {
         if (*psos[i]) wgpuRenderPipelineRelease(*psos[i]);
         *psos[i] = NULL;
     }
@@ -613,6 +653,12 @@ static WGPURenderPipeline get_stroke_pso(UiGpu *g) {
 static WGPURenderPipeline get_image_pso(UiGpu *g) {
     if (!g->image_pso && g->shader && g->image_pl) g->image_pso = make_pso(g, g->image_pl, "image_vs", "image_fs");
     return g->image_pso;
+}
+
+// The BGRA8 color-emoji pipeline samples the color atlas through the image layout (group 1).
+static WGPURenderPipeline get_color_glyph_pso(UiGpu *g) {
+    if (!g->color_glyph_pso && g->shader && g->image_pl) g->color_glyph_pso = make_pso(g, g->image_pl, "glyph_vs", "color_glyph_fs");
+    return g->color_glyph_pso;
 }
 
 static WGPUBindGroup make_frame_group(UiGpu *g) {
@@ -752,6 +798,134 @@ static uint32_t copy_row_bytes(uint32_t w) {
 static uint32_t copy_rows(const UiGpu *g, uint32_t row_bytes, uint32_t rows) {
     uint64_t fit = g->max_buffer / row_bytes;
     return fit < rows ? (uint32_t)fit : rows;
+}
+
+static void drop_image(Image *im);
+
+// Room for one more image copy and its slot in the open batch.
+static bool batch_reserve(UiGpu *g) {
+    if (g->batch_copies_n >= g->batch_copies_cap) {
+        uint32_t cap = g->batch_copies_cap > 0u ? g->batch_copies_cap * 2u : 64u;
+        BatchCopy *copies = realloc(g->batch_copies, (size_t)cap * sizeof(*copies));
+        if (!copies) return false;
+        g->batch_copies = copies;
+        g->batch_copies_cap = cap;
+    }
+    if (g->batch_slots_n >= g->batch_slots_cap) {
+        uint32_t cap = g->batch_slots_cap > 0u ? g->batch_slots_cap * 2u : 64u;
+        uint32_t *slots = realloc(g->batch_slots, (size_t)cap * sizeof(*slots));
+        if (!slots) return false;
+        g->batch_slots = slots;
+        g->batch_slots_cap = cap;
+    }
+    return true;
+}
+
+// Closes the open batch chunk: unmaps the staging buffer, records every image copy it holds into the
+// batch's one encoder, and lets go of the staging buffer and the textures' extra references.
+static void batch_flush(UiGpu *g) {
+    if (!g->batch_staging) {
+        g->batch_copies_n = 0u;
+        return;
+    }
+    bool failed = false;
+    if (!is_device_lost(g)) wgpuBufferUnmap(g->batch_staging);
+    if (!is_device_lost(g)) {
+        if (!g->batch_enc) g->batch_enc = create_encoder_checked(g);
+        if (g->batch_enc) {
+            push_scopes(g);
+            WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+            for (uint32_t i = 0; i < g->batch_copies_n; i++) {
+                BatchCopy *c = &g->batch_copies[i];
+                WGPUTexelCopyBufferInfo src = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+                src.buffer = g->batch_staging;
+                src.layout.offset = c->offset;
+                src.layout.bytesPerRow = c->bpr;
+                src.layout.rowsPerImage = c->h;
+                dst.texture = c->tex;
+                dst.origin.x = 0u;
+                dst.origin.y = 0u;
+                dst.origin.z = 0u;
+                WGPUExtent3D ext = { c->w, c->h, 1 };
+                wgpuCommandEncoderCopyBufferToTexture(g->batch_enc, &src, &dst, &ext);
+            }
+            pop_scopes(g, &failed);
+        } else {
+            failed = true;
+        }
+    } else {
+        failed = true;
+    }
+    for (uint32_t i = 0; i < g->batch_copies_n; i++) {
+        if (g->batch_copies[i].tex) wgpuTextureRelease(g->batch_copies[i].tex);
+        g->batch_copies[i].tex = NULL;
+    }
+    g->batch_copies_n = 0u;
+    wgpuBufferRelease(g->batch_staging);
+    g->batch_staging = NULL;
+    g->batch_mapped = NULL;
+    g->batch_size = 0u;
+    g->batch_used = 0u;
+    if (failed || is_device_lost(g)) g->batch_failed = true;
+}
+
+void ui_gpu_upload_batch_begin(UiGpu *g, uint64_t hint_bytes) {
+    if (!g) return;
+    g->upload_batching = true;
+    g->batch_failed = false;
+    g->batch_hint = hint_bytes > 1uLL ? ((hint_bytes + 255uLL) & ~255uLL) : (512uLL * 1024uLL);
+}
+
+bool ui_gpu_upload_batch_end(UiGpu *g) {
+    if (!g) return false;
+    batch_flush(g);
+    bool ok = !g->batch_failed && !is_device_lost(g);
+    if (g->batch_enc) {
+        bool failed = false;
+        WGPUCommandBuffer cb = NULL;
+        if (ok) {
+            push_scopes(g);
+            cb = wgpuCommandEncoderFinish(g->batch_enc, NULL);
+            pop_scopes(g, &failed);
+        } else {
+            failed = true;
+        }
+        if (ok && cb && !failed && !is_device_lost(g)) {
+            push_scopes(g);
+            wgpuQueueSubmit(g->queue, 1, &cb);
+            pop_scopes(g, &failed);
+        } else {
+            failed = true;
+        }
+        if (cb) wgpuCommandBufferRelease(cb);
+        wgpuCommandEncoderRelease(g->batch_enc);
+        g->batch_enc = NULL;
+        if (failed || is_device_lost(g)) ok = false;
+    }
+    if (!ok) {
+        // Never let a frame sample a texture whose copy never ran.
+        for (uint32_t i = 0; i < g->batch_slots_n; i++) {
+            uint32_t slot = g->batch_slots[i];
+            if (slot < MAX_IMAGES + UI_MAX_EXTERNAL) drop_image(&g->images[slot]);
+        }
+    }
+    g->upload_batching = false;
+    g->batch_slots_n = 0u;
+    g->batch_copies_n = 0u;
+    g->batch_failed = false;
+    return ok;
+}
+
+bool ui_gpu_in_upload_batch(const UiGpu *g) {
+    return g && g->upload_batching;
+}
+
+bool ui_gpu_is_device_lost(const UiGpu *g) {
+    return is_device_lost(g);
+}
+
+void ui_gpu_force_device_lost(UiGpu *g) {
+    mark_device_lost(g);
 }
 
 static bool make_resources(UiGpu *g) {
@@ -984,7 +1158,10 @@ void ui_gpu_prewarm(void) {
 static UiGpu *warm_take(void) {
     if (!warm_pending) return NULL;
     void *result = NULL;
+    const bool trace = getenv("EXPLORER_TRACE") != NULL;
+    const uint64_t start = trace ? now_ns() : 0;
     pthread_join(warm_thread, &result);
+    if (trace) fprintf(stderr, "%.2f ms waiting for GPU initialization\n", (now_ns() - start) / 1e6);
     warm_pending = false;
     return result;
 }
@@ -1052,15 +1229,23 @@ uint32_t ui_gpu_max_dim(const UiGpu *g) {
     return g ? g->max_dim : UI_MAX_IMAGE_DIM;
 }
 
-void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+void ui_gpu_resize_px(
+    UiGpu *g, uint32_t width_pt, uint32_t height_pt, uint32_t px_w, uint32_t px_h, float scale
+) {
     if (!g) return;
     uint32_t next_w = width_pt > 0 ? width_pt : g->width_pt;
     uint32_t next_h = height_pt > 0 ? height_pt : g->height_pt;
+    uint32_t next_pw = px_w > g->max_dim ? g->max_dim : px_w;
+    uint32_t next_ph = px_h > g->max_dim ? g->max_dim : px_h;
     float next_sc = (isfinite(scale) && scale >= 0.25f) ? scale : g->scale;
     bool target_ready = g->headless ? (g->target_view != NULL) : g->surface_ok;
-    if (next_w == g->width_pt && next_h == g->height_pt && next_sc == g->scale && target_ready) return;
+    if (next_w == g->width_pt && next_h == g->height_pt
+        && next_pw == g->target_px_w && next_ph == g->target_px_h
+        && next_sc == g->scale && target_ready) return;
     g->width_pt = next_w;
     g->height_pt = next_h;
+    g->target_px_w = next_pw;
+    g->target_px_h = next_ph;
     if (next_sc != g->scale) {
         g->scale = next_sc;
         ui_text_set_scale(g->text, next_sc);
@@ -1069,6 +1254,10 @@ void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale)
     // Windowed surfaces reconfigure once in ui_gpu_render_scene so bursts of resize events
     // coalesce instead of recreating the swapchain on every configure.
     if (g->headless) configure_targets(g);
+}
+
+void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
+    ui_gpu_resize_px(g, width_pt, height_pt, 0u, 0u, scale);
 }
 
 void ui_gpu_retire_swapchain(UiGpu *g) {
@@ -1140,6 +1329,7 @@ static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_
 uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h) {
     if (!g || !g->device || is_device_lost(g) || !rgba || w == 0 || h == 0 || w > g->max_dim || h > g->max_dim) return 0;
     if ((uint64_t)w * (uint64_t)h * 4u > len) return 0;
+    if (g->upload_batching && g->batch_failed) return 0;
     uint32_t slot;
     if (image == 0) {
         slot = MAX_IMAGES;
@@ -1168,7 +1358,60 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
     bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
     im.group = im.view ? wgpuDeviceCreateBindGroup(g->device, &bgd) : NULL;
     pop_scopes(g, &failed);
-    if (failed || !im.group || !fill_texture(g, im.tex, rgba, w, h)) { drop_image(&im); return 0; }
+    if (failed || !im.group) { drop_image(&im); return 0; }
+    if (g->upload_batching) {
+        // Pack the rows tight into the open staging chunk, one 256-byte aligned copy source each,
+        // and let the batch's single encoder carry them all at the end.
+        uint32_t bpr = copy_row_bytes(w);
+        uint64_t need = (((uint64_t)bpr * (uint64_t)h) + 255uLL) & ~255uLL;
+        if (need > g->max_buffer) {
+            batch_flush(g);
+            if (g->batch_failed || is_device_lost(g) || !fill_texture(g, im.tex, rgba, w, h)) {
+                drop_image(&im);
+                return 0;
+            }
+        } else {
+            if (!g->batch_staging || need > g->batch_size - g->batch_used) {
+                batch_flush(g);
+                if (g->batch_failed || is_device_lost(g)) { drop_image(&im); return 0; }
+                uint64_t want = g->batch_hint > need ? g->batch_hint : need;
+                uint64_t chunk = want > UPLOAD_BATCH_CHUNK ? (need > UPLOAD_BATCH_CHUNK ? need : UPLOAD_BATCH_CHUNK) : want;
+                if (chunk > g->max_buffer) chunk = g->max_buffer;
+                g->batch_staging = make_staging(g, chunk, &g->batch_mapped);
+                if (!g->batch_staging) {
+                    g->batch_mapped = NULL;
+                    g->batch_failed = true;
+                    drop_image(&im);
+                    return 0;
+                }
+                g->batch_size = chunk;
+                g->batch_used = 0u;
+            }
+            if (g->batch_hint > need) g->batch_hint -= need; else g->batch_hint = 0u;
+            if (!batch_reserve(g)) {
+                g->batch_failed = true;
+                drop_image(&im);
+                return 0;
+            }
+            uint8_t *dst = g->batch_mapped + (size_t)g->batch_used;
+            size_t row = (size_t)w * 4u;
+            for (uint32_t r = 0; r < h; r++) memcpy(dst + (size_t)r * (size_t)bpr, rgba + (size_t)r * row, row);
+            wgpuTextureAddRef(im.tex);
+            BatchCopy *c = &g->batch_copies[g->batch_copies_n++];
+            c->slot = slot;
+            c->tex = im.tex;
+            c->offset = g->batch_used;
+            c->bpr = bpr;
+            c->w = w;
+            c->h = h;
+            g->batch_slots[g->batch_slots_n++] = slot;
+            g->batch_used += need;
+        }
+        drop_image(&g->images[slot]);
+        g->images[slot] = im;
+        return image ? image : slot + 1;
+    }
+    if (!fill_texture(g, im.tex, rgba, w, h)) { drop_image(&im); return 0; }
     drop_image(&g->images[slot]);
     g->images[slot] = im;
     return image ? image : slot + 1;
@@ -1205,6 +1448,66 @@ static void draw(WGPURenderPassEncoder rp, WGPURenderPipeline pso, uint32_t firs
     if (count == 0 || !pso) return;
     wgpuRenderPassEncoderSetPipeline(rp, pso);
     wgpuRenderPassEncoderDraw(rp, 6, count, 0, first);
+}
+
+static inline bool glyph_is_color(const GlyphInst *gi) {
+    uint16_t c[4];
+    memcpy(c, &gi->color, sizeof(c));
+    return (c[3] & 0x8000u) != 0u && (c[3] & 0x7FFFu) != 0u;
+}
+
+static void ensure_color_atlas(UiGpu *g) {
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.size = (WGPUExtent3D){ UI_COLOR_ATLAS_DIM, UI_COLOR_ATLAS_DIM, 1 };
+    td.format = WGPUTextureFormat_BGRA8Unorm;
+    bool failed = false;
+    push_scopes(g);
+    Image im = { .tex = wgpuDeviceCreateTexture(g->device, &td) };
+    im.view = im.tex ? wgpuTextureCreateView(im.tex, NULL) : NULL;
+    WGPUBindGroupEntry be[2];
+    memset(be, 0, sizeof(be));
+    be[0].binding = 0; be[0].textureView = im.view;
+    be[1].binding = 1; be[1].sampler = g->nearest;
+    WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
+    im.group = im.view ? wgpuDeviceCreateBindGroup(g->device, &bgd) : NULL;
+    pop_scopes(g, &failed);
+    if (failed || !im.group) {
+        drop_image(&im);
+        g->color_atlas_failed = true;
+        return;
+    }
+    g->color_atlas = im;
+}
+
+// Coalesces contiguous runs of monochrome R8 glyphs vs BGRA8 color-emoji glyphs (marked by
+// negative color.a) while preserving exact painter's order.
+static void draw_glyphs(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
+    if (count == 0) return;
+    if (!g->color_atlas.group && !g->color_atlas_failed) {
+        draw(rp, g->glyph_pso, first, count);
+        return;
+    }
+    uint32_t i = first, end = first + count;
+    while (i < end) {
+        bool is_color = glyph_is_color(&g->glyphs[i]);
+        uint32_t j = i + 1u;
+        while (j < end && glyph_is_color(&g->glyphs[j]) == is_color) j++;
+        if (is_color) {
+            WGPURenderPipeline cpso = get_color_glyph_pso(g);
+            if (cpso && g->color_atlas.group) {
+                wgpuRenderPassEncoderSetPipeline(rp, cpso);
+                wgpuRenderPassEncoderSetBindGroup(rp, 0, g->frame_bg, 0, NULL);
+                wgpuRenderPassEncoderSetBindGroup(rp, 1, g->color_atlas.group, 0, NULL);
+                wgpuRenderPassEncoderDraw(rp, 6, j - i, 0, i);
+            }
+        } else {
+            wgpuRenderPassEncoderSetPipeline(rp, g->glyph_pso);
+            wgpuRenderPassEncoderDraw(rp, 6, j - i, 0, i);
+        }
+        i = j;
+    }
 }
 
 // Coalesces contiguous runs of regular quads vs QUAD_VIBRANCY (kind == 1) hole punches while
@@ -1320,8 +1623,8 @@ static void draw_layer(
         }
         draw_images(g, rp, i_start, i_count);
         if (s_count) draw(rp, get_stroke_pso(g), s_start, s_count);
-        draw(rp, g->glyph_pso, ig_start, ig_count);
-        draw(rp, g->glyph_pso, g_start, g_count);
+        draw_glyphs(g, rp, ig_start, ig_count);
+        draw_glyphs(g, rp, g_start, g_count);
         return;
     }
     uint32_t qi = q_start, qe = q_start + q_count;
@@ -1356,10 +1659,10 @@ static void draw_layer(
             si = s_end;
         }
         if (ig_first && ui_band_mask_has(ig_mask, b)) {
-            draw(rp, g->glyph_pso, ig_first[b], ig_count_by_band[b]);
+            draw_glyphs(g, rp, ig_first[b], ig_count_by_band[b]);
         }
         if (ui_band_mask_has(g_mask, b)) {
-            draw(rp, g->glyph_pso, g_first[b], g_count_by_band[b]);
+            draw_glyphs(g, rp, g_first[b], g_count_by_band[b]);
         }
     }
 }
@@ -1437,6 +1740,8 @@ uint64_t ui_gpu_render_scene(
     float sidebar_w_pt
 ) {
     if (!g) return 0;
+    // A batch left open would leave textures the frame is about to draw still uninitialized.
+    if (g->upload_batching || g->batch_enc || g->batch_staging) (void)ui_gpu_upload_batch_end(g);
     uint32_t ic_prefix = g->icon_run_prefix;
     g->icon_run_prefix = 0u;
     if (ic_prefix > run_count) ic_prefix = run_count;
@@ -1461,7 +1766,8 @@ uint64_t ui_gpu_render_scene(
     if (sidebar) {
         QuadInst bg;
         memset(&bg, 0, sizeof(bg));
-        bg.rect = (blood_f32x4){ 0.0f, 0.0f, sidebar_w_pt, (float)g->height_pt };
+        float side_h = resolve_viewport_pt(g->height_pt, g->scale, g->target_px_h, (float)g->px_h);
+        bg.rect = (blood_f32x4){ 0.0f, 0.0f, sidebar_w_pt, side_h };
         bg.fill = (blood_f16x4){ (_Float16)srgb_to_lin(24), (_Float16)srgb_to_lin(24), (_Float16)srgb_to_lin(26), (_Float16)1.0f };
         g->quads[qn++] = bg;
         ui_band_mask_set(base_mask, 0u);
@@ -1612,6 +1918,11 @@ uint64_t ui_gpu_render_scene(
         return 0;
     }
 
+    const uint8_t *color_px = ui_text_color_atlas(g->text);
+    if (color_px && !g->color_atlas.group && !g->color_atlas_failed) {
+        ensure_color_atlas(g);
+    }
+
     // Scope the fixed-size QueueWrite calls after acquire so repeated Timeout/Occluded frames
     // never accumulate pending_writes staging buffers; OOM or loss here latches device_lost.
     bool failed = false;
@@ -1632,7 +1943,27 @@ uint64_t ui_gpu_render_scene(
         WGPUExtent3D ext = { UI_ATLAS_DIM, dy1 - dy0, 1 };
         wgpuQueueWriteTexture(g->queue, &dst, ui_text_atlas(g->text) + (size_t)dy0 * UI_ATLAS_DIM, (size_t)(dy1 - dy0) * UI_ATLAS_DIM, &lay, &ext);
     }
-    FrameUniforms u = { .viewport_pt = { (float)g->width_pt, (float)g->height_pt }, .scale = g->scale, .frame_ix = g->frame_ix++ };
+    uint32_t cy0 = 0, cy1 = 0;
+    if (g->color_atlas.group && color_px && ui_text_take_color_dirty(g->text, &cy0, &cy1)) {
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = g->color_atlas.tex;
+        dst.origin = (WGPUOrigin3D){ 0, cy0, 0 };
+        WGPUTexelCopyBufferLayout lay = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+        lay.bytesPerRow = UI_COLOR_ATLAS_DIM * 4u;
+        lay.rowsPerImage = cy1 - cy0;
+        WGPUExtent3D ext = { UI_COLOR_ATLAS_DIM, cy1 - cy0, 1 };
+        size_t row_bytes = (size_t)UI_COLOR_ATLAS_DIM * 4u;
+        wgpuQueueWriteTexture(g->queue, &dst, color_px + (size_t)cy0 * row_bytes,
+                              (size_t)(cy1 - cy0) * row_bytes, &lay, &ext);
+    }
+    FrameUniforms u = {
+        .viewport_pt = {
+            resolve_viewport_pt(g->width_pt, g->scale, g->target_px_w, target_px[0]),
+            resolve_viewport_pt(g->height_pt, g->scale, g->target_px_h, target_px[1]),
+        },
+        .scale = g->scale,
+        .frame_ix = g->frame_ix++,
+    };
     wgpuQueueWriteBuffer(g->queue, g->uni_buf, 0, &u, sizeof(u));
     if (gn) wgpuQueueWriteBuffer(g->queue, g->glyph_buf, 0, g->glyphs, (size_t)gn * sizeof(GlyphInst));
     if (upload_cn) wgpuQueueWriteBuffer(g->queue, g->clip_buf, 0, g->clips, (size_t)upload_cn * sizeof(ClipRect));
@@ -2147,6 +2478,21 @@ void ui_gpu_destroy(UiGpu *g) {
     // The swapchain is the device's and the queue's: unconfigure it before either is released, or
     // wgpu destroys a surface that still points at them.
     if (g->surface && g->surface_configured) wgpuSurfaceUnconfigure(g->surface);
+    // Batched uploads still open: unmap and release the chunk, record nothing more, and let go of the
+    // texture references the batch held.
+    if (g->batch_staging) {
+        if (g->device && !is_device_lost(g)) wgpuBufferUnmap(g->batch_staging);
+        wgpuBufferRelease(g->batch_staging);
+        g->batch_staging = NULL;
+        g->batch_mapped = NULL;
+    }
+    for (uint32_t i = 0; i < g->batch_copies_n; i++) {
+        if (g->batch_copies[i].tex) wgpuTextureRelease(g->batch_copies[i].tex);
+        g->batch_copies[i].tex = NULL;
+    }
+    if (g->batch_enc) { wgpuCommandEncoderRelease(g->batch_enc); g->batch_enc = NULL; }
+    free(g->batch_copies);
+    free(g->batch_slots);
     for (uint32_t i = 0; i < MAX_IMAGES + UI_MAX_EXTERNAL; i++) drop_image(&g->images[i]);
 #if UI_LINUX_MEASURE_DIRECT_HB
     ui_measure_forget_text(g->text);
@@ -2163,12 +2509,13 @@ void ui_gpu_destroy(UiGpu *g) {
     if (g->frame_bg) wgpuBindGroupRelease(g->frame_bg);
     if (g->linear) wgpuSamplerRelease(g->linear);
     if (g->nearest) wgpuSamplerRelease(g->nearest);
+    drop_image(&g->color_atlas);
     if (g->atlas_view) wgpuTextureViewRelease(g->atlas_view);
     if (g->atlas_tex) wgpuTextureRelease(g->atlas_tex);
     WGPUBuffer bufs[6] = { g->uni_buf, g->quad_buf, g->glyph_buf, g->clip_buf, g->stroke_buf, g->image_buf };
     for (int i = 0; i < 6; i++) if (bufs[i]) wgpuBufferRelease(bufs[i]);
-    WGPURenderPipeline psos[5] = { g->quad_pso, g->vibrancy_pso, g->glyph_pso, g->stroke_pso, g->image_pso };
-    for (int i = 0; i < 5; i++) if (psos[i]) wgpuRenderPipelineRelease(psos[i]);
+    WGPURenderPipeline psos[6] = { g->quad_pso, g->vibrancy_pso, g->glyph_pso, g->color_glyph_pso, g->stroke_pso, g->image_pso };
+    for (int i = 0; i < 6; i++) if (psos[i]) wgpuRenderPipelineRelease(psos[i]);
     if (g->image_pl) wgpuPipelineLayoutRelease(g->image_pl);
     if (g->frame_pl) wgpuPipelineLayoutRelease(g->frame_pl);
     if (g->image_bgl) wgpuBindGroupLayoutRelease(g->image_bgl);
@@ -2204,6 +2551,12 @@ void ui_gpu_prewarm(void) {}
 void ui_gpu_prewarm_discard(void) {}
 
 void ui_gpu_set_theme(UiGpu *g, bool light) { (void)g; (void)light; }
+
+void ui_gpu_resize_px(
+    UiGpu *g, uint32_t width_pt, uint32_t height_pt, uint32_t px_w, uint32_t px_h, float scale
+) {
+    (void)g; (void)width_pt; (void)height_pt; (void)px_w; (void)px_h; (void)scale;
+}
 
 void ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale) {
     (void)g; (void)width_pt; (void)height_pt; (void)scale;
@@ -2245,6 +2598,25 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
 void ui_gpu_release_image(UiGpu *g, uint32_t image) {
     (void)g; (void)image;
 }
+
+void ui_gpu_upload_batch_begin(UiGpu *g, uint64_t hint_bytes) { (void)g; (void)hint_bytes; }
+
+bool ui_gpu_upload_batch_end(UiGpu *g) {
+    (void)g;
+    return false;
+}
+
+bool ui_gpu_in_upload_batch(const UiGpu *g) {
+    (void)g;
+    return false;
+}
+
+bool ui_gpu_is_device_lost(const UiGpu *g) {
+    (void)g;
+    return false;
+}
+
+void ui_gpu_force_device_lost(UiGpu *g) { (void)g; }
 
 void ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count) {
     (void)g; (void)count;
@@ -2560,6 +2932,7 @@ static MeasureSizedFont *ui_measure_get_sized_locked(const MeasureFaceFile *ff, 
         FT_Done_Face(ft_face);
         return NULL;
     }
+    if (FT_HAS_COLOR(ft_face)) hb_ft_font_set_load_flags(hb, FT_LOAD_COLOR | FT_LOAD_DEFAULT);
     memcpy(slot->path, ff->path, sizeof(slot->path));
     slot->path_hash = ff->path_hash;
     slot->face_ix = ff->face_ix;

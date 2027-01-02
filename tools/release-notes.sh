@@ -6,6 +6,11 @@
 # This adds those people to New Contributors, in the same words and format GitHub uses, and
 # leaves every other line of the notes as it is.
 #
+# It also undoes the other copy artefact: a cherry-picked release repeats commits the previous
+# release already announced, and GitHub lists them again because their SHAs are new. Lines for
+# pull requests the previous release already named, and New Contributors entries for people it
+# already credited, are dropped here.
+#
 # Usage: release-notes.sh PREVIOUS_TAG TAG OWNER/NAME NOTES_FILE
 set -euo pipefail
 
@@ -16,6 +21,45 @@ notes=${4:?the file with the notes from GitHub}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# The notes of the previous release, to know what it already announced.
+gh release view "$prev" -R "$repo" --json body -q .body > "$work/prev"
+
+# Drop the lines and people the previous release already announced.
+python3 - "$notes" "$work/prev" <<'PY'
+import re
+import sys
+
+notes_file, prev_file = sys.argv[1], sys.argv[2]
+prev = open(prev_file).read()
+prev_prs = set(re.findall(r"/pull/(\d+)", prev))
+
+kept = []
+for line in open(notes_file).read().splitlines():
+    m = re.match(r"\* .*https://github\.com/[^/]+/[^/]+/pull/(\d+)\s*$", line)
+    if m and m.group(1) in prev_prs:
+        continue
+    kept.append(line)
+
+if "## New Contributors" in kept:
+    at = kept.index("## New Contributors")
+    end = at + 1
+    while end < len(kept) and not (kept[end].startswith("## ") or kept[end].startswith("**Full Changelog**")):
+        end += 1
+    entries = [l for l in kept[at + 1:end] if l.strip()]
+    fresh = []
+    for e in entries:
+        m = re.search(r"@([\w-]+)", e)
+        if m and ("@" + m.group(1)) in prev:
+            continue
+        fresh.append(e)
+    if not fresh:
+        del kept[at:end]
+    elif len(fresh) != len(entries):
+        kept[at + 1:end] = fresh + [""]
+
+open(notes_file, "w").write("\n".join(kept) + "\n")
+PY
 
 # Who had already contributed before this release.
 git log "$prev" --format='%ae' | tr '[:upper:]' '[:lower:]' | sort -u > "$work/before"
@@ -35,8 +79,10 @@ done < "$work/range"
 for email in "${!first[@]}"; do
     sha=${first[$email]}
     login=$(gh api "repos/$repo/commits/$sha" --jq '.author.login // empty' 2>/dev/null || true)
-    # A commit with no account behind it cannot be credited, and one already named is done.
+    # A commit with no account behind it cannot be credited, and one already named, in these
+    # notes or in the previous release's, is done.
     if [ -z "$login" ] || grep -qF -- "@$login" "$notes"; then continue; fi
+    if grep -qE "@$login([^A-Za-z0-9-]|$)" "$work/prev"; then continue; fi
     # The pull request of that first commit: from its title, or from the branch it went to.
     subject=$(git log -1 --format=%s "$sha")
     num=""

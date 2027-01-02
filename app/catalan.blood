@@ -333,6 +333,9 @@ pub const CATALAN: Texts = Texts {
         reopen_tab: "l'última pestanya tancada"
         carry_move: "mou {0} → {1}"
         carry_copy: "copia {0} → {1}"
+        play: "reproduir"
+        pause: "pausar"
+        seek: "posició"
     }
     packed: "{0}: {1} en {2}{3}"
     pack_stopped: "aturat: no s’ha comprimit res"
@@ -345,7 +348,7 @@ pub const CATALAN: Texts = Texts {
     no_fonts: "falten les lletres: la carpeta assets ha de ser al costat del programa"
 }
 
-pub const CATALAN_KEYS: [str; 55] = [
+pub const CATALAN_KEYS: [str; 56] = [
     "moure’s"
     "retorn = obre"
     "alt ← = torna"
@@ -382,6 +385,7 @@ pub const CATALAN_KEYS: [str; 55] = [
     "f2 = canvia el nom, un o més"
     "supr = llença a la paperera"
     "ctrl z = desfés"
+    "ctrl n = un fitxer nou"
     "ctrl maj n = una carpeta nova"
     "ctrl maj e = comprimeix"
     "ctrl e = extreu"

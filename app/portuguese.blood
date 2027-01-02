@@ -333,6 +333,9 @@ pub const PORTUGUESE: Texts = Texts {
         reopen_tab: "o último separador fechado"
         carry_move: "mover {0} → {1}"
         carry_copy: "copiar {0} → {1}"
+        play: "reproduzir"
+        pause: "pausar"
+        seek: "posição"
     }
     packed: "{0}: {1} em {2}{3}"
     pack_stopped: "parado: nada foi compactado"
@@ -345,7 +348,7 @@ pub const PORTUGUESE: Texts = Texts {
     no_fonts: "faltam as fontes: a pasta assets tem que ficar ao lado do programa"
 }
 
-pub const PORTUGUESE_KEYS: [str; 55] = [
+pub const PORTUGUESE_KEYS: [str; 56] = [
     "navegar"
     "enter = abrir"
     "alt ← = voltar"
@@ -382,6 +385,7 @@ pub const PORTUGUESE_KEYS: [str; 55] = [
     "f2 = renomear, um ou vários"
     "del = mover para a lixeira"
     "ctrl z = desfazer"
+    "ctrl n = um novo arquivo"
     "ctrl shift n = uma nova pasta"
     "ctrl shift e = compactar"
     "ctrl e = extrair"

@@ -1,7 +1,7 @@
 /// The sheet that says what each key does.
 namespace explorer
 
-pub fn Tongue.keys(t: Tongue) -> [str; 55] {
+pub fn Tongue.keys(t: Tongue) -> [str; 56] {
     match t {
         .English => ENGLISH_KEYS
         .Spanish => SPANISH_KEYS
@@ -67,6 +67,7 @@ priv fn help(a: App, look: Look, mut v: ui.View<Msg>) {
                 }
             }
         }
+        hit_button("close", at.x + w - 50.0, at.y, 50.0, 50.0, .Cancel, mut v)
     }
     v.on_input { move e => match e.kind {
         .Down { .. } => {
