@@ -31,17 +31,21 @@ def app_imports(directory):
             if name != "blood_ui_post_event" and any(fnmatchcase(name, p) for p in patterns)}
 
 
+# Entrypoints that must reach the disk, the window and nothing from this platform's desktop.
+PORTABLE = ("explorer.browse.main", "explorer.win.main")
+
+
 def main():
     actual = set()
     with tempfile.TemporaryDirectory() as tmp:
-        for entry in ("explorer.main", "explorer.optest.main", "explorer.browse.main"):
+        for entry in ("explorer.main", "explorer.optest.main") + PORTABLE:
             out = Path(tmp) / entry
             subprocess.run(["blood", "build", entry, "--target", "windows-x64",
                             "--emit", "ir", "-o", out], cwd=ROOT, check=True)
             imports = app_imports(out)
             print(f"{entry}: {len(imports)} app imports to port")
-            if entry == "explorer.browse.main" and imports:
-                raise SystemExit(f"Shared folder workload uses platform imports: {sorted(imports)}")
+            if entry in PORTABLE and imports:
+                raise SystemExit(f"{entry} uses platform imports: {sorted(imports)}")
             actual.update(imports)
     expected = set(BASELINE.read_text().split())
     if actual != expected:
