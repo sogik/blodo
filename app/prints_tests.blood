@@ -54,8 +54,8 @@ test "only what has something to see is asked for" {
         if name == "sin.png" { a.pane.page.list.meta[i].known = false }
     }
     a.want_prints()
-    assert due(a) == "clip.mkv foto.JPG libro.pdf tema.flac"
-    assert wishes(mut a) == "fotos de /casa/clip.mkv+/casa/foto.JPG+/casa/libro.pdf+/casa/tema.flac"
+    assert due(a) == "dir.png clip.mkv foto.JPG libro.pdf tema.flac"
+    assert wishes(mut a) == "fotos de /casa/dir.png+/casa/clip.mkv+/casa/foto.JPG+/casa/libro.pdf+/casa/tema.flac"
     // As many dots as the screen has.
     assert a.prints.due[0u64].room == (172u64, 108u64)
     a.lens.density = 1.5
@@ -70,7 +70,7 @@ test "only what has something to see is asked for" {
     assert wishes(mut a) == ""
     a.pane.page.list.guard = Guard {}
     a.want_prints()
-    assert a.prints.due.len() == 4u64
+    assert a.prints.due.len() == 5u64
     a.show_as(false)
     a.want_prints()
     assert a.prints.due.len() == 0u64
@@ -607,5 +607,25 @@ test "the same picture can be asked for again as soon as its answer comes" {
             }
         }
         assert l.said.len() == 0u64
+    }
+}
+
+test "folder previews skip hidden pictures and compose up to four visible files" {
+    provide { std.sys.Host, std.os.Libc, std.sys.FsSys, Sys, Wake, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path().clone()
+        let m = Model { path: std.path.OsPath.from_str(root), mtime: 0i64, size: 0u64, room: (172u64, 108u64), folder: true }
+        let png = image.png_encode(image.Image { w: 80u32, h: 40u32, pixels: Vec.filled<u8>(12800u64, 255u8) })?
+        std.sys.Fs.write("$root/.private.png", png)?
+        assert folder_print(m, [], { => true }) is .Some(.Nothing { code: 0 })
+        for i in 0u64..5u64 { std.sys.Fs.write("$root/$i.png", png)? }
+        assert folder_print(m, [], { => false }) is .None
+        let result = folder_print(m, [], { => true })
+        if result is .Some(.Picture { pic }) {
+            for y in [10u64, 32u64] {
+                for x in [18u64, 56u64] { assert pic.image.pixels[(y * pic.w + x) * 4u64 + 3u64] == 255u8 }
+            }
+        } else { assert false }
     }
 }

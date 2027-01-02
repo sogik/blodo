@@ -4,7 +4,7 @@ namespace explorer
 
 /// A file to make one of, as the list says it is. With another date or size it is another picture.
 @derive(Eq)
-pub struct Model { path: std.path.OsPath, mtime: i64, size: u64, room: (u64, u64) }
+pub struct Model { path: std.path.OsPath, mtime: i64, size: u64, room: (u64, u64), folder: bool = false }
 
 /// What came of it.
 pub struct Print {
@@ -54,7 +54,7 @@ fn has_looks(name: [u8]) -> bool {
 fn App.model(a: App, e: u64) -> Option<Model> {
     if !a.can_show(e) { return .None }
     let m = a.pane.page.list.meta[e]
-    .Some(Model { path: a.pane.page.entry(e), mtime: m.mtime, size: m.size, room: a.print_room() })
+    .Some(Model { path: a.pane.page.entry(e), mtime: m.mtime, size: m.size, room: a.print_room(), folder: (m.flags & IS_DIR) != 0u8 })
 }
 
 /// How many dots of the screen there are for each.
@@ -63,8 +63,9 @@ priv fn App.print_room(a: App) -> (u64, u64) { ((SHOT_W * a.settings.grid_scale 
 /// Whether an entry can have a picture.
 priv fn App.can_show(a: App, e: u64) -> bool {
     let m = a.pane.page.list.meta[e]
-    if !m.known || m.size == 0u64 || (m.flags & (IS_DIR | IS_BROKEN | IS_SPECIAL | IS_FAR)) != 0u8 { return false }
-    !a.pane.page.list.guard.far && has_looks(last_part(a.pane.page.list.name(e)))
+    if !m.known || a.pane.page.list.guard.far || (m.flags & (IS_BROKEN | IS_SPECIAL | IS_FAR)) != 0u8 { return false }
+    if (m.flags & IS_DIR) != 0u8 { return (m.flags & IS_LINK) == 0u8 }
+    m.size > 0u64 && has_looks(last_part(a.pane.page.list.name(e)))
 }
 
 /// A picture that the graphics card has.
@@ -73,7 +74,7 @@ struct Shot { id: ui.ImageId, w: u64, h: u64 }
 
 /// The one there is of an entry of a folder. That of how the file was before will do until the next comes.
 fn App.shot_of(a: App, page: Page, e: u64) -> Option<Shot> {
-    if a.prints.made.is_empty() || !has_looks(last_part(page.list.name(e))) { return .None }
+    if a.prints.made.is_empty() || ((page.list.meta[e].flags & IS_DIR) == 0u8 && !has_looks(last_part(page.list.name(e)))) { return .None }
     let .Some(at) = a.prints.find(page.roots[page.list.meta[e].root.to_u64()].view_of(), page.list.name(e)) else { return .None }
     let p = a.prints.made.values_view()[at]
     if p.id.is_none() { .None } else { .Some(Shot { id: p.id, w: p.w, h: p.h }) }
@@ -333,7 +334,7 @@ fn Line.take_models(l: Line) -> Vec<Model> {
         let out: Vec<Model> = []
         for m in w.wanted {
             if w.making.contains(m) { continue }
-            let film = file_icon(leaf(m.path), 0u8) == ICON_VIDEO && !w.alone.contains(m)
+            let film = !m.folder && file_icon(leaf(m.path), 0u8) == ICON_VIDEO && !w.alone.contains(m)
             if out.len() > 0u64 && !(film && m.room == out[0u64].room) { continue }
             out.push(m.clone())
             if !film || out.len() == REEL { break }
@@ -378,6 +379,7 @@ priv fn Line.print_one(l: Line, m: Model) needs { Sys, Wake, std.os.Libc, std.ta
     let nets = l.net_list()
     // The way there may go through a link to a server.
     let got: Option<Sight> = if far_net(m.path, nets) is .Some(_) { .Some(.Nothing { code: 0 }) }
+        else if m.folder { folder_print(m, nets, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
         else { see(m.path, 0u64, m.room, nets, false, true, { => l.wall.with({ mut w => w.wanted.contains(m) }) }) }
     // The window can ask for this same picture as soon as it hears the answer.
     // Leaving it afterwards would take that new request off the wall.
@@ -429,4 +431,56 @@ priv fn Line.print_reel(l: Line, some: Vec<Model>) needs { Sys, Wake, std.os.Lib
     if !stopped { l.wall.with({ mut w => for m in rest { w.alone.push(m.clone()) } }) }
     for m in rest { l.leave_model(m, false) }
     l.ring(rest.len())
+}
+
+/// Sample only direct, visible files. Keep directory reads and decoding off the UI thread.
+fn folder_print(m: Model, nets: Vec<std.bytes.Bytes>, wanted: || -> bool from { wanted }) -> Option<Sight>
+    needs { Sys, std.os.Libc, std.sys.Process, std.tasks.Tasks }
+{
+    let dir = try { std.os.DirFd.open_dir_nofollow_bytes(m.path.view_of())? } catch { _ => return .Some(.Nothing { code: 0 }) }
+    defer std.os.DirFd.close_quiet(move dir)
+    let buf = std.bytes.Bytes.with_capacity(32768u64)
+    let cur = std.os.DirCursor.new()
+    let pics: Vec<image.Image> = []
+    let tries = 0u64
+    let w = std.num.max(8u64, m.room.1 * 7u64 / 10u64)
+    let h = std.num.max(8u64, m.room.1 * 4u64 / 10u64)
+    for i in 0u64..4096u64 {
+        if i % 128u64 == 0u64 && !wanted() { return .None }
+        let next = try { cur.next(dir, mut buf, 32768u64)? } catch { _ => break }
+        let .Some(e) = next else { break }
+        let name = buf.view_range(e.name_off, e.name_off + e.name_len)
+        if name[0u64] == '.' || file_icon(name, 0u8) != ICON_PHOTO { continue }
+        let path = m.path.join(name)
+        if far_net(path, nets) is .Some(_) { continue }
+        let .Some(st) = look(path.view_of(), false) else { continue }
+        if (st.mode.to_u32() & S_IFMT) != S_IFREG { continue }
+        tries += 1u64
+        let .Some(result) = see(path, 0u64, (w, h), nets, false, true, wanted) else { return .None }
+        if move result is .Picture { pic } { pics.push(move pic.image) }
+        if pics.len() == 4u64 || tries == 8u64 { break }
+    }
+    if pics.is_empty() { return .Some(.Nothing { code: 0 }) }
+    let pixels = Vec.filled<u8>(w * h * 4u64, 0u8)
+    let cols = if pics.len() == 1u64 { 1u64 } else { 2u64 }
+    let rows = if pics.len() <= 2u64 { 1u64 } else { 2u64 }
+    let gap = std.num.max(1u64, w / 36u64)
+    for i in 0u64..pics.len() {
+        let im = pics[i]
+        let sw = im.w.to_u64()
+        let sh = im.h.to_u64()
+        let cw = (w + gap) / cols - gap
+        let ch = (h + gap) / rows - gap
+        let (dw, dh) = fit_in(sw, sh, (cw, ch))
+        let x = i % cols * (cw + gap) + (cw - dw) / 2u64
+        let y = i / cols * (ch + gap) + (ch - dh) / 2u64
+        for r in 0u64..dh {
+            for c in 0u64..dw {
+                let src = (r * sh / dh * sw + c * sw / dw) * 4u64
+                let dst = ((y + r) * w + x + c) * 4u64
+                for k in 0u64..4u64 { pixels[dst + k] = im.pixels[src + k] }
+            }
+        }
+    }
+    .Some(.Picture { pic: Picture { w, h, image: image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels } } })
 }

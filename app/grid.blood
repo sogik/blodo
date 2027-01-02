@@ -223,7 +223,7 @@ priv fn tiles(a: App, of: Pane, right: bool, writing: u64, look: Look, mut v: ui
         }
         // What is carried would go into this folder.
         if r == drop { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(b.x + p.gap / 2.0, b.y + p.gap / 2.0, b.w - p.gap, b.h - p.gap), fill: ui.Color.clear(), border_w: 2.0, border_color: look.blood, radius: 3.0 }) }
-        if a.shot_of(of.page, e) is .None { shape(look, raw, m.flags, on, faint, ui.Rect.new(b.x, b.y + SHOT_Y, b.w, a.shot_h()), mut v) }
+        if (m.flags & IS_DIR) != 0u8 || a.shot_of(of.page, e) is .None { shape(look, raw, m.flags, on, faint, ui.Rect.new(b.x, b.y + SHOT_Y, b.w, a.shot_h()), mut v) }
         if e == writing { continue }
 
         // The folder of a result goes under its name.
@@ -277,7 +277,8 @@ priv fn pictures(a: App, of: Pane, right: bool, mut v: ui.View<Msg>) {
         w *= part
         h *= part
         let x = on_dot(left + b.x + (b.w - w) / 2.0, d) - left
-        let y = on_dot(a.list_y() + b.y + SHOT_Y + (a.shot_h() - h) / 2.0, d) - a.list_y()
+        let inset = if (of.page.list.meta[e].flags & IS_DIR) != 0u8 { 6.0 * a.settings.grid_scale } else { 0.0 }
+        let y = on_dot(a.list_y() + b.y + SHOT_Y + (a.shot_h() - h) / 2.0 + inset, d) - a.list_y()
         if y + h <= 0.0 { continue }
         let faint = !of.picked[e] && (of.faded[e] || (of.page.list.meta[e].flags & IS_HIDDEN) != 0u8)
         // Held by its bottom edge, so that it can stick out at the top: no box starts above the list.
@@ -290,7 +291,7 @@ priv fn pictures(a: App, of: Pane, right: bool, mut v: ui.View<Msg>) {
 /// The shape of a folder or of a kind of file, large, in the middle of `at`.
 priv fn shape(look: Look, name: [u8], flags: u8, on: bool, faint: bool, at: ui.Rect, mut v: ui.View<Msg>) {
     // Six whole points for each of its eleven dots.
-    let size = 66.0
+    let size = if (flags & IS_DIR) != 0u8 { at.h } else { 66.0 }
     let x = (at.x + (at.w - size) / 2.0).round()
     let y = (at.y + (at.h - size) / 2.0).round()
     say(mut v, file_icon(name, flags), x, y, size, size, look.tint(flags, on, faint), font_icon(size))
