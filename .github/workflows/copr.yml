@@ -52,6 +52,8 @@ jobs:
           done
           mapfile -t sources < <(find a* -name '*.src.rpm')
           [[ ${#sources[@]} == 1 ]] || { echo "::error::expected one SRPM in the artifacts, found ${#sources[@]}"; exit 1; }
+          # The artifacts unpack under a1/, and the build step uploads ./*.src.rpm from here.
+          mv "${sources[0]}" .
       - name: Build on the enabled Fedora chroots
         shell: bash
         env:
