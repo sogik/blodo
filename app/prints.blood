@@ -401,6 +401,14 @@ pub fn App.gpu_reset(mut a: App) {
     a.lens.canvas = ui.ImageId.none()
     a.lens.hung = 0u64
     a.lens.rolled = false
+    // A paused video lost its frozen GPU frame: re-decode that one frame at its paused position
+    // instead of falling back to the opening still while the slider sits elsewhere.
+    if a.lens.film_paused && !a.lens.film_path.is_empty() {
+        a.lens.film_dirty = true
+        a.lens.film_single = true
+        a.lens.film_pending_seek = true
+        a.lens.film_delay_ms = 0u64
+    }
 }
 
 /// Lets go of what was waiting for the graphics card, once it has it or once it could not take it. A

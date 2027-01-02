@@ -333,6 +333,9 @@ pub const ENGLISH: Texts = Texts {
         reopen_tab: "the tab closed last"
         carry_move: "move {0} → {1}"
         carry_copy: "copy {0} → {1}"
+        play: "play"
+        pause: "pause"
+        seek: "seek"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "stopped: nothing was compressed"

@@ -333,6 +333,9 @@ pub const GERMAN: Texts = Texts {
         reopen_tab: "der zuletzt geschlossene Tab"
         carry_move: "verschieben {0} → {1}"
         carry_copy: "kopieren {0} → {1}"
+        play: "abspielen"
+        pause: "pausieren"
+        seek: "Position"
     }
     packed: "{0}: {1} in {2}{3}"
     pack_stopped: "gestoppt: nichts wurde gepackt"
