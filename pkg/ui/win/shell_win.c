@@ -153,6 +153,33 @@ _Static_assert((UI_BUTTON_MASK & (UI_MOD_CMD | UI_MOD_SHIFT | UI_MOD_OPT | UI_MO
 #ifndef IS_LOW_SURROGATE
 #define IS_LOW_SURROGATE(wch)         (((wch) >= 0xDC00u) && ((wch) <= 0xDFFFu))
 #endif
+#ifndef WM_NCXBUTTONDOWN
+#define WM_NCXBUTTONDOWN              0x00ABu
+#endif
+#ifndef WM_NCXBUTTONUP
+#define WM_NCXBUTTONUP                0x00ACu
+#endif
+#ifndef WM_XBUTTONDOWN
+#define WM_XBUTTONDOWN                0x020Bu
+#endif
+#ifndef WM_XBUTTONUP
+#define WM_XBUTTONUP                  0x020Cu
+#endif
+#ifndef XBUTTON1
+#define XBUTTON1                      0x0001u
+#endif
+#ifndef XBUTTON2
+#define XBUTTON2                      0x0002u
+#endif
+#ifndef GET_XBUTTON_WPARAM
+#define GET_XBUTTON_WPARAM(wParam)    HIWORD(wParam)
+#endif
+#ifndef VK_BROWSER_BACK
+#define VK_BROWSER_BACK               0xA6u
+#endif
+#ifndef VK_BROWSER_FORWARD
+#define VK_BROWSER_FORWARD            0xA7u
+#endif
 
 static inline int win_lparam_x(LPARAM lp) { return (int)(short)(uint16_t)(lp & 0xFFFFu); }
 static inline int win_lparam_y(LPARAM lp) { return (int)(short)(uint16_t)((lp >> 16) & 0xFFFFu); }
@@ -1047,6 +1074,13 @@ static int32_t win_take_char_base_key(WinShell *s, LPARAM lp) {
         }
     }
     return 0;
+}
+
+// Side-button ids (XBUTTON1/XBUTTON2 in the high word of WM_*XBUTTON* wParam) as hotkey ids.
+uint32_t ui_win_xbutton_to_hotkey(uint16_t xbutton) {
+    if (xbutton == (uint16_t)XBUTTON1) return UI_HOTKEY_MOUSE_BACK;
+    if (xbutton == (uint16_t)XBUTTON2) return UI_HOTKEY_MOUSE_FORWARD;
+    return 0u;
 }
 
 int32_t ui_win_vk_to_key(uint32_t vk) {
@@ -2374,12 +2408,16 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
         }
 
-        case WM_SETFOCUS:
+        case WM_SETFOCUS: {
+            uint64_t ts = mono_ns();
             if (!s->focused) {
                 s->focused = true;
-                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = mono_ns() });
+                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_FOCUS, .t_ns = ts });
+                // Modifiers held while regaining focus are synced at once (WM_KILLFOCUS pushed 0).
+                maybe_push_mods(s, win_current_mods(), ts);
             }
             return 0;
+        }
 
         case WM_KILLFOCUS: {
             uint64_t ts = mono_ns();
@@ -2428,11 +2466,19 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             }
             return 0;
 
-        case WM_CAPTURECHANGED:
+        case WM_CAPTURECHANGED: {
+            // An unexpected capture loss cancels an active pointer drag. Normal WM_*BUTTONUP
+            // clears buttons_down before ReleaseCapture, so it does not report a blur here.
+            bool had_buttons = (s->buttons_down != 0u);
             s->buttons_down = 0u;
+            if (had_buttons && (HWND)lp != hwnd) {
+                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = mono_ns() });
+            }
             return 0;
+        }
 
-        case WM_CANCELMODE:
+        case WM_CANCELMODE: {
+            bool had_buttons = (s->buttons_down != 0u);
             s->buttons_down = 0u;
             if (s->unified_toolbar && (s->nc_hover != 0 || s->nc_pressed != 0)) {
                 s->nc_hover = 0;
@@ -2440,6 +2486,32 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 win_notify_caption_change(s);
             }
             if (GetCapture() == hwnd) ReleaseCapture();
+            if (had_buttons) {
+                (void)push_event_shell(s, (HostEvent){ .kind = UI_EV_BLUR, .t_ns = mono_ns() });
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+        }
+
+        case WM_XBUTTONDOWN:
+        case WM_NCXBUTTONDOWN: {
+            // Side buttons are hotkeys; returning TRUE keeps DefWindowProcW from turning them
+            // into a WM_APPCOMMAND.
+            uint32_t id = ui_win_xbutton_to_hotkey((uint16_t)GET_XBUTTON_WPARAM(wp));
+            if (id != 0u) {
+                (void)push_event_shell(s, (HostEvent){
+                    .kind = UI_EV_HOTKEY,
+                    .a = (int32_t)id,
+                    .t_ns = mono_ns(),
+                });
+                return TRUE;
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
+        }
+
+        case WM_XBUTTONUP:
+        case WM_NCXBUTTONUP:
+            // The press already emitted the hotkey; swallow the release so no second one lands.
+            if (ui_win_xbutton_to_hotkey((uint16_t)GET_XBUTTON_WPARAM(wp)) != 0u) return TRUE;
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
         case WM_LBUTTONDOWN:
@@ -2541,6 +2613,18 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             bool altgr = win_is_altgr();
             int32_t sc = win_lparam_scancode(lp);
             bool is_repeat = win_repeat_mod(lp) != 0u;
+            // Browser back/forward keys arrive as hotkeys, not as UI_KEY_* codes.
+            if (vk == VK_BROWSER_BACK || vk == VK_BROWSER_FORWARD) {
+                win_clear_pending_char(s);
+                if (!is_repeat && mods == 0u) {
+                    (void)push_event_shell(s, (HostEvent){
+                        .kind = UI_EV_HOTKEY,
+                        .a = (int32_t)(vk == VK_BROWSER_BACK ? UI_HOTKEY_MOUSE_BACK : UI_HOTKEY_MOUSE_FORWARD),
+                        .t_ns = ts,
+                    });
+                }
+                return 0;
+            }
             uint16_t cbit = win_consumable_key_bit(vk);
             if (cbit != 0u) {
                 if (is_repeat) {
@@ -2618,6 +2702,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             int32_t sc = win_lparam_scancode(lp);
             maybe_push_mods(s, mods, ts);
             if (s->pending_char_sc == sc) win_clear_pending_char(s);
+            // Browser back/forward have no UI_KEY_* code; their press was the hotkey.
+            if (vk == VK_BROWSER_BACK || vk == VK_BROWSER_FORWARD) {
+                return msg == WM_SYSKEYUP ? def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp) : 0;
+            }
             uint16_t cbit = win_consumable_key_bit(vk);
             if (cbit != 0u && (s->consumed_keys & cbit) != 0u) {
                 s->consumed_keys &= (uint16_t)~cbit;

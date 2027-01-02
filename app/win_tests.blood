@@ -145,3 +145,190 @@ test "the fonts are found beside the program or in the working directory" {
         assert find_assets(path_of("/nope/blodo-win.exe"), path_of("/empty")) is .None
     }
 }
+
+// The keyboard, the pointer and the wheel as the Windows shell reports them.
+
+priv fn host_event(kind: u32, mods: u32, a: i32, b: i32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a, b, t_ns: 0u64 }
+}
+
+priv const NO_BUTTON: u32 = 0u32
+priv const RIGHT_BUTTON: u32 = 1u32
+priv const MIDDLE_BUTTON: u32 = 2u32
+priv const OPT_BITS: u32 = 4u32
+priv const CMD_SHIFT_BITS: u32 = 1u32 | 2u32
+
+/// A pointer event at a point of the window, in points, with its button in the mods bits.
+priv fn pointer_event(kind: u32, x: f32, y: f32, button: u32) -> ui.engine.HostEvent {
+    host_event(kind, button << 16u32, (x * 16.0).to_i32(), (y * 16.0).to_i32())
+}
+
+/// The middle of a row of the list with the focus, in window points.
+priv fn row_mid(a: explorer.App, row: u64) -> (f32, f32) {
+    let r = explorer.Plan.at(a.plan_in(a.right), row, a.pane.scroll)
+    (a.list_x() + r.x + r.w / 2.0, a.list_y() + r.y + r.h / 2.0)
+}
+
+/// A page of `names` in `dir` read through the portable filesystem, with its wants answered.
+priv fn read_into(mut a: explorer.App) needs { std.sys.Fs } {
+    let left = drain_wants(mut a)
+    let _ = left
+}
+
+test "Windows focus sync: the list takes the keyboard and answers at once" {
+    provide { std.sys.MemFs } {
+        let root = path_of("/casa")
+        let docs = root.join(b"Docs")
+        let fotos = root.join(b"Fotos")
+        let nota = root.join(b"nota.txt")
+        let trash = root.join(b"Trash")
+        std.sys.Fs.make_dir_all(docs.to_str_lossy())?
+        std.sys.Fs.make_dir_all(fotos.to_str_lossy())?
+        std.sys.Fs.write(nota.to_str_lossy(), b"hola")?
+        let a = explorer.App.new(root.clone(), trash)
+        a.now = 1_000u64
+        a.go(root.clone())
+        read_into(mut a)
+        assert a.pane.page.path == root
+        assert a.pane.rows.len() == 3u64
+        let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
+
+        // Some state asked for the keyboard before the frame: the loop serves it without the shell.
+        a.focus = explorer.Focus.Keep
+        assert !sync_focus(mut w, mut a)
+        a.focus = explorer.Focus.List
+        assert sync_focus(mut w, mut a)
+        assert a.focus is .Keep
+        assert w.focused() == explorer.list_id(a.right)
+
+        // Down selects at once, and Enter opens the folder in the row.
+        let down = host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_DOWN, 0)
+        assert ui.engine.dispatch_host_event(down, mut w, mut a)
+        assert a.pane.cursor == 0u64 && a.pane.count == 1u64
+        let enter = host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0)
+        assert ui.engine.dispatch_host_event(enter, mut w, mut a)
+        read_into(mut a)
+        assert a.pane.page.path == docs
+
+        // Alt+Left goes back, and the mouse side buttons do the same and go ahead again.
+        let alt_left = host_event(ui.engine.EV_KEY, OPT_BITS, ui.engine.HOST_KEY_LEFT, 0)
+        assert ui.engine.dispatch_host_event(alt_left, mut w, mut a)
+        read_into(mut a)
+        assert a.pane.page.path == root
+        let ahead = host_event(ui.engine.EV_HOTKEY, 0u32, 0x114, 0)
+        assert ui.engine.dispatch_host_event(ahead, mut w, mut a)
+        read_into(mut a)
+        assert a.pane.page.path == docs
+        let back = host_event(ui.engine.EV_HOTKEY, 0u32, 0x113, 0)
+        assert ui.engine.dispatch_host_event(back, mut w, mut a)
+        read_into(mut a)
+        assert a.pane.page.path == root
+
+        // Typing, with the list focused, filters what is shown.
+        a.focus = explorer.Focus.List
+        assert sync_focus(mut w, mut a)
+        let typed = host_event(ui.engine.EV_TEXT, 0u32, 0, 110)
+        assert ui.engine.dispatch_host_event(typed, mut w, mut a)
+        assert a.pane.query.value == "n"
+        assert a.pane.rows.len() == 1u64
+    }
+}
+
+test "Windows pointer: middle opens behind, right opens the menu, blur drops a drag" {
+    provide { std.sys.MemFs } {
+        let root = path_of("/casa")
+        let docs = root.join(b"Docs")
+        let fotos = root.join(b"Fotos")
+        let nota = root.join(b"nota.txt")
+        let trash = root.join(b"Trash")
+        std.sys.Fs.make_dir_all(docs.to_str_lossy())?
+        std.sys.Fs.make_dir_all(fotos.to_str_lossy())?
+        std.sys.Fs.write(nota.to_str_lossy(), b"hola")?
+        let a = explorer.App.new(root.clone(), trash)
+        a.now = 1_000u64
+        a.go(root.clone())
+        read_into(mut a)
+        let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
+        a.focus = explorer.Focus.List
+        let _ = sync_focus(mut w, mut a)
+
+        // The middle button on a folder opens it in a tab behind, and the screen stays put.
+        let (mx, my) = row_mid(a, 1u64)
+        assert ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_DOWN, mx, my, MIDDLE_BUTTON), mut w, mut a)
+        assert a.pane.tabs.len() == 2u64
+        assert a.pane.page.path == root
+        let _ = ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_UP, mx, my, MIDDLE_BUTTON), mut w, mut a)
+
+        // The right button opens the context menu where it was pressed.
+        let (fx, fy) = row_mid(a, 2u64)
+        assert ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_DOWN, fx, fy, RIGHT_BUTTON), mut w, mut a)
+        assert a.mode is .Menu { .. }
+        let _ = ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_UP, fx, fy, RIGHT_BUTTON), mut w, mut a)
+        let escape = host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0)
+        assert ui.engine.dispatch_host_event(escape, mut w, mut a)
+        assert a.mode is .Browse
+
+        // The tab strip that came with the new tab moved the list down: lay it out again.
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
+        // A press away from the name starts a range drag, and losing the pointer drops it.
+        let (_, dy2) = row_mid(a, 2u64)
+        let plain = (a.list_x() + 200.0, dy2)
+        assert ui.engine.dispatch_host_event(pointer_event(ui.engine.EV_DOWN, plain.0, plain.1, NO_BUTTON), mut w, mut a)
+        assert a.drag is .Rows
+        let blur = host_event(ui.engine.EV_BLUR, 0u32, 0, 0)
+        assert ui.engine.dispatch_host_event(blur, mut w, mut a)
+        assert a.drag is .None
+        assert !a.carrying()
+    }
+}
+
+test "Windows wheel: precise and notch scroll, and the grid zooms as on the plus key" {
+    provide { std.sys.MemFs } {
+        let root = path_of("/casa")
+        let many = root.join(b"Many")
+        let trash = root.join(b"Trash")
+        std.sys.Fs.make_dir_all(many.to_str_lossy())?
+        for i in 0u64..60u64 {
+            let item = many.join(std.bytes.of_str("f${i}.txt"))
+            std.sys.Fs.write(item.to_str_lossy(), b"x")?
+        }
+        let a = explorer.App.new(root, trash)
+        a.now = 1_000u64
+        a.go(many)
+        read_into(mut a)
+        assert a.pane.rows.len() == 60u64
+        let w = ui.Scene.new<explorer.Msg>(a.size.w, a.size.h)
+        let sh = ui.Window.headless(.Dark)
+        let _ = w.step_outline_with(a, mut sh, ui.OutlineText {}, explorer.draw)
+        // The wheel needs the pointer over the list.
+        let over = pointer_event(ui.engine.EV_MOVE, a.list_x() + 60.0, a.list_y() + 60.0, NO_BUTTON)
+        assert ui.engine.dispatch_host_event(over, mut w, mut a)
+
+        // A precise delta moves the list by exactly the points it says.
+        let start = a.pane.scroll
+        let precise = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_PRECISE, 0, -160)
+        assert ui.engine.dispatch_host_event(precise, mut w, mut a)
+        assert a.pane.scroll == start + 10.0
+        assert a.pane.goal == a.pane.scroll
+
+        // A notch is 24 points of the app, and four of those are one notch of the shell.
+        let notch = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH, 0, -1920)
+        assert ui.engine.dispatch_host_event(notch, mut w, mut a)
+        assert a.pane.goal == a.pane.scroll + 96.0
+        assert a.pane.scroll == start + 10.0
+
+        // Ctrl+Wheel over the grid zooms out, and Ctrl+Shift+= (Ctrl++ on a US keyboard) zooms in.
+        a.show_as(true)
+        let before = a.settings.grid_scale
+        let ctrl_wheel = host_event(ui.engine.EV_SCROLL, ui.engine.WHEEL_NOTCH | 1u32, 0, -1920)
+        assert ui.engine.dispatch_host_event(ctrl_wheel, mut w, mut a)
+        assert a.settings.grid_scale == before - 0.125
+        let plus = host_event(ui.engine.EV_KEY, CMD_SHIFT_BITS, 61, 0)
+        assert ui.engine.dispatch_host_event(plus, mut w, mut a)
+        assert a.settings.grid_scale == before
+    }
+}

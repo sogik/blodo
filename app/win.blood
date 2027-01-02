@@ -227,6 +227,14 @@ fn serve(mut a: explorer.App, mut sh: ui.Window) -> bool needs { ui.WindowHost, 
     changed
 }
 
+/// Hands the keyboard to the part of the window that asked for it. The Windows shell never
+/// posts the focus hotkey itself, so the loop routes it through the scene instead.
+pub fn sync_focus(mut w: ui.Scene<explorer.Msg>, mut a: explorer.App) -> bool {
+    if a.focus is .Keep { return false }
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_HOTKEY, mods: 0u32, a: explorer.START.to_i32(), b: 0, t_ns: a.now }
+    ui.engine.dispatch_host_event(ev, mut w, mut a)
+}
+
 /// One turn of the window. False once it is closed.
 fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: explorer.App) -> bool
     needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Fs }
@@ -259,6 +267,13 @@ fn turn(mut st: Stage, mut sh: ui.Window, mut w: ui.Scene<explorer.Msg>, mut a: 
     }
     if dirty { w.invalidate() }
     let kind = w.step_host(a, mut sh)
+    // A focus request that came from state changes (a prompt, a field, a new tab) is served here,
+    // without a shell round-trip, so `--frames N` and the portable host behave the same.
+    if !(a.focus is .Keep) {
+        let _ = sync_focus(mut w, mut a)
+        let next = w.step_host(a, mut sh)
+        if !(next is .Idle) { kind = next }
+    }
     if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
     let _ = sh.set_cursor(w.cursor())
     !a.quit

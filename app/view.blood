@@ -250,8 +250,9 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.key(.F { n: 6u8 }, ui.Mods {}, .SideFocus)
     v.key(.Char { ch: 49u32 }, ui.Mods { opt: true }, .ShowAs { grid: false })
     v.key(.Char { ch: 50u32 }, ui.Mods { opt: true }, .ShowAs { grid: true })
-    // The same step as the wheel over the grid, and the two ways of pressing the plus.
-    for (ch, shift) in [(61u32, false), (43u32, false), (43u32, true)] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .ZoomGrid { dy: -1.0, precise: false }) }
+    // The same step as the wheel over the grid, and the ways of pressing the plus: on a US
+    // keyboard Ctrl+Shift+= is Ctrl++ (`=` keeps its unshifted scalar on Windows).
+    for (ch, shift) in [(61u32, false), (61u32, true), (43u32, false), (43u32, true)] { v.key(.Char { ch }, ui.Mods { cmd: true, shift }, .ZoomGrid { dy: -1.0, precise: false }) }
     v.key(.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomGrid { dy: 1.0, precise: false })
     v.key(.Left, ui.Mods { cmd: true, shift: true }, .Key { key: .Left, mods: ui.Mods { cmd: true, shift: true } })
     v.key(.Right, ui.Mods { cmd: true, shift: true }, .Key { key: .Right, mods: ui.Mods { cmd: true, shift: true } })

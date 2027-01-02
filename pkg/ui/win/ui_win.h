@@ -353,9 +353,10 @@ uint32_t blood_win_set_window_icon(void *hwnd, const uint8_t *rgba, uint32_t w, 
 // Does not alter any window's explicit theme. Returns words written (0 when out_words is NULL or cap == 0).
 uint32_t blood_win_system_appearance(uint32_t *out_words, uint32_t cap);
 // Converts a raw Win32 wheel delta (120 == WHEEL_DELTA per notch) to logical points using
-// SPI_GETWHEELSCROLLLINES / SPI_GETWHEELSCROLLCHARS (0 disables scrolling, UINT32_MAX /
-// WHEEL_PAGESCROLL scrolls page_pt clamped to [24, 16384] per notch, other values clamp to 1..100
-// at 8 pt/unit so the Windows default of 3 equals 24 pt/notch). Preserves sub-notch deltas and sign.
+// SPI_GETWHEELSCROLLLINES / SPI_GETWHEELSCROLLCHARS (0 disables scrolling; UINT32_MAX /
+// WHEEL_PAGESCROLL scrolls 0.875 * page_pt per notch, with page_pt capped at 16384 and raised
+// just enough to keep a sub-notch delta non-zero; other values clamp to 1..100 at 100/3 pt per
+// unit, so the Windows default of 3 equals 100 pt/notch). Preserves sub-notch deltas and sign.
 double   ui_win_wheel_delta_pt(int32_t delta, uint32_t scroll_units, uint32_t page_pt);
 // Posts a zero-polling wake signal (PostMessageW(hwnd, WM_APP + 1, 0, 0) + wake event)
 // to wake a UI thread blocked in blood_ui_poll / MsgWaitForMultipleObjectsEx.
@@ -387,6 +388,9 @@ bool     ui_win_resolve_panel_origin(
 );
 // Maps a Win32 VK_* virtual-key code to a UI_KEY_* wire code (else 0).
 int32_t  ui_win_vk_to_key(uint32_t vk);
+// Maps a WM_*XBUTTON* high-word XBUTTON1/XBUTTON2 id to UI_HOTKEY_MOUSE_BACK /
+// UI_HOTKEY_MOUSE_FORWARD, or 0 for an unknown side button.
+uint32_t ui_win_xbutton_to_hotkey(uint16_t xbutton);
 // Returns UI_MOD_REPEAT when WM_KEYDOWN/WM_CHAR lParam has bit 30 (previous state down) set
 // and bit 31 (transition state / released) clear; 0 otherwise.
 uint32_t ui_win_repeat_mod(uint64_t lparam_bits);

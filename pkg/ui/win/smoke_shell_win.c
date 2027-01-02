@@ -3764,6 +3764,288 @@ static bool test_dcomp_glass_and_theme(void) {
     return ok;
 }
 
+static uint64_t count_events(uint64_t h, HostEvent *ev, uint64_t cap, uint32_t kind) {
+    uint64_t n = blood_ui_poll(h, 0uLL, ev, cap);
+    uint64_t seen = 0uLL;
+    for (uint64_t i = 0uLL; i < n; i++) {
+        if (ev[i].kind == kind) seen++;
+    }
+    return seen;
+}
+
+static bool test_win32_interaction_m2(void) {
+    static const uint8_t title[] = "Blood Win32 Interaction M2";
+
+    // 1. Pure side-button mapping.
+    bool map_ok = ui_win_xbutton_to_hotkey((uint16_t)XBUTTON1) == UI_HOTKEY_MOUSE_BACK
+               && ui_win_xbutton_to_hotkey((uint16_t)XBUTTON2) == UI_HOTKEY_MOUSE_FORWARD
+               && ui_win_xbutton_to_hotkey(0u) == 0u
+               && ui_win_xbutton_to_hotkey(3u) == 0u;
+
+    uint64_t h = blood_ui_open(
+        320uLL, 200uLL, title, sizeof(title) - 1u,
+        UI_WINDOW_STANDARD | UI_WINDOW_START_HIDDEN
+    );
+    HWND hw = h != 0uLL ? (HWND)ui_win_hwnd_for_host(h) : NULL;
+    if (h == 0uLL || !hw) {
+        if (h != 0uLL) (void)blood_ui_close(h);
+        printf("smoke_shell_win[win32_m2]: open=0 -> FAILED\n");
+        return false;
+    }
+
+    HostEvent ev[32];
+    BYTE saved_kbd[256];
+    memset(saved_kbd, 0, sizeof(saved_kbd));
+    bool had_kbd = GetKeyboardState(saved_kbd) != 0;
+    BYTE kbd[256];
+    memset(kbd, 0, sizeof(kbd));
+    (void)SetKeyboardState(kbd);
+
+    (void)blood_ui_set_ui_scale(h, 1250uLL);
+    UINT dpi = GetDpiForWindow(hw);
+    double dpi_scale = dpi >= 48u ? (double)dpi / 96.0 : 1.0;
+    double es = (double)((float)dpi_scale * 1.25f);
+    RECT cr = { 0 };
+    (void)GetClientRect(hw, &cr);
+    uint32_t page_h_pt = (uint32_t)lroundf((float)(cr.bottom - cr.top) / (float)es);
+    uint32_t page_w_pt = (uint32_t)lroundf((float)(cr.right - cr.left) / (float)es);
+    UINT sys_lines = 3u;
+    if (!SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0u, &sys_lines, 0u)) sys_lines = 3u;
+    UINT sys_chars = 1u;
+    if (!SystemParametersInfoW(0x006Cu /* SPI_GETWHEELSCROLLCHARS */, 0u, &sys_chars, 0u)) sys_chars = 1u;
+    int32_t exp_dy = (int32_t)llround(ui_win_wheel_delta_pt(WHEEL_DELTA, (uint32_t)sys_lines, page_h_pt) * 16.0);
+    int32_t exp_dy_sub = (int32_t)llround(ui_win_wheel_delta_pt(30, (uint32_t)sys_lines, page_h_pt) * 16.0);
+    int32_t exp_dx_sub = (int32_t)llround(-ui_win_wheel_delta_pt(30, (uint32_t)sys_chars, page_w_pt) * 16.0);
+    int32_t exp_dx_sub_neg = (int32_t)llround(-ui_win_wheel_delta_pt(-30, (uint32_t)sys_chars, page_w_pt) * 16.0);
+
+    // 2. Side buttons on a live HWND emit one hotkey on press and swallow the release.
+    drain_smoke_events(h);
+    LRESULT x1d = SendMessageW(hw, WM_XBUTTONDOWN, MAKEWPARAM(0u, XBUTTON1), MAKELPARAM(40, 50));
+    uint64_t n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool x1d_ok = x1d == TRUE && n == 1uLL
+               && ev[0].kind == UI_EV_HOTKEY && ev[0].mods == 0u
+               && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_BACK;
+    LRESULT x1u = SendMessageW(hw, WM_XBUTTONUP, MAKEWPARAM(0u, XBUTTON1), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool x1u_ok = x1u == TRUE && n == 0uLL;
+
+    LRESULT x2d = SendMessageW(hw, WM_XBUTTONDOWN, MAKEWPARAM(0u, XBUTTON2), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool x2d_ok = x2d == TRUE && n == 1uLL
+               && ev[0].kind == UI_EV_HOTKEY && ev[0].mods == 0u
+               && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_FORWARD;
+    LRESULT x2u = SendMessageW(hw, WM_XBUTTONUP, MAKEWPARAM(0u, XBUTTON2), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool x2u_ok = x2u == TRUE && n == 0uLL;
+
+    LRESULT nx1d = SendMessageW(hw, WM_NCXBUTTONDOWN, MAKEWPARAM(0u, XBUTTON1), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool nx1d_ok = nx1d == TRUE && n == 1uLL
+                && ev[0].kind == UI_EV_HOTKEY && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_BACK;
+    LRESULT nx1u = SendMessageW(hw, WM_NCXBUTTONUP, MAKEWPARAM(0u, XBUTTON1), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    LRESULT nx2d = SendMessageW(hw, WM_NCXBUTTONDOWN, MAKEWPARAM(0u, XBUTTON2), MAKELPARAM(40, 50));
+    uint64_t nn = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool nx2_ok = nx1u == TRUE && n == 0uLL
+               && nx2d == TRUE && nn == 1uLL
+               && ev[0].kind == UI_EV_HOTKEY && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_FORWARD;
+    LRESULT nx2u = SendMessageW(hw, WM_NCXBUTTONUP, MAKEWPARAM(0u, XBUTTON2), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    nx2_ok = nx2_ok && nx2u == TRUE && n == 0uLL;
+
+    // An unknown side button stays with DefWindowProcW and emits nothing.
+    LRESULT xu = SendMessageW(hw, WM_XBUTTONDOWN, MAKEWPARAM(0u, 3u), MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    LRESULT xuu = SendMessageW(hw, WM_XBUTTONUP, MAKEWPARAM(0u, 3u), MAKELPARAM(40, 50));
+    uint64_t nu = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool unknown_ok = xu == 0 && n == 0uLL && xuu == 0 && nu == 0uLL;
+
+    // 3. Browser back/forward keys become hotkeys on the first press only.
+    drain_smoke_events(h);
+    LPARAM b_dn = (LPARAM)(uintptr_t)((1u << 24) | (0x6Au << 16) | 1u);
+    LPARAM b_rep = (LPARAM)(uintptr_t)((1u << 24) | (1u << 30) | (0x6Au << 16) | 1u);
+    LPARAM b_up = (LPARAM)(uintptr_t)(0xC0000001u | (1u << 24) | (0x6Au << 16));
+    LPARAM f_dn = (LPARAM)(uintptr_t)((1u << 24) | (0x69u << 16) | 1u);
+    LPARAM f_rep = (LPARAM)(uintptr_t)((1u << 24) | (1u << 30) | (0x69u << 16) | 1u);
+    LPARAM f_up = (LPARAM)(uintptr_t)(0xC0000001u | (1u << 24) | (0x69u << 16));
+    (void)SendMessageW(hw, WM_KEYDOWN, (WPARAM)VK_BROWSER_BACK, b_dn);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool b_dn_ok = n == 1uLL && ev[0].kind == UI_EV_HOTKEY && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_BACK;
+    (void)SendMessageW(hw, WM_KEYDOWN, (WPARAM)VK_BROWSER_BACK, b_rep);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool b_rep_ok = n == 0uLL;
+    (void)SendMessageW(hw, WM_KEYUP, (WPARAM)VK_BROWSER_BACK, b_up);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool b_up_ok = n == 0uLL;
+    (void)SendMessageW(hw, WM_KEYDOWN, (WPARAM)VK_BROWSER_FORWARD, f_dn);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool f_dn_ok = n == 1uLL && ev[0].kind == UI_EV_HOTKEY && ev[0].a == (int32_t)UI_HOTKEY_MOUSE_FORWARD;
+    (void)SendMessageW(hw, WM_KEYDOWN, (WPARAM)VK_BROWSER_FORWARD, f_rep);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    (void)SendMessageW(hw, WM_KEYUP, (WPARAM)VK_BROWSER_FORWARD, f_up);
+    uint64_t n_up = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool browser_ok = b_dn_ok && b_rep_ok && b_up_ok && f_dn_ok && n == 0uLL && n_up == 0uLL;
+
+    // 4. Right/middle buttons pack their bit and chording keeps capture until the last release.
+    int32_t ex40 = (int32_t)llround((40.0 / es) * 16.0);
+    int32_t ey50 = (int32_t)llround((50.0 / es) * 16.0);
+    int32_t ex12 = (int32_t)llround((12.0 / es) * 16.0);
+    int32_t ey12 = (int32_t)llround((12.0 / es) * 16.0);
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool right_dn_ok = n == 1uLL && ev[0].kind == UI_INBOX_EV_DOWN
+                    && ev[0].mods == ((uint32_t)UI_BUTTON_RIGHT << UI_BUTTON_SHIFT)
+                    && ev[0].a == ex40 && ev[0].b == ey50;
+    (void)SendMessageW(hw, WM_RBUTTONUP, 0u, MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool right_up_ok = n == 1uLL && ev[0].kind == UI_INBOX_EV_UP
+                    && ev[0].mods == ((uint32_t)UI_BUTTON_RIGHT << UI_BUTTON_SHIFT)
+                    && ev[0].a == ex40 && ev[0].b == ey50;
+    (void)SendMessageW(hw, WM_MBUTTONDOWN, MK_MBUTTON, MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool mid_dn_ok = n == 1uLL && ev[0].kind == UI_INBOX_EV_DOWN
+                  && ev[0].mods == ((uint32_t)UI_BUTTON_MIDDLE << UI_BUTTON_SHIFT);
+    (void)SendMessageW(hw, WM_MBUTTONUP, 0u, MAKELPARAM(40, 50));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool mid_up_ok = n == 1uLL && ev[0].kind == UI_INBOX_EV_UP
+                  && ev[0].mods == ((uint32_t)UI_BUTTON_MIDDLE << UI_BUTTON_SHIFT)
+                  && GetCapture() != hw;
+
+    drain_smoke_events(h);
+    int32_t ex10 = (int32_t)llround((10.0 / es) * 16.0);
+    int32_t ey10 = (int32_t)llround((10.0 / es) * 16.0);
+    (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(10, 10));
+    (void)SendMessageW(hw, WM_RBUTTONDOWN, MK_LBUTTON | MK_RBUTTON, MAKELPARAM(12, 12));
+    bool chord_cap = GetCapture() == hw;
+    (void)SendMessageW(hw, WM_LBUTTONUP, MK_RBUTTON, MAKELPARAM(12, 12));
+    bool chord_kept = GetCapture() == hw;
+    (void)SendMessageW(hw, WM_RBUTTONUP, 0u, MAKELPARAM(12, 12));
+    bool chord_released = GetCapture() != hw;
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool chord_ok = chord_cap && chord_kept && chord_released && n == 4uLL
+        && ev[0].kind == UI_INBOX_EV_DOWN && ev[0].mods == 0u
+        && ev[0].a == ex10 && ev[0].b == ey10
+        && ev[1].kind == UI_INBOX_EV_DOWN
+        && ev[1].mods == ((uint32_t)UI_BUTTON_RIGHT << UI_BUTTON_SHIFT)
+        && ev[1].a == ex12 && ev[1].b == ey12
+        && ev[2].kind == UI_INBOX_EV_UP
+        && ev[2].mods == ((uint32_t)UI_BUTTON_LEFT << UI_BUTTON_SHIFT)
+        && ev[2].a == ex12 && ev[2].b == ey12
+        && ev[3].kind == UI_INBOX_EV_UP
+        && ev[3].mods == ((uint32_t)UI_BUTTON_RIGHT << UI_BUTTON_SHIFT)
+        && ev[3].a == ex12 && ev[3].b == ey12;
+
+    // 5. Capture loss cancels a drag once, while a normal press/release does not.
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, 20));
+    bool cap_had = GetCapture() == hw;
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_CAPTURECHANGED, 0u, 0);
+    uint64_t blurs = count_events(h, ev, 32uLL, UI_EV_BLUR);
+    if (GetCapture() == hw) ReleaseCapture();
+    uint64_t blurs_after = count_events(h, ev, 32uLL, UI_EV_BLUR);
+    bool capchg_ok = cap_had && blurs == 1uLL && blurs_after == 0uLL;
+
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(20, 20));
+    bool rcap = GetCapture() == hw;
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_CANCELMODE, 0u, 0);
+    uint64_t cancel_blurs = count_events(h, ev, 32uLL, UI_EV_BLUR);
+    bool cancel_ok = rcap && GetCapture() != hw && cancel_blurs == 1uLL;
+
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 30));
+    (void)SendMessageW(hw, WM_LBUTTONUP, 0u, MAKELPARAM(30, 30));
+    uint64_t normal_blurs = count_events(h, ev, 32uLL, UI_EV_BLUR);
+    bool normal_ok = normal_blurs == 0uLL && GetCapture() != hw;
+
+    // 6. Sub-notch horizontal wheel stays precise, sign preserved, no vertical delta.
+    drain_smoke_events(h);
+    POINT pt = { 100, 50 };
+    (void)ClientToScreen(hw, &pt);
+    (void)SendMessageW(hw, WM_MOUSEHWHEEL, MAKEWPARAM(0u, 30), MAKELPARAM(pt.x, pt.y));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool hw_pos_ok = exp_dx_sub == 0
+                  ? (n == 1uLL && ev[0].kind == UI_INBOX_EV_MOVE)
+                  : (n == 2uLL && ev[0].kind == UI_INBOX_EV_MOVE
+                     && ev[1].kind == UI_INBOX_EV_SCROLL
+                     && (ev[1].mods & UI_WHEEL_PRECISE) != 0u
+                     && (ev[1].mods & UI_WHEEL_NOTCH) == 0u
+                     && ev[1].a == exp_dx_sub && ev[1].b == 0);
+    (void)SendMessageW(hw, WM_MOUSEHWHEEL, MAKEWPARAM(0u, (WORD)0xFFE2u), MAKELPARAM(pt.x, pt.y));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool hw_neg_ok = exp_dx_sub_neg == 0
+                  ? (n == 1uLL && ev[0].kind == UI_INBOX_EV_MOVE)
+                  : (n == 2uLL && ev[1].kind == UI_INBOX_EV_SCROLL
+                     && (ev[1].mods & UI_WHEEL_PRECISE) != 0u
+                     && ev[1].a == exp_dx_sub_neg && ev[1].b == 0
+                     && exp_dx_sub_neg == -exp_dx_sub);
+
+    // 7. Ctrl+Wheel keeps UI_MOD_CMD and reports sub-notch deltas as precise.
+    kbd[VK_CONTROL] = 0x80u;
+    kbd[VK_LCONTROL] = 0x80u;
+    (void)SetKeyboardState(kbd);
+    POINT pt2 = { 120, 140 };
+    (void)ClientToScreen(hw, &pt2);
+    drain_smoke_events(h);
+    (void)SendMessageW(hw, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(pt2.x, pt2.y));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool ctrl_notch_ok = exp_dy == 0
+                      ? (n == 1uLL && ev[0].kind == UI_INBOX_EV_MOVE)
+                      : (n == 2uLL && ev[1].kind == UI_INBOX_EV_SCROLL
+                         && (ev[1].mods & UI_MOD_CMD) != 0u
+                         && (ev[1].mods & UI_WHEEL_NOTCH) != 0u
+                         && (ev[1].mods & UI_WHEEL_PRECISE) == 0u
+                         && ev[1].b == exp_dy);
+    (void)SendMessageW(hw, WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, 30), MAKELPARAM(pt2.x, pt2.y));
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool ctrl_precise_ok = exp_dy_sub == 0
+                        ? (n == 1uLL && ev[0].kind == UI_INBOX_EV_MOVE)
+                        : (n == 2uLL && ev[1].kind == UI_INBOX_EV_SCROLL
+                           && (ev[1].mods & UI_MOD_CMD) != 0u
+                           && (ev[1].mods & UI_WHEEL_PRECISE) != 0u
+                           && (ev[1].mods & UI_WHEEL_NOTCH) == 0u
+                           && ev[1].b == exp_dy_sub);
+
+    // 8. Regaining focus with Ctrl held syncs the modifier state at once.
+    memset(kbd, 0, sizeof(kbd));
+    (void)SetKeyboardState(kbd);
+    (void)SendMessageW(hw, WM_KILLFOCUS, 0u, 0);
+    drain_smoke_events(h);
+    kbd[VK_CONTROL] = 0x80u;
+    kbd[VK_LCONTROL] = 0x80u;
+    (void)SetKeyboardState(kbd);
+    (void)SendMessageW(hw, WM_SETFOCUS, 0u, 0);
+    n = blood_ui_poll(h, 0uLL, ev, 32uLL);
+    bool focus_ok = n == 2uLL
+                 && ev[0].kind == UI_EV_FOCUS
+                 && ev[1].kind == UI_EV_MODS && ev[1].mods == UI_MOD_CMD;
+
+    // Always leave the thread's keyboard state as it was found.
+    if (GetCapture() == hw) ReleaseCapture();
+    if (had_kbd) {
+        (void)SetKeyboardState(saved_kbd);
+    } else {
+        memset(kbd, 0, sizeof(kbd));
+        (void)SetKeyboardState(kbd);
+    }
+    (void)SendMessageW(hw, WM_KILLFOCUS, 0u, 0);
+    drain_smoke_events(h);
+    (void)blood_ui_close(h);
+
+    bool side_ok = x1d_ok && x1u_ok && x2d_ok && x2u_ok && nx1d_ok && nx2_ok && unknown_ok;
+    bool mouse_ok = right_dn_ok && right_up_ok && mid_dn_ok && mid_up_ok && chord_ok;
+    bool wheel_ok = hw_pos_ok && hw_neg_ok && ctrl_notch_ok && ctrl_precise_ok;
+    bool ok = map_ok && side_ok && browser_ok && mouse_ok
+           && capchg_ok && cancel_ok && normal_ok && wheel_ok && focus_ok;
+    printf("smoke_shell_win[win32_m2]: map=%d side=%d browser=%d mouse=%d capchg=%d cancel=%d normal=%d wheel=%d focus=%d -> %s\n",
+           map_ok, side_ok, browser_ok, mouse_ok, capchg_ok, cancel_ok, normal_ok, wheel_ok, focus_ok,
+           ok ? "ok" : "FAILED");
+    return ok;
+}
+
 static int test_headless_render_mode(int frames) {
     static const uint8_t t[] = "Headless Silent";
     const uint64_t std_kind = UI_WINDOW_STANDARD | UI_WINDOW_SCALE_1X;
@@ -3841,6 +4123,7 @@ int main(int argc, char **argv) {
     ok &= test_live_hidden_win32_dcomp_and_leaks();
     ok &= test_set_logical_size_clamp();
     ok &= test_pointer_leave_and_wheel();
+    ok &= test_win32_interaction_m2();
     ok &= test_lifecycle_poll_and_dpi();
     ok &= test_unified_titlebar_and_chrome();
     ok &= test_shell_polish();
